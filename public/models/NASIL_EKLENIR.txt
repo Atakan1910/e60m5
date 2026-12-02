@@ -1,0 +1,12 @@
+GERÇEK BMW E60 M5 MODELİ VE V10 SESİ NASIL EKLENİR?
+
+1) 3D MODEL (Birebir Gerçek E60 M5):
+   - Sketchfab.com'da "BMW M5 E60" araması yapıp sol menüden "Downloadable" seçin.
+   - İndirme penceresinden "glTF / GLB (.glb)" formatını seçip indirin.
+   - İki kolay yöntemden birini kullanın:
+     a) İndirdiğiniz dosyayı doğrudan tarayıcı penceresine SÜRÜKLEYİP BIRAKIN (veya sağ paneldeki "E60 .GLB Yükle" butonuna tıklayın).
+     b) Kalıcı olması için dosyanın adını "e60.glb" yapıp bu klasöre (public/models/e60.glb) kopyalayın. Uygulama her açılışta otomatik yükler.
+
+2) GERÇEK S85 V10 MOTOR SESİ (Opsiyonel — Varsayılan Web Audio V10 sentezi zaten aktif):
+   - Gerçek bir E60 M5 V10 egzoz kaydını (.mp3 veya .wav) tarayıcıya sürükleyip bırakın veya sağ paneldeki "V10 .MP3 Yükle" butonundan seçin.
+   - Gaz verdikçe (Space / Gaz Ver) gerçek ses kaydı devirle (RPM) senkronize yükselir.

@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { PAINT_OPTIONS } from '../config/e60Config';
+import {
+  areAnyDoorsOpen,
+  sanitizeHexColor,
+  useConfiguratorStore,
+} from './useConfiguratorStore';
+
+describe('E60 M5 Configurator Store', () => {
+  beforeEach(() => {
+    useConfiguratorStore.setState({
+      paintId: 'siyah',
+      wheelId: 'style166',
+      nightMode: true,
+      angelEyesOn: true,
+      angelEyesColor: '#e8f4ff',
+      headlightsOn: false,
+      signalMode: 'off',
+      hoodOpen: false,
+      trunkOpen: false,
+      doors: {
+        frontLeft: false,
+        frontRight: false,
+        rearLeft: false,
+        rearRight: false,
+      },
+      cameraView: 'hero',
+      showroomTour: false,
+      engineRunning: false,
+      revving: false,
+      rpm: 0,
+      volume: 0.72,
+    });
+  });
+
+  it('exposes exactly the 4 requested paint options (siyah, bordo, lacivert, beyaz)', () => {
+    expect(PAINT_OPTIONS.map((p) => p.id)).toEqual(['siyah', 'bordo', 'lacivert', 'beyaz']);
+  });
+
+  it('sanitizes custom Angel Eyes hex colors and enables Angel Eyes on color change', () => {
+    useConfiguratorStore.getState().setAngelEyesOn(false);
+    useConfiguratorStore.getState().setAngelEyesColor('#FF1E3C');
+    const state = useConfiguratorStore.getState();
+    expect(state.angelEyesColor).toBe('#ff1e3c');
+    expect(state.angelEyesOn).toBe(true);
+
+    expect(sanitizeHexColor('not-a-hex', '#e8f4ff')).toBe('#e8f4ff');
+  });
+
+  it('toggles turn signals cleanly and switches between left, right, and hazard', () => {
+    const store = useConfiguratorStore.getState();
+    store.setSignalMode('left');
+    expect(useConfiguratorStore.getState().signalMode).toBe('left');
+
+    // Pressing active signal again turns it off
+    store.setSignalMode('left');
+    expect(useConfiguratorStore.getState().signalMode).toBe('off');
+
+    store.setSignalMode('hazard');
+    expect(useConfiguratorStore.getState().signalMode).toBe('hazard');
+  });
+
+  it('opens hood/trunk with smart camera focus and toggles individual or all doors', () => {
+    const store = useConfiguratorStore.getState();
+    store.toggleHood();
+    expect(useConfiguratorStore.getState().hoodOpen).toBe(true);
+    expect(useConfiguratorStore.getState().cameraView).toBe('engine');
+
+    store.toggleTrunk();
+    expect(useConfiguratorStore.getState().trunkOpen).toBe(true);
+    expect(useConfiguratorStore.getState().cameraView).toBe('rear');
+
+    store.toggleDoor('frontLeft');
+    expect(areAnyDoorsOpen(useConfiguratorStore.getState().doors)).toBe(true);
+
+    store.toggleAllDoors();
+    expect(areAnyDoorsOpen(useConfiguratorStore.getState().doors)).toBe(false);
+
+    store.toggleAllDoors();
+    const { doors } = useConfiguratorStore.getState();
+    expect(doors.frontLeft && doors.frontRight && doors.rearLeft && doors.rearRight).toBe(true);
+
+    store.closeAllPanels();
+    expect(useConfiguratorStore.getState().hoodOpen).toBe(false);
+    expect(useConfiguratorStore.getState().trunkOpen).toBe(false);
+    expect(areAnyDoorsOpen(useConfiguratorStore.getState().doors)).toBe(false);
+  });
+
+  it('prevents revving when engine is off and resets rpm when stopped', () => {
+    const store = useConfiguratorStore.getState();
+    store.setRevving(true);
+    expect(useConfiguratorStore.getState().revving).toBe(false);
+
+    store.setEngineRunning(true);
+    expect(useConfiguratorStore.getState().rpm).toBe(850);
+    store.setRevving(true);
+    expect(useConfiguratorStore.getState().revving).toBe(true);
+
+    store.setEngineRunning(false);
+    expect(useConfiguratorStore.getState().revving).toBe(false);
+    expect(useConfiguratorStore.getState().rpm).toBe(0);
+  });
+});
