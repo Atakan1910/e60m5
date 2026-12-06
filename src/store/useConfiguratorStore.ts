@@ -15,13 +15,23 @@ export type WeatherMode = 'clear' | 'rain' | 'snow';
 export type DrivingMode = 'static' | 'dyno' | 'highway';
 export type SteerDirection = -1 | 0 | 1; // 1 = left (+X), -1 = right (-X), 0 = straight
 
+export interface CrashInfo {
+  impactSpeedKmh: number;
+  vehicleLabel: string;
+  maxSpeedKmh: number;
+  distanceKm: number;
+}
+
 /**
- * Shared 60-FPS mutable motion channel (zero React re-renders!) so vehicle steering
- * and CameraRig stay frame-locked on the Night Highway.
+ * Shared 60-FPS mutable motion channel (zero React re-renders!) so vehicle steering,
+ * highway traffic collision, run stats, and CameraRig stay frame-locked on the Night Highway.
  */
 export const liveDriveMotion = {
   laneX: 0,
   yawRad: 0,
+  crashShake: 0,
+  maxSpeedKmh: 10,
+  distanceMeters: 0,
 };
 
 export interface DoorsState {
@@ -69,6 +79,9 @@ export interface ConfiguratorState {
   drivingMode: DrivingMode;
   speedKmh: number;
   gear: number;
+  crashed: boolean;
+  crashInfo: CrashInfo | null;
+  highwayResetNonce: number;
   exhaustFlamesOn: boolean;
   showGaugeCluster: boolean;
 
@@ -128,6 +141,8 @@ export interface ConfiguratorState {
   setVenueId: (venue: VenueId) => void;
   setWeatherMode: (weather: WeatherMode) => void;
   setDrivingMode: (mode: DrivingMode) => void;
+  triggerCrash: (info: CrashInfo) => void;
+  restartHighway: () => void;
   toggleExhaustFlames: () => void;
   setAmbientLightOn: (on: boolean) => void;
   setAmbientLightColor: (hex: string) => void;
@@ -175,6 +190,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   drivingMode: 'static',
   speedKmh: 0,
   gear: 0,
+  crashed: false,
+  crashInfo: null,
+  highwayResetNonce: 0,
   exhaustFlamesOn: true,
   showGaugeCluster: true,
 
@@ -230,6 +248,8 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         revving: false,
         braking: false,
         steerDir: 0,
+        crashed: false,
+        crashInfo: null,
         speedKmh: s.drivingMode === 'highway' ? 10 : 0,
         gear: s.drivingMode === 'highway' ? 1 : 0,
         rpm: s.drivingMode === 'highway' ? 1280 : s.engineRunning ? 850 : 0,
@@ -337,8 +357,8 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       const maxRpm = getCarById(s.activeCarId).redlineRpm;
       return {
         rpm: Math.max(0, Math.min(maxRpm, Math.round(rpm))),
-        speedKmh: Math.max(0, Math.min(360, Math.round(speedKmh))),
-        gear: Math.max(0, Math.min(7, Math.round(gear))),
+        speedKmh: Math.max(0, Math.min(380, Math.round(speedKmh))),
+        gear: Math.max(0, Math.min(9, Math.round(gear))),
       };
     }),
   setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)) }),
@@ -354,6 +374,11 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
             : 'static';
       const activeDynamic = nextDriving !== 'static';
       const isHighway = nextDriving === 'highway';
+      liveDriveMotion.laneX = 0;
+      liveDriveMotion.yawRad = 0;
+      liveDriveMotion.crashShake = 0;
+      liveDriveMotion.maxSpeedKmh = isHighway ? 10 : 0;
+      liveDriveMotion.distanceMeters = 0;
       return {
         venueId,
         drivingMode: nextDriving,
@@ -363,6 +388,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         revving: false,
         braking: false,
         steerDir: 0,
+        crashed: false,
+        crashInfo: null,
+        highwayResetNonce: isHighway ? s.highwayResetNonce + 1 : s.highwayResetNonce,
         rpm: isHighway ? 1280 : activeDynamic ? 850 : s.engineRunning ? 850 : 0,
         speedKmh: isHighway ? 10 : 0,
         gear: isHighway ? 1 : 0,
@@ -387,6 +415,11 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
               : s.venueId;
       const activeDynamic = drivingMode !== 'static';
       const isHighway = drivingMode === 'highway';
+      liveDriveMotion.laneX = 0;
+      liveDriveMotion.yawRad = 0;
+      liveDriveMotion.crashShake = 0;
+      liveDriveMotion.maxSpeedKmh = isHighway ? 10 : 0;
+      liveDriveMotion.distanceMeters = 0;
       return {
         drivingMode,
         venueId: nextVenue,
@@ -396,6 +429,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         revving: false,
         braking: false,
         steerDir: 0,
+        crashed: false,
+        crashInfo: null,
+        highwayResetNonce: isHighway ? s.highwayResetNonce + 1 : s.highwayResetNonce,
         rpm: isHighway ? 1280 : activeDynamic ? 850 : s.engineRunning ? 850 : 0,
         speedKmh: isHighway ? 10 : 0,
         gear: isHighway ? 1 : 0,
@@ -404,6 +440,44 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         doors: activeDynamic
           ? { frontLeft: false, frontRight: false, rearLeft: false, rearRight: false }
           : s.doors,
+      };
+    }),
+  triggerCrash: (info) =>
+    set({
+      crashed: true,
+      crashInfo: info,
+      revving: false,
+      braking: true,
+      steerDir: 0,
+      engineRunning: false,
+      signalMode: 'hazard',
+      speedKmh: 0,
+      gear: 0,
+      rpm: 0,
+    }),
+  restartHighway: () =>
+    set((s) => {
+      liveDriveMotion.laneX = 0;
+      liveDriveMotion.yawRad = 0;
+      liveDriveMotion.crashShake = 0;
+      liveDriveMotion.maxSpeedKmh = 10;
+      liveDriveMotion.distanceMeters = 0;
+      return {
+        drivingMode: 'highway',
+        venueId: 'highway',
+        nightMode: true,
+        headlightsOn: true,
+        crashed: false,
+        crashInfo: null,
+        signalMode: 'off',
+        engineRunning: true,
+        revving: false,
+        braking: false,
+        steerDir: 0,
+        speedKmh: 10,
+        gear: 1,
+        rpm: 1280,
+        highwayResetNonce: s.highwayResetNonce + 1,
       };
     }),
   toggleExhaustFlames: () => set((s) => ({ exhaustFlamesOn: !s.exhaustFlamesOn })),

@@ -50,13 +50,16 @@ describe('S85 V10 Engine Audio Math & Dynamic Driving Physics', () => {
     expect(state.speedKmh).toBeCloseTo(HIGHWAY_BASE_SPEED_KMH, 1);
     expect(state.gear).toBe(1);
 
-    // 2. Hold full throttle for 6 seconds on night highway
-    for (let i = 0; i < 120; i++) {
+    // 2. Hold full throttle for 10 seconds on night highway (authentic E60 M5 0-100 in ~4.7s, 0-200 in ~10-12s!)
+    let speedAt4_8s = 0;
+    for (let i = 0; i < 200; i++) {
       state = stepDrivingPhysics(state, 'highway', true, 0.05, 8250, 625, true, false);
       if (state.flameTrigger > 0) sawBackfire = true;
       if (state.speedKmh > maxSpeed) maxSpeed = state.speedKmh;
+      if (i === 95) speedAt4_8s = state.speedKmh;
     }
 
+    expect(speedAt4_8s).toBeGreaterThan(100);
     expect(maxSpeed).toBeGreaterThan(200);
     expect(state.gear).toBeGreaterThanOrEqual(4);
     expect(sawBackfire).toBe(true);

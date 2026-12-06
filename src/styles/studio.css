@@ -1037,6 +1037,168 @@
   text-align: center;
 }
 
+/* Highway Crash Screen ("ÇARPTIN!") */
+.crash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at center, rgba(120, 12, 22, 0.42), rgba(5, 8, 15, 0.84));
+  backdrop-filter: blur(10px);
+  animation: crash-fade-in 0.22s ease-out;
+}
+
+@keyframes crash-fade-in {
+  from {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.crash-card {
+  width: min(440px, 100%);
+  padding: 28px 26px 24px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 62, 78, 0.52);
+  background: linear-gradient(180deg, rgba(22, 13, 18, 0.96), rgba(11, 14, 22, 0.96));
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), 0 0 42px rgba(227, 27, 43, 0.28);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.crash-badge {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(227, 27, 43, 0.2);
+  border: 2px solid rgba(255, 72, 88, 0.75);
+  color: #ff4252;
+  box-shadow: 0 0 24px rgba(255, 50, 68, 0.45);
+}
+
+.crash-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 2.1rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #ff3b4b;
+  text-shadow: 0 0 20px rgba(255, 48, 66, 0.45);
+}
+
+.crash-subtitle {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.48;
+  color: #cfd8e8;
+}
+
+.crash-subtitle strong {
+  color: #ffffff;
+}
+
+.crash-stats-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.crash-stat-box {
+  padding: 10px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.crash-stat-label {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.crash-stat-value {
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.crash-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 6px;
+}
+
+.crash-restart-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 13px 18px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #ff6370;
+  background: linear-gradient(135deg, #e31b2b, #ff5b1f);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #ffffff;
+  box-shadow: 0 10px 26px rgba(227, 27, 43, 0.45);
+  transition: transform 0.12s ease, filter 0.16s ease;
+}
+
+.crash-restart-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.crash-restart-btn kbd {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  background: rgba(0, 0, 0, 0.25);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+.crash-exit-btn {
+  width: 100%;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.crash-exit-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
 /* Error Fallback */
 .webgl-fallback {
   width: 100%;

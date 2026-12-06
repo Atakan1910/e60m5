@@ -10,6 +10,7 @@ import {
   type WeatherMode,
 } from '../../store/useConfiguratorStore';
 import { BorusanShowroom } from './BorusanShowroom';
+import { HighwayTraffic3D } from './HighwayTraffic3D';
 
 interface StudioVenuesProps {
   venueId: VenueId;
@@ -298,25 +299,66 @@ function buildHighwayRoadTexture(): THREE.CanvasTexture | null {
   ctx.fillRect(58, 0, 14, 1024);
   ctx.fillRect(952, 0, 14, 1024);
 
-  // Dashed highway lane dividers (4-lane motorway)
+  // Dashed highway lane dividers (3 wide Turkish Motorway lanes: Left +4.6, Center 0, Right -4.6)
   ctx.fillStyle = '#e5edf7';
-  const laneXs = [290, 506, 722];
+  const laneXs = [352, 660];
   for (const lx of laneXs) {
     for (let y = 40; y < 1024; y += 256) {
-      ctx.fillRect(lx, y, 12, 118);
+      ctx.fillRect(lx, y, 12, 122);
+      // Reflective white cat's-eye road stud ("kedi gözü") between dashes
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(lx + 2, y + 184, 8, 12);
+      ctx.fillStyle = '#e5edf7';
     }
+  }
+  // Subtle amber shoulder cat's-eyes along left/right emergency lines
+  ctx.fillStyle = '#ffbb33';
+  for (let y = 128; y < 1024; y += 256) {
+    ctx.fillRect(78, y, 8, 10);
+    ctx.fillRect(938, y, 8, 10);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 14);
+  tex.repeat.set(1, 22);
   tex.anisotropy = 8;
   return tex;
 }
 
-function buildHighwayGantryTexture(): THREE.CanvasTexture | null {
+interface GantrySpec {
+  shield: string;
+  shieldBg: string;
+  title: string;
+  subtitle: string;
+  extraShield?: { code: string; bg: string };
+}
+
+const GANTRY_SPECS: readonly GantrySpec[] = [
+  {
+    shield: 'O-7',
+    shieldBg: '#e86812',
+    title: 'ANKARA  06',
+    subtitle: 'KUZEY MARMARA OTOYOLU   ·   İSTANBUL',
+  },
+  {
+    shield: 'O-4',
+    shieldBg: '#e86812',
+    title: 'TEM OTOYOLU',
+    subtitle: 'İZMİT   ·   SAKARYA   ·   BOLU',
+    extraShield: { code: 'E-80', bg: '#007a3d' },
+  },
+  {
+    shield: 'HGS',
+    shieldBg: '#1d5ec4',
+    title: 'YAVUZ SULTAN SELİM',
+    subtitle: 'GEÇİŞ SERBEST   ·   HIZ LİMİTİ 130',
+    extraShield: { code: 'OGS', bg: '#0e7c66' },
+  },
+];
+
+function buildHighwayGantryTexture(spec: GantrySpec): THREE.CanvasTexture | null {
   const pair = makeCanvas(1024, 256);
   if (!pair) return null;
   const [canvas, ctx] = pair;
@@ -328,29 +370,41 @@ function buildHighwayGantryTexture(): THREE.CanvasTexture | null {
   ctx.lineWidth = 10;
   ctx.strokeRect(10, 10, 1004, 236);
 
-  // Orange O-7 Highway Shield
-  ctx.fillStyle = '#e86812';
-  ctx.fillRect(46, 36, 112, 64);
+  // Primary Highway Shield
+  ctx.fillStyle = spec.shieldBg;
+  ctx.fillRect(46, 36, 118, 64);
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 4;
-  ctx.strokeRect(46, 36, 112, 64);
+  ctx.strokeRect(46, 36, 118, 64);
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 36px "Space Grotesk", Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('O-7', 102, 70);
+  ctx.fillText(spec.shield, 105, 70);
+
+  // Optional Secondary International / Toll Shield
+  if (spec.extraShield) {
+    ctx.fillStyle = spec.extraShield.bg;
+    ctx.fillRect(852, 36, 122, 60);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(852, 36, 122, 60);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 32px "Space Grotesk", Arial, sans-serif';
+    ctx.fillText(spec.extraShield.code, 913, 68);
+  }
 
   // Destinations
   ctx.textAlign = 'left';
-  ctx.font = '800 54px "Space Grotesk", Arial, sans-serif';
-  ctx.fillText('ANKARA  06', 194, 78);
-  ctx.font = '700 36px "Space Grotesk", Arial, sans-serif';
+  ctx.font = '800 52px "Space Grotesk", Arial, sans-serif';
+  ctx.fillText(spec.title, 194, 76);
+  ctx.font = '700 34px "Space Grotesk", Arial, sans-serif';
   ctx.fillStyle = '#d9f2e4';
-  ctx.fillText('KUZEY MARMARA OTOYOLU   ·   İSTANBUL', 194, 146);
+  ctx.fillText(spec.subtitle, 194, 144);
 
-  // Downward white lane arrows
+  // 3 Downward White Lane Arrows aligned to the 3 lanes
   ctx.fillStyle = '#ffffff';
-  for (const ax of [260, 512, 764]) {
+  for (const ax of [240, 512, 784]) {
     ctx.beginPath();
     ctx.moveTo(ax - 18, 190);
     ctx.lineTo(ax + 18, 190);
@@ -369,29 +423,116 @@ function buildHighwayGantryTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-const LAMP_SLOTS = 10;
-const LAMP_SPACING = 14;
-const GANTRY_SPACING = 56;
+function buildSpeedLimitRadarTexture(): THREE.CanvasTexture | null {
+  const pair = makeCanvas(256, 384);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+
+  // White reflective backing
+  ctx.fillStyle = '#f2f5f9';
+  ctx.fillRect(0, 0, 256, 384);
+  ctx.strokeStyle = '#141820';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(6, 6, 244, 372);
+
+  // Official Turkish Red-Ring 130 Speed Limit Sign
+  ctx.beginPath();
+  ctx.arc(128, 126, 94, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 22;
+  ctx.strokeStyle = '#d81b28';
+  ctx.stroke();
+
+  ctx.fillStyle = '#10141c';
+  ctx.font = '900 76px "Space Grotesk", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('130', 128, 130);
+
+  // Bottom RADAR KONTROL warning plate
+  ctx.fillStyle = '#121822';
+  ctx.fillRect(20, 248, 216, 112);
+  ctx.fillStyle = '#ffd024';
+  ctx.font = '800 36px "Space Grotesk", Arial, sans-serif';
+  ctx.fillText('RADAR', 128, 286);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 26px "Space Grotesk", Arial, sans-serif';
+  ctx.fillText('HIZ KONTROL', 128, 330);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildExitCountdownTexture(bars: 1 | 2 | 3): THREE.CanvasTexture | null {
+  const pair = makeCanvas(160, 320);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+
+  // Turkish KGM Motorway Green Exit Countdown Chevron Board (300m / 200m / 100m)
+  ctx.fillStyle = '#006837';
+  ctx.fillRect(0, 0, 160, 320);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, 150, 310);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 32px "Space Grotesk", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${bars * 100}m`, 80, 44);
+
+  // Diagonal white reflective countdown bars
+  for (let i = 0; i < bars; i++) {
+    const y = 92 + i * 72;
+    ctx.beginPath();
+    ctx.moveTo(22, y + 36);
+    ctx.lineTo(138, y);
+    ctx.lineTo(138, y + 32);
+    ctx.lineTo(22, y + 68);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const LAMP_SLOTS = 14;
+const LAMP_SPACING = 16;
+const GANTRY_SPACING = 58;
+const ROADSIDE_SIGN_SLOTS = 6;
+const ROADSIDE_SIGN_SPACING = 28;
 
 function NightHighwayVenue({ weatherMode }: { weatherMode: WeatherMode }) {
   const isWet = weatherMode === 'rain';
   const roadTex = useMemo(() => buildHighwayRoadTexture(), []);
-  const gantryTex = useMemo(() => buildHighwayGantryTexture(), []);
+  const gantryTextures = useMemo(() => GANTRY_SPECS.map((spec) => buildHighwayGantryTexture(spec)), []);
+  const radarTex = useMemo(() => buildSpeedLimitRadarTexture(), []);
+  const exitTex3 = useMemo(() => buildExitCountdownTexture(3), []);
+  const exitTex2 = useMemo(() => buildExitCountdownTexture(2), []);
+  const exitTex1 = useMemo(() => buildExitCountdownTexture(1), []);
   const polesRef = useRef<(THREE.Group | null)[]>([]);
   const gantriesRef = useRef<(THREE.Group | null)[]>([]);
+  const signsRef = useRef<(THREE.Group | null)[]>([]);
   const scrollOffsetRef = useRef(0);
 
   useEffect(() => {
     return () => {
       roadTex?.dispose();
-      gantryTex?.dispose();
+      gantryTextures.forEach((t) => t?.dispose());
+      radarTex?.dispose();
+      exitTex3?.dispose();
+      exitTex2?.dispose();
+      exitTex1?.dispose();
     };
-  }, [roadTex, gantryTex]);
+  }, [roadTex, gantryTextures, radarTex, exitTex3, exitTex2, exitTex1]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const store = useConfiguratorStore.getState();
-    const speedMps = store.drivingMode === 'highway' ? Math.max(0, store.speedKmh / 3.6) : 0;
+    const speedMps = store.drivingMode === 'highway' && !store.crashed ? Math.max(0, store.speedKmh / 3.6) : 0;
     scrollOffsetRef.current += speedMps * dt;
 
     if (roadTex) {
@@ -409,22 +550,32 @@ function NightHighwayVenue({ weatherMode }: { weatherMode: WeatherMode }) {
       grp.position.z = z;
     }
 
-    const totalG = 2 * GANTRY_SPACING;
-    for (let i = 0; i < 2; i++) {
+    const totalG = GANTRY_SPECS.length * GANTRY_SPACING;
+    for (let i = 0; i < GANTRY_SPECS.length; i++) {
       const g = gantriesRef.current[i];
       if (!g) continue;
-      let z = i * GANTRY_SPACING + 22 - (scrollOffsetRef.current % totalG);
-      while (z < -30) z += totalG;
-      while (z > totalG - 30) z -= totalG;
+      let z = i * GANTRY_SPACING + 26 - (scrollOffsetRef.current % totalG);
+      while (z < -34) z += totalG;
+      while (z > totalG - 34) z -= totalG;
       g.position.z = z;
+    }
+
+    const totalS = ROADSIDE_SIGN_SLOTS * ROADSIDE_SIGN_SPACING;
+    for (let i = 0; i < ROADSIDE_SIGN_SLOTS; i++) {
+      const sg = signsRef.current[i];
+      if (!sg) continue;
+      let z = i * ROADSIDE_SIGN_SPACING + 16 - (scrollOffsetRef.current % totalS);
+      while (z < -32) z += totalS;
+      while (z > totalS - 32) z -= totalS;
+      sg.position.z = z;
     }
   });
 
   return (
     <group name="venue_night_highway">
       {/* Multi-Lane Night Motorway Asphalt */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 16]}>
-        <planeGeometry args={[18, 150]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 65]}>
+        <planeGeometry args={[18, 240]} />
         <meshStandardMaterial
           map={roadTex}
           color={isWet ? '#18202c' : '#262b35'}
@@ -434,26 +585,26 @@ function NightHighwayVenue({ weatherMode }: { weatherMode: WeatherMode }) {
         />
       </mesh>
       {/* Dark Embankment Shoulders Beyond Barriers */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 16]}>
-        <planeGeometry args={[120, 160]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 65]}>
+        <planeGeometry args={[140, 250]} />
         <meshStandardMaterial color="#070a10" roughness={0.95} />
       </mesh>
 
       {/* Left & Right Concrete Jersey Barriers + Steel W-Beam Guardrails */}
       {[-9.2, 9.2].map((bx, idx) => (
-        <group key={idx} position={[bx, 0, 16]}>
+        <group key={idx} position={[bx, 0, 65]}>
           <mesh position={[0, 0.44, 0]}>
-            <boxGeometry args={[0.55, 0.88, 150]} />
+            <boxGeometry args={[0.55, 0.88, 240]} />
             <meshStandardMaterial color="#2a303a" roughness={0.85} />
           </mesh>
           {/* Steel Guardrail Beam */}
           <mesh position={[bx > 0 ? -0.32 : 0.32, 0.56, 0]}>
-            <boxGeometry args={[0.08, 0.24, 150]} />
+            <boxGeometry args={[0.08, 0.24, 240]} />
             <meshStandardMaterial color="#687382" metalness={0.75} roughness={0.35} />
           </mesh>
           {/* Retroreflective Side Barrier Strip */}
           <mesh position={[bx > 0 ? -0.37 : 0.37, 0.62, 0]}>
-            <boxGeometry args={[0.02, 0.04, 150]} />
+            <boxGeometry args={[0.02, 0.04, 240]} />
             <meshStandardMaterial
               color="#ffd268"
               emissive="#ffaa22"
@@ -498,50 +649,147 @@ function NightHighwayVenue({ weatherMode }: { weatherMode: WeatherMode }) {
         </group>
       ))}
 
-      {/* Authentic Turkish KGM Overhead Highway Gantry Bridges (O-7 ANKARA 06 / KUZEY MARMARA) */}
-      {[0, 1].map((gi) => (
-        <group
-          key={gi}
-          ref={(el) => {
-            gantriesRef.current[gi] = el;
-          }}
-          position={[0, 0, gi * GANTRY_SPACING + 22]}
-        >
-          {/* Steel Lattice Gantry Towers */}
-          {[-9.6, 9.6].map((tx, tidx) => (
-            <mesh key={tidx} position={[tx, 3.8, 0]}>
-              <boxGeometry args={[0.42, 7.6, 0.42]} />
+      {/* 3 Distinct Authentic Turkish KGM Overhead Highway Gantry Bridges */}
+      {GANTRY_SPECS.map((_, gi) => {
+        const tex = gantryTextures[gi] ?? null;
+        return (
+          <group
+            key={gi}
+            ref={(el) => {
+              gantriesRef.current[gi] = el;
+            }}
+            position={[0, 0, gi * GANTRY_SPACING + 26]}
+          >
+            {/* Steel Lattice Gantry Towers */}
+            {[-9.6, 9.6].map((tx, tidx) => (
+              <mesh key={tidx} position={[tx, 3.8, 0]}>
+                <boxGeometry args={[0.42, 7.6, 0.42]} />
+                <meshStandardMaterial color="#4e5868" metalness={0.72} roughness={0.38} />
+              </mesh>
+            ))}
+            {/* Overhead Truss Span */}
+            <mesh position={[0, 7.3, 0]}>
+              <boxGeometry args={[19.8, 0.55, 0.42]} />
               <meshStandardMaterial color="#4e5868" metalness={0.72} roughness={0.38} />
             </mesh>
-          ))}
-          {/* Overhead Truss Span */}
-          <mesh position={[0, 7.3, 0]}>
-            <boxGeometry args={[19.8, 0.55, 0.42]} />
-            <meshStandardMaterial color="#4e5868" metalness={0.72} roughness={0.38} />
-          </mesh>
-          {/* Illuminated KGM Green Destination Signboard */}
-          <mesh position={[0, 6.9, -0.26]} rotation={[0, Math.PI, 0]}>
-            <planeGeometry args={[11.2, 2.75]} />
-            <meshStandardMaterial
-              map={gantryTex}
-              emissive="#1e6b40"
-              emissiveMap={gantryTex}
-              emissiveIntensity={0.85}
-              roughness={0.32}
-            />
-          </mesh>
-          <mesh position={[0, 6.9, 0.26]}>
-            <planeGeometry args={[11.2, 2.75]} />
-            <meshStandardMaterial
-              map={gantryTex}
-              emissive="#1e6b40"
-              emissiveMap={gantryTex}
-              emissiveIntensity={0.85}
-              roughness={0.32}
-            />
-          </mesh>
-        </group>
-      ))}
+            {/* Illuminated KGM Green Destination Signboard */}
+            <mesh position={[0, 6.9, -0.26]} rotation={[0, Math.PI, 0]}>
+              <planeGeometry args={[11.6, 2.85]} />
+              <meshStandardMaterial
+                map={tex}
+                emissive="#1e6b40"
+                emissiveMap={tex}
+                emissiveIntensity={0.95}
+                roughness={0.32}
+              />
+            </mesh>
+            <mesh position={[0, 6.9, 0.26]}>
+              <planeGeometry args={[11.6, 2.85]} />
+              <meshStandardMaterial
+                map={tex}
+                emissive="#1e6b40"
+                emissiveMap={tex}
+                emissiveIntensity={0.95}
+                roughness={0.32}
+              />
+            </mesh>
+          </group>
+        );
+      })}
+
+      {/* Roadside Turkish Highway Signs: 130 Speed Limit / Radar, Exit Countdowns (300/200/100m), SOS Boxes & Delineators */}
+      {Array.from({ length: ROADSIDE_SIGN_SLOTS }).map((_, si) => {
+        const isRadar = si % 3 === 0;
+        const exitTex = si % 3 === 1 ? exitTex3 : si % 6 === 2 ? exitTex2 : exitTex1;
+        return (
+          <group
+            key={si}
+            ref={(el) => {
+              signsRef.current[si] = el;
+            }}
+            position={[0, 0, si * ROADSIDE_SIGN_SPACING + 16]}
+          >
+            {/* Right Shoulder (-X) Sign Post: alternating 130 RADAR KONTROL & Exit Countdown Chevron */}
+            <group position={[-9.85, 0, 0]}>
+              <mesh position={[0, 1.45, 0]}>
+                <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
+                <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
+              </mesh>
+              <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
+                <planeGeometry args={isRadar ? [1.22, 1.82] : [0.85, 1.68]} />
+                <meshStandardMaterial
+                  map={isRadar ? radarTex : exitTex}
+                  emissive="#ffffff"
+                  emissiveMap={isRadar ? radarTex : exitTex}
+                  emissiveIntensity={0.72}
+                  roughness={0.35}
+                />
+              </mesh>
+            </group>
+
+            {/* Left Shoulder (+X) Sign: Speed Limit mirror on Radar slots OR Orange Emergency SOS Callbox */}
+            <group position={[9.85, 0, 0]}>
+              {isRadar ? (
+                <>
+                  <mesh position={[0, 1.45, 0]}>
+                    <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
+                    <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
+                  </mesh>
+                  <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
+                    <planeGeometry args={[1.22, 1.82]} />
+                    <meshStandardMaterial
+                      map={radarTex}
+                      emissive="#ffffff"
+                      emissiveMap={radarTex}
+                      emissiveIntensity={0.72}
+                      roughness={0.35}
+                    />
+                  </mesh>
+                </>
+              ) : (
+                <>
+                  {/* Orange Turkish Motorway SOS Emergency Callbox */}
+                  <mesh position={[0, 1.05, 0]}>
+                    <boxGeometry args={[0.42, 2.1, 0.36]} />
+                    <meshStandardMaterial color="#e85d12" roughness={0.42} metalness={0.25} />
+                  </mesh>
+                  <mesh position={[0, 2.18, 0]}>
+                    <boxGeometry args={[0.32, 0.14, 0.28]} />
+                    <meshStandardMaterial
+                      color="#ffd028"
+                      emissive="#ff9c14"
+                      emissiveIntensity={2.8}
+                      toneMapped={false}
+                    />
+                  </mesh>
+                </>
+              )}
+            </group>
+
+            {/* Reflective Guardrail Delineator Posts */}
+            {[-8.85, 8.85].map((dx, di) => (
+              <group key={di} position={[dx, 0.92, 6]}>
+                <mesh>
+                  <boxGeometry args={[0.08, 0.32, 0.04]} />
+                  <meshStandardMaterial color="#e8eef6" roughness={0.4} />
+                </mesh>
+                <mesh position={[0, 0.06, -0.025]}>
+                  <boxGeometry args={[0.06, 0.1, 0.01]} />
+                  <meshStandardMaterial
+                    color={dx < 0 ? '#ff3038' : '#ffffff'}
+                    emissive={dx < 0 ? '#ff242c' : '#e6f2ff'}
+                    emissiveIntensity={2.2}
+                    toneMapped={false}
+                  />
+                </mesh>
+              </group>
+            ))}
+          </group>
+        );
+      })}
+
+      {/* Realistic 3-Lane Night Highway AI Traffic & Real-Time Collision System */}
+      <HighwayTraffic3D />
 
       {/* Warm Highway Overhead Lighting Pool */}
       <pointLight position={[0, 5.5, 4]} intensity={1.8} distance={20} color="#ffd6a0" />

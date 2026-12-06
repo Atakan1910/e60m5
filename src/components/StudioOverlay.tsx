@@ -39,6 +39,7 @@ import {
   getCarPaintById,
   type BmwSeriesGroup,
 } from '../config/bmwFleet';
+import { getCarDrivetrain } from '../config/carDrivetrains';
 import {
   ANGEL_EYE_PRESETS,
   CAMERA_PRESETS,
@@ -110,6 +111,8 @@ export function StudioOverlay() {
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
   const speedKmh = useConfiguratorStore((s) => s.speedKmh);
   const gear = useConfiguratorStore((s) => s.gear);
+  const crashed = useConfiguratorStore((s) => s.crashed);
+  const crashInfo = useConfiguratorStore((s) => s.crashInfo);
   const exhaustFlamesOn = useConfiguratorStore((s) => s.exhaustFlamesOn);
   const showGaugeCluster = useConfiguratorStore((s) => s.showGaugeCluster);
   const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
@@ -145,6 +148,7 @@ export function StudioOverlay() {
   const setVenueId = useConfiguratorStore((s) => s.setVenueId);
   const setWeatherMode = useConfiguratorStore((s) => s.setWeatherMode);
   const setDrivingMode = useConfiguratorStore((s) => s.setDrivingMode);
+  const restartHighway = useConfiguratorStore((s) => s.restartHighway);
   const toggleExhaustFlames = useConfiguratorStore((s) => s.toggleExhaustFlames);
   const toggleGaugeCluster = useConfiguratorStore((s) => s.toggleGaugeCluster);
   const toggleHood = useConfiguratorStore((s) => s.toggleHood);
@@ -199,6 +203,7 @@ export function StudioOverlay() {
   };
 
   const activeCar = getCarById(activeCarId);
+  const activeDrivetrain = getCarDrivetrain(activeCar.id);
   const activeBrand = getCarBrand(activeCar);
   const [seriesTab, setSeriesTab] = useState<BmwSeriesGroup>(activeCar.seriesGroup);
   const activePaint = getCarPaintById(activeCar, paintId);
@@ -262,9 +267,22 @@ export function StudioOverlay() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (document.activeElement?.tagName === 'INPUT') return;
+      const st = useConfiguratorStore.getState();
+
+      // Quick restart shortcut (R or Enter) on highway crash screen
+      if (st.crashed && st.drivingMode === 'highway') {
+        if (e.code === 'KeyR' || e.code === 'Enter') {
+          e.preventDefault();
+          heldKeysRef.current.clear();
+          st.restartHighway();
+          v10Audio.setVolume(st.volume);
+          v10Audio.start();
+        }
+        return;
+      }
+
       if (!isDrivingKey(e.code)) return;
 
-      const st = useConfiguratorStore.getState();
       const shouldCapture =
         e.code === 'KeyS' ||
         e.code === 'ArrowDown' ||
@@ -342,6 +360,13 @@ export function StudioOverlay() {
     }
   };
 
+  const handleRestartHighway = () => {
+    heldKeysRef.current.clear();
+    restartHighway();
+    v10Audio.setVolume(volume);
+    v10Audio.start();
+  };
+
   const handleExhaustPopBurst = () => {
     if (!exhaustFlamesOn) {
       toggleExhaustFlames();
@@ -414,7 +439,8 @@ export function StudioOverlay() {
           </div>
         </div>
         <div className="studio-spec-line">
-          {activeCar.year} · {activeCar.engineLabel} · {activeCar.horsepower} HP · {activePaint.oemName}
+          {activeCar.year} · {activeCar.engineLabel} · {activeCar.horsepower} HP ·{' '}
+          {activeDrivetrain.transmissionLabel} · {activeDrivetrain.topSpeedKmh} km/h
         </div>
         <div className="studio-status-pills">
           <span className="status-mini-pill">{venueLabel}</span>
@@ -1181,7 +1207,7 @@ export function StudioOverlay() {
       </aside>
 
       {/* Live Highway & Dyno Driving Controls Bar (Steer Left/Right + Brake + Gas) */}
-      {drivingMode !== 'static' && (
+      {drivingMode !== 'static' && !crashed && (
         <div
           className="drive-controls-dock"
           role="group"
@@ -1316,6 +1342,62 @@ export function StudioOverlay() {
 
       {/* Brand-Authentic Live RPM / Speed / Gear / Boost HUD Gauge Cluster */}
       <BrandGaugeCluster />
+
+      {/* Highway Crash Screen ("ÇARPTIN!") with Impact Telemetry & Instant Restart */}
+      {crashed && crashInfo && drivingMode === 'highway' && (
+        <div
+          className="crash-overlay"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="crash-modal-title"
+        >
+          <div className="crash-card">
+            <div className="crash-badge">
+              <TriangleAlert size={30} />
+            </div>
+            <h2 id="crash-modal-title" className="crash-title">
+              ÇARPTIN!
+            </h2>
+            <p className="crash-subtitle">
+              <strong>{activeCar.shortLabel}</strong> ile{' '}
+              <strong>{crashInfo.impactSpeedKmh} km/h</strong> hızda{' '}
+              <strong>{crashInfo.vehicleLabel}</strong> aracına çarptın.
+            </p>
+            <div className="crash-stats-grid">
+              <div className="crash-stat-box">
+                <span className="crash-stat-label">Çarpma Hızı</span>
+                <span className="crash-stat-value">{crashInfo.impactSpeedKmh} km/h</span>
+              </div>
+              <div className="crash-stat-box">
+                <span className="crash-stat-label">En Yüksek Hız</span>
+                <span className="crash-stat-value">{crashInfo.maxSpeedKmh} km/h</span>
+              </div>
+              <div className="crash-stat-box">
+                <span className="crash-stat-label">Kat Edilen</span>
+                <span className="crash-stat-value">{crashInfo.distanceKm.toFixed(2)} km</span>
+              </div>
+            </div>
+            <div className="crash-actions">
+              <button
+                type="button"
+                className="crash-restart-btn"
+                onClick={handleRestartHighway}
+              >
+                <RotateCw size={16} />
+                <span>Yeniden Başlat</span>
+                <kbd>R</kbd>
+              </button>
+              <button
+                type="button"
+                className="crash-exit-btn"
+                onClick={() => handleDrivingModeSelect('static')}
+              >
+                Showroom&apos;a Dön
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Subtle Interaction Hint (only shown when gauge cluster is hidden) */}
       {!showGaugeCluster && (

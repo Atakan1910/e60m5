@@ -141,6 +141,28 @@ describe('E60 M5 Configurator Store', () => {
     store.setSteerDir(-1);
     expect(useConfiguratorStore.getState().steerDir).toBe(-1);
 
+    // Highway crash & instant restart cycle
+    const prevNonce = useConfiguratorStore.getState().highwayResetNonce;
+    store.triggerCrash({
+      impactSpeedKmh: 196,
+      vehicleLabel: 'Kargo Kamyonu',
+      maxSpeedKmh: 245,
+      distanceKm: 1.84,
+    });
+    expect(useConfiguratorStore.getState().crashed).toBe(true);
+    expect(useConfiguratorStore.getState().crashInfo?.impactSpeedKmh).toBe(196);
+    expect(useConfiguratorStore.getState().signalMode).toBe('hazard');
+    expect(useConfiguratorStore.getState().engineRunning).toBe(false);
+
+    store.restartHighway();
+    expect(useConfiguratorStore.getState().crashed).toBe(false);
+    expect(useConfiguratorStore.getState().crashInfo).toBeNull();
+    expect(useConfiguratorStore.getState().speedKmh).toBe(10);
+    expect(useConfiguratorStore.getState().gear).toBe(1);
+    expect(useConfiguratorStore.getState().engineRunning).toBe(true);
+    expect(useConfiguratorStore.getState().signalMode).toBe('off');
+    expect(useConfiguratorStore.getState().highwayResetNonce).toBe(prevNonce + 1);
+
     store.setDrivingMode('dyno');
     expect(useConfiguratorStore.getState().venueId).toBe('dyno');
     expect(useConfiguratorStore.getState().drivingMode).toBe('dyno');

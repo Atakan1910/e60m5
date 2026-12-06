@@ -4,6 +4,7 @@
  */
 
 import type { EngineLayout } from '../config/bmwFleet';
+import type { CarDrivetrainSpec } from '../config/carDrivetrains';
 
 export const IDLE_RPM = 850;
 export const REDLINE_RPM = 8250;
@@ -120,14 +121,18 @@ export interface DrivingPhysicsState {
   flameTrigger: number;
 }
 
-// 7-speed performance ratios: gears 1-6 pull aggressively to top speed, 7th is relaxed autobahn overdrive
-const GEAR_TOP_SPEEDS = [0, 64, 114, 166, 220, 274, 326, 395];
-const GEAR_TORQUE_MULT = [0, 1.52, 1.24, 1.0, 0.82, 0.66, 0.52, 0.36];
+// Default E60 M5 7-speed SMG III fallback curve when caller does not specify a drivetrain
+const DEFAULT_DRIVETRAIN: CarDrivetrainSpec = {
+  transmissionLabel: '7-İleri SMG III',
+  gearTopSpeeds: [69, 104, 153, 198, 237, 275, 331],
+  topSpeedKmh: 330,
+  zeroToHundredSec: 4.7,
+};
 
 /**
  * Pure dynamic driving & 4WD Dyno pull integrator:
- * simulates authentic mechanical gear ratios, crisp upshift RPM drops, full coast-down to idle (Dyno)
- * or relaxed overdrive cruise (Highway), and deceleration overrun backfire flame triggers.
+ * uses each car's factory-verified transmission gear count (4..9 gears), per-gear redline speeds,
+ * 0-100 km/h launch thrust, aerodynamic drag up to true Vmax, full braking, and deceleration overrun backfires.
  */
 export function stepDrivingPhysics(
   state: DrivingPhysicsState,
@@ -138,20 +143,26 @@ export function stepDrivingPhysics(
   horsepower: number,
   engineRunning = true,
   braking = false,
+  drivetrain: CarDrivetrainSpec = DEFAULT_DRIVETRAIN,
 ): DrivingPhysicsState {
   const safeDt = Math.min(Math.max(dt, 0), 0.05);
-  const powerFactor = Math.max(0.78, Math.min(1.48, horsepower / 480));
+  const gears = drivetrain.gearTopSpeeds;
+  const maxGear = gears.length;
+  const gearTop = (g: number) => gears[Math.max(0, Math.min(maxGear - 1, g - 1))];
+
   let { rpm, speedKmh, gear } = state;
   let flameTrigger = 0;
 
+  if (gear > maxGear) gear = maxGear;
+
   // Engine turned OFF: coast rollers/car smoothly to 0 km/h and drop RPM cleanly to 0
   if (!engineRunning) {
-    const decel = (braking ? 110 : 48) + speedKmh * (braking ? 0.45 : 0.25);
+    const decel = (braking ? 115 : 48) + speedKmh * (braking ? 0.45 : 0.25);
     speedKmh = Math.max(0, speedKmh - decel * safeDt);
     if (speedKmh <= 1.2) {
       speedKmh = 0;
       gear = 0;
-    } else if (gear > 1 && (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm < redlineRpm * 0.28) {
+    } else if (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.28) {
       gear -= 1;
     }
     rpm = Math.max(0, rpm - 3200 * safeDt);
@@ -160,40 +171,46 @@ export function stepDrivingPhysics(
 
   // Brake pedal overrides throttle on ALL cars in both Dyno and Highway modes!
   const effectiveRev = revving && !braking;
+  const maxSpeed = drivetrain.topSpeedKmh;
 
-  const maxSpeed =
-    mode === 'dyno'
-      ? Math.min(316, 258 + horsepower * 0.088)
-      : Math.min(325, 268 + horsepower * 0.095);
+  // Compute physically grounded longitudinal acceleration (km/h/s) from real 0-100s benchmark,
+  // gear torque multiplication, and quadratic aerodynamic drag tapering smoothly at true Vmax!
+  const computePullAccel = (curGear: number, curSpeed: number): number => {
+    const baseLaunchKmhPerSec = 100 / Math.max(2.2, drivetrain.zeroToHundredSec);
+    // Low gears deliver strong wheel torque; upper gears fight quadratic air drag toward real topSpeedKmh
+    const gearTorque = Math.max(0.42, Math.min(1.38, gearTop(1) / Math.max(45, gearTop(curGear)) * 1.18 + 0.24));
+    const speedFrac = Math.max(0, Math.min(0.995, curSpeed / Math.max(120, maxSpeed)));
+    const aeroDragFactor = Math.max(0.08, 1 - Math.pow(speedFrac, 1.85) * 0.88);
+    // Subtle HP bonus in top-end pull above 180 km/h (high-HP V8/V10 pull harder at high speed)
+    const highEndPower = curSpeed > 160 ? Math.min(1.28, 0.82 + horsepower / 1150) : 1.0;
+    return baseLaunchKmhPerSec * 1.38 * gearTorque * aeroDragFactor * highEndPower;
+  };
 
   if (mode === 'dyno') {
     if (effectiveRev) {
-      // Engage 1st gear from standstill or kick down into optimal powerband if coasting in a tall gear
       if (gear < 1) gear = 1;
-      if (gear > 6) gear = 6;
-      while (gear > 1 && (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm < redlineRpm * 0.44) {
+      while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.44) {
         gear -= 1;
       }
 
-      const accel = 44 * powerFactor * GEAR_TORQUE_MULT[gear];
+      const accel = computePullAccel(gear, speedKmh) * 1.15;
       speedKmh = Math.min(maxSpeed, speedKmh + accel * safeDt);
 
-      // Upshift crisply at 98.5% redline through gears 1 -> 6
-      const ratioRpm = (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm;
-      if (ratioRpm >= redlineRpm * 0.985 && gear < 6) {
+      // Upshift crisply at 98.5% redline through car's exact factory gear count (4..9)
+      const ratioRpm = (speedKmh / gearTop(gear)) * redlineRpm;
+      if (ratioRpm >= redlineRpm * 0.985 && gear < maxGear) {
         gear += 1;
         flameTrigger = 1.0;
       }
 
-      // Compute mechanical RPM for active gear (smooth clutch engagement off the line in 1st)
-      const mechRpm = (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm;
+      const mechRpm = (speedKmh / gearTop(gear)) * redlineRpm;
       const launchFloor = gear === 1 ? IDLE_RPM + Math.min(1, speedKmh / 14) * 1650 : IDLE_RPM + 400;
       let desiredRpm = Math.max(launchFloor, mechRpm);
 
-      // Top-gear dyno rev-limiter bounce + crackle flames
-      if (gear === 6 && speedKmh >= maxSpeed - 1.5) {
+      // Vmax / top-gear rev-limiter bounce + crackle flames
+      if (speedKmh >= maxSpeed - 1.2 || (gear === maxGear && ratioRpm >= redlineRpm * 0.985)) {
         const limPulse = Math.sin((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.055);
-        desiredRpm = redlineRpm - 140 + limPulse * 110;
+        desiredRpm = Math.min(redlineRpm - 60, Math.max(desiredRpm, redlineRpm * 0.94)) + limPulse * 95;
         if (limPulse > 0.65) {
           flameTrigger = Math.max(flameTrigger, 0.9);
         }
@@ -214,12 +231,11 @@ export function stepDrivingPhysics(
           gear = 0;
         } else {
           if (gear < 1) gear = 1;
-          while (gear > 1 && (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm < redlineRpm * 0.28) {
+          while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.28) {
             gear -= 1;
           }
         }
 
-        // Authentic lift-off overrun backfires ONLY while actively coasting down from mid/high RPM
         if (speedKmh > 24 && rpm > redlineRpm * 0.36 && Math.random() < safeDt * 5.2) {
           flameTrigger = 0.95;
         }
@@ -229,10 +245,9 @@ export function stepDrivingPhysics(
       }
 
       if (gear === 0) {
-        // Settled at 0 km/h in Neutral -> drop cleanly all the way down to exact IDLE_RPM (850)
         rpm = stepEngineRpm(rpm, true, false, safeDt, redlineRpm);
       } else {
-        const coastRpm = Math.max(IDLE_RPM, (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm);
+        const coastRpm = Math.max(IDLE_RPM, (speedKmh / gearTop(gear)) * redlineRpm);
         rpm = rpm + (coastRpm - rpm) * Math.min(1, safeDt * 10);
         if (Math.abs(rpm - IDLE_RPM) < 12 && speedKmh < 4) {
           rpm = IDLE_RPM;
@@ -244,18 +259,18 @@ export function stepDrivingPhysics(
   }
 
   // ==================== GECE OTOYOLU (NIGHT HIGHWAY) ====================
-  // All cars creep smoothly at a steady 10 km/h baseline; accelerate on throttle, brake down to 0 km/h,
-  // and return smoothly back to 10 km/h whenever throttle & brake are released!
+  // Steady 10 km/h creep baseline; authentic car-specific gear ratios & top speed on throttle;
+  // full braking down to 0 km/h; smooth return back to 10 km/h on release!
   const cruiseSpeed = HIGHWAY_BASE_SPEED_KMH;
   if (braking) {
-    const decel = 105 + speedKmh * 0.48;
+    const decel = 108 + speedKmh * 0.5;
     speedKmh = Math.max(0, speedKmh - decel * safeDt);
     if (speedKmh <= 1.2) {
       speedKmh = 0;
       gear = 0;
     } else {
       if (gear < 1) gear = 1;
-      while (gear > 1 && (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm < redlineRpm * 0.26) {
+      while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.26) {
         gear -= 1;
       }
     }
@@ -265,7 +280,7 @@ export function stepDrivingPhysics(
     if (gear === 0) {
       rpm = stepEngineRpm(rpm, true, false, safeDt, redlineRpm);
     } else {
-      const brakeRpm = Math.max(IDLE_RPM, (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm);
+      const brakeRpm = Math.max(IDLE_RPM, (speedKmh / gearTop(gear)) * redlineRpm);
       rpm = rpm + (brakeRpm - rpm) * Math.min(1, safeDt * 12);
     }
     return { rpm, speedKmh, gear, flameTrigger };
@@ -273,26 +288,26 @@ export function stepDrivingPhysics(
 
   if (effectiveRev) {
     if (gear < 1) gear = 1;
-    if (gear > 6) gear = 6;
-    while (gear > 1 && (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm < redlineRpm * 0.46) {
+    while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.46) {
       gear -= 1;
     }
 
-    const accel = 42 * powerFactor * GEAR_TORQUE_MULT[gear];
-    speedKmh = Math.min(maxSpeed, speedKmh + Math.max(8, accel) * safeDt);
+    const accel = computePullAccel(gear, speedKmh);
+    speedKmh = Math.min(maxSpeed, speedKmh + Math.max(3.5, accel) * safeDt);
 
-    const ratioRpm = (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm;
-    if (ratioRpm >= redlineRpm * 0.985 && gear < 6) {
+    const ratioRpm = (speedKmh / gearTop(gear)) * redlineRpm;
+    if (ratioRpm >= redlineRpm * 0.985 && gear < maxGear) {
       gear += 1;
       flameTrigger = 1.0;
     }
 
-    const mechRpm = (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm;
+    const mechRpm = (speedKmh / gearTop(gear)) * redlineRpm;
     const launchFloor = gear === 1 ? IDLE_RPM + Math.min(1, speedKmh / 14) * 1550 : IDLE_RPM + 500;
     let desiredRpm = Math.max(launchFloor, mechRpm);
-    if (gear === 6 && speedKmh >= maxSpeed - 1.5) {
+
+    if (speedKmh >= maxSpeed - 1.2 || (gear === maxGear && ratioRpm >= redlineRpm * 0.985)) {
       const limPulse = Math.sin((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.055);
-      desiredRpm = redlineRpm - 140 + limPulse * 110;
+      desiredRpm = Math.min(redlineRpm - 60, Math.max(desiredRpm, redlineRpm * 0.94)) + limPulse * 95;
       if (limPulse > 0.65) flameTrigger = Math.max(flameTrigger, 0.85);
     }
 
@@ -312,7 +327,7 @@ export function stepDrivingPhysics(
     }
 
     if (gear < 1) gear = 1;
-    while (gear > 1 && (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm < redlineRpm * 0.26) {
+    while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.26) {
       gear -= 1;
     }
     if (speedKmh <= cruiseSpeed + 0.6) {
@@ -321,8 +336,8 @@ export function stepDrivingPhysics(
 
     const creepRpm =
       speedKmh <= cruiseSpeed + 0.6
-        ? Math.max(IDLE_RPM + 220, (cruiseSpeed / GEAR_TOP_SPEEDS[1]) * redlineRpm)
-        : Math.max(IDLE_RPM + 220, (speedKmh / GEAR_TOP_SPEEDS[gear]) * redlineRpm);
+        ? Math.max(IDLE_RPM + 200, (cruiseSpeed / gearTop(1)) * redlineRpm)
+        : Math.max(IDLE_RPM + 200, (speedKmh / gearTop(gear)) * redlineRpm);
     rpm = rpm + (creepRpm - rpm) * Math.min(1, safeDt * 9);
     rpm = Math.max(IDLE_RPM, Math.min(redlineRpm - 80, rpm));
   }
@@ -711,6 +726,49 @@ export class V10EngineAudio {
     osc.connect(gain).connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.03);
+  }
+
+  /** Synthesized metallic impact crunch + low sub-bass thud on highway collision */
+  public playCrashImpact(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+
+    // 1. Sub-bass impact punch
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(125, now);
+    thud.frequency.exponentialRampToValueAtTime(26, now + 0.34);
+    thudGain.gain.setValueAtTime(0.7, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    thud.connect(thudGain).connect(this.masterGain);
+    thud.start(now);
+    thud.stop(now + 0.4);
+
+    // 2. Filtered metallic crunch burst
+    const len = Math.floor(ctx.sampleRate * 0.48);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.7);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1100, now);
+    filter.frequency.exponentialRampToValueAtTime(240, now + 0.45);
+    filter.Q.value = 1.1;
+
+    const crunchGain = ctx.createGain();
+    crunchGain.gain.setValueAtTime(0.65, now);
+    crunchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+    noise.connect(filter).connect(crunchGain).connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 0.49);
   }
 
   public setVolume(vol: number): void {

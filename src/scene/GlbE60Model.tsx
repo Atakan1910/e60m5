@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getCarById, getCarPaintById } from '../config/bmwFleet';
+import { getCarDrivetrain } from '../config/carDrivetrains';
 import { getWheelById } from '../config/e60Config';
 import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
 import { stepDrivingPhysics, stepEngineRpm, v10Audio } from '../audio/v10EngineAudio';
@@ -165,9 +166,12 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
   const braking = useConfiguratorStore((s) => s.braking);
   const steerDir = useConfiguratorStore((s) => s.steerDir);
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const crashed = useConfiguratorStore((s) => s.crashed);
+  const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
   const setGlbReport = useConfiguratorStore((s) => s.setGlbReport);
 
   const car = getCarById(activeCarId);
+  const drivetrain = getCarDrivetrain(car.id);
   const paint = getCarPaintById(car, paintId);
   const wheel = getWheelById(wheelId);
 
@@ -2452,17 +2456,15 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     rpmRef.current = st.rpm;
     speedRef.current = st.speedKmh;
     gearRef.current = st.gear;
-    if (drivingMode !== 'highway') {
-      laneXRef.current = 0;
-      steerAngleRef.current = 0;
-      liveDriveMotion.laneX = 0;
-      liveDriveMotion.yawRad = 0;
-      if (vehicleRootRef.current) {
-        vehicleRootRef.current.position.x = 0;
-        vehicleRootRef.current.rotation.y = 0;
-      }
+    laneXRef.current = 0;
+    steerAngleRef.current = 0;
+    liveDriveMotion.laneX = 0;
+    liveDriveMotion.yawRad = 0;
+    if (vehicleRootRef.current) {
+      vehicleRootRef.current.position.x = 0;
+      vehicleRootRef.current.rotation.y = 0;
     }
-  }, [drivingMode, car.id]);
+  }, [drivingMode, car.id, highwayResetNonce]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -2518,7 +2520,12 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     let nextSpeed = 0;
     let nextGear = 0;
 
-    if (drivingMode === 'dyno' || drivingMode === 'highway') {
+    if (crashed && drivingMode === 'highway') {
+      // Freeze car immediately at impact point with hazards flashing until user clicks "Yeniden Başlat"
+      nextRpm = 0;
+      nextSpeed = 0;
+      nextGear = 0;
+    } else if (drivingMode === 'dyno' || drivingMode === 'highway') {
       const phys = stepDrivingPhysics(
         {
           rpm: rpmRef.current,
@@ -2533,12 +2540,19 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         car.horsepower,
         engineRunning,
         braking,
+        drivetrain,
       );
       nextRpm = phys.rpm;
       nextSpeed = phys.speedKmh;
       nextGear = phys.gear;
       if (engineRunning && phys.flameTrigger > 0.2) {
         v10Audio.triggerBackfire(phys.flameTrigger);
+      }
+      if (drivingMode === 'highway') {
+        if (nextSpeed > liveDriveMotion.maxSpeedKmh) {
+          liveDriveMotion.maxSpeedKmh = nextSpeed;
+        }
+        liveDriveMotion.distanceMeters += (nextSpeed / 3.6) * dt;
       }
     } else {
       nextRpm = stepEngineRpm(rpmRef.current, engineRunning, revving && !braking, dt, car.redlineRpm);
@@ -2550,29 +2564,31 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     speedRef.current = nextSpeed;
     gearRef.current = nextGear;
 
-    if (engineRunning) {
+    if (engineRunning && !crashed) {
       v10Audio.update(nextRpm, revving && !braking);
     }
 
     // Highway Left/Right Steering, Smooth 3-Lane Weaving, Heading Yaw & Front Wheel Turning (ALL 37 Cars!)
     const steerLerp = 1 - Math.exp(-9.5 * dt);
-    const targetSteer = drivingMode === 'highway' ? steerDir : 0;
+    const targetSteer = drivingMode === 'highway' && !crashed ? steerDir : 0;
     steerAngleRef.current = THREE.MathUtils.lerp(steerAngleRef.current, targetSteer, steerLerp);
 
     let effectiveYaw = 0;
     if (drivingMode === 'highway') {
-      const maxLaneX = 5.5;
-      const moveFactor = nextSpeed > 0.6 ? Math.min(1, 0.36 + nextSpeed / 190) : 0;
-      const latSpeed = 7.4 * moveFactor;
-      const prevX = laneXRef.current;
-      laneXRef.current = THREE.MathUtils.clamp(
-        laneXRef.current + steerAngleRef.current * latSpeed * dt,
-        -maxLaneX,
-        maxLaneX,
-      );
-      const actualMove = Math.abs(laneXRef.current - prevX) / Math.max(dt, 0.001);
-      const yawScale = Math.min(1, actualMove / 2.2);
-      effectiveYaw = steerAngleRef.current * 0.145 * yawScale;
+      if (!crashed) {
+        const maxLaneX = 5.5;
+        const moveFactor = nextSpeed > 0.6 ? Math.min(1, 0.36 + nextSpeed / 190) : 0;
+        const latSpeed = 7.4 * moveFactor;
+        const prevX = laneXRef.current;
+        laneXRef.current = THREE.MathUtils.clamp(
+          laneXRef.current + steerAngleRef.current * latSpeed * dt,
+          -maxLaneX,
+          maxLaneX,
+        );
+        const actualMove = Math.abs(laneXRef.current - prevX) / Math.max(dt, 0.001);
+        const yawScale = Math.min(1, actualMove / 2.2);
+        effectiveYaw = steerAngleRef.current * 0.145 * yawScale;
+      }
     } else {
       laneXRef.current = THREE.MathUtils.lerp(laneXRef.current, 0, lerpSpeed);
     }

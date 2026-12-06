@@ -21,6 +21,7 @@ function CameraRig() {
   const showroomTour = useConfiguratorStore((s) => s.showroomTour);
   const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
 
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const isTransitioningRef = useRef(false);
@@ -57,21 +58,23 @@ function CameraRig() {
     prevSeatRef.current = seatedSeat;
   }, [cameraView, seatedSeat]);
 
-  // Smoothly align into rear dynamic chase camera when entering Night Highway (so A=Left, D=Right!)
+  // Smoothly align into rear dynamic chase camera when entering/restarting Night Highway (so A=Left, D=Right!)
   useEffect(() => {
     if (seatedSeat !== 'none') return;
     if (drivingMode === 'highway') {
       const laneX = liveDriveMotion.laneX;
+      prevLaneXRef.current = laneX;
       targetPos.current.set(laneX, 1.92, -5.95);
       targetLook.current.set(laneX, 0.78, 2.2);
       isTransitioningRef.current = true;
     } else {
+      prevLaneXRef.current = 0;
       const preset = getCameraPreset(useConfiguratorStore.getState().cameraView);
       targetPos.current.set(...preset.position);
       targetLook.current.set(...preset.target);
       isTransitioningRef.current = true;
     }
-  }, [drivingMode, seatedSeat]);
+  }, [drivingMode, seatedSeat, highwayResetNonce]);
 
   // If suspension height changes while seated inside the cabin, shift eye Y smoothly with the car!
   useEffect(() => {
@@ -108,6 +111,17 @@ function CameraRig() {
       targetPos.current.x += laneDeltaX;
       targetLook.current.x += laneDeltaX;
       prevLaneXRef.current = curLaneX;
+      controls.update();
+    }
+
+    // Crisp damped impact camera shake on highway collision
+    if (liveDriveMotion.crashShake > 0.01) {
+      const s = liveDriveMotion.crashShake;
+      const jitterX = (Math.sin(performance.now() * 0.09) * 0.16) * s;
+      const jitterY = (Math.cos(performance.now() * 0.11) * 0.12) * s;
+      camera.position.x += jitterX * dt * 16;
+      camera.position.y = Math.max(0.45, camera.position.y + jitterY * dt * 16);
+      liveDriveMotion.crashShake = Math.max(0, s - dt * 2.4);
       controls.update();
     }
 
@@ -185,14 +199,28 @@ export function StudioScene() {
               : weatherMode === 'snow'
                 ? '#a8bdd4'
                 : '#b8d4ee';
-  const fogNear = weatherMode === 'clear' ? 22 : 12;
-  const fogFar = weatherMode === 'clear' ? 62 : 42;
+  const fogNear =
+    venueId === 'highway'
+      ? weatherMode === 'clear'
+        ? 48
+        : 28
+      : weatherMode === 'clear'
+        ? 22
+        : 12;
+  const fogFar =
+    venueId === 'highway'
+      ? weatherMode === 'clear'
+        ? 148
+        : 95
+      : weatherMode === 'clear'
+        ? 62
+        : 42;
 
   return (
     <Canvas
       shadows={isUltra}
       dpr={isUltra ? [1, 2] : [1, 1.25]}
-      camera={{ position: [4.65, 1.62, 5.85], fov: 40, near: 0.04, far: 140 }}
+      camera={{ position: [4.65, 1.62, 5.85], fov: 40, near: 0.04, far: 220 }}
       gl={{
         antialias: true,
         powerPreference: 'high-performance',
