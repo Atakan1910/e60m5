@@ -391,7 +391,7 @@ function NightHighwayVenue({ weatherMode }: { weatherMode: WeatherMode }) {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const store = useConfiguratorStore.getState();
-    const speedMps = store.drivingMode === 'highway' ? Math.max(12, store.speedKmh / 3.6) : 0;
+    const speedMps = store.drivingMode === 'highway' ? Math.max(0, store.speedKmh / 3.6) : 0;
     scrollOffsetRef.current += speedMps * dt;
 
     if (roadTex) {

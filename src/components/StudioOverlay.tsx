@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   Armchair,
@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudRain,
+  Disc,
   DoorOpen,
   Flame,
   Gauge,
@@ -110,7 +111,6 @@ export function StudioOverlay() {
   const speedKmh = useConfiguratorStore((s) => s.speedKmh);
   const gear = useConfiguratorStore((s) => s.gear);
   const exhaustFlamesOn = useConfiguratorStore((s) => s.exhaustFlamesOn);
-  const licensePlate = useConfiguratorStore((s) => s.licensePlate);
   const showGaugeCluster = useConfiguratorStore((s) => s.showGaugeCluster);
   const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
   const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
@@ -120,17 +120,14 @@ export function StudioOverlay() {
   const showroomTour = useConfiguratorStore((s) => s.showroomTour);
   const engineRunning = useConfiguratorStore((s) => s.engineRunning);
   const revving = useConfiguratorStore((s) => s.revving);
+  const braking = useConfiguratorStore((s) => s.braking);
+  const steerDir = useConfiguratorStore((s) => s.steerDir);
   const rpm = useConfiguratorStore((s) => s.rpm);
   const volume = useConfiguratorStore((s) => s.volume);
   const customAudioName = useConfiguratorStore((s) => s.customAudioName);
   const glbName = useConfiguratorStore((s) => s.glbName);
   const glbReport = useConfiguratorStore((s) => s.glbReport);
   const glbError = useConfiguratorStore((s) => s.glbError);
-
-  const [plateDraft, setPlateDraft] = useState(licensePlate);
-  useEffect(() => {
-    setPlateDraft(licensePlate);
-  }, [licensePlate]);
 
   const selectCar = useConfiguratorStore((s) => s.selectCar);
   const setPaintId = useConfiguratorStore((s) => s.setPaintId);
@@ -149,7 +146,6 @@ export function StudioOverlay() {
   const setWeatherMode = useConfiguratorStore((s) => s.setWeatherMode);
   const setDrivingMode = useConfiguratorStore((s) => s.setDrivingMode);
   const toggleExhaustFlames = useConfiguratorStore((s) => s.toggleExhaustFlames);
-  const setLicensePlate = useConfiguratorStore((s) => s.setLicensePlate);
   const toggleGaugeCluster = useConfiguratorStore((s) => s.toggleGaugeCluster);
   const toggleHood = useConfiguratorStore((s) => s.toggleHood);
   const toggleTrunk = useConfiguratorStore((s) => s.toggleTrunk);
@@ -160,6 +156,8 @@ export function StudioOverlay() {
   const toggleShowroomTour = useConfiguratorStore((s) => s.toggleShowroomTour);
   const setEngineRunning = useConfiguratorStore((s) => s.setEngineRunning);
   const setRevving = useConfiguratorStore((s) => s.setRevving);
+  const setBraking = useConfiguratorStore((s) => s.setBraking);
+  const setSteerDir = useConfiguratorStore((s) => s.setSteerDir);
   const setVolume = useConfiguratorStore((s) => s.setVolume);
   const setCustomAudioName = useConfiguratorStore((s) => s.setCustomAudioName);
   const setGlbModel = useConfiguratorStore((s) => s.setGlbModel);
@@ -225,28 +223,92 @@ export function StudioOverlay() {
     document.documentElement.setAttribute('data-theme', nightMode ? 'dark' : 'light');
   }, [nightMode]);
 
-  // Keyboard shortcut: hold Space to rev V10 when engine is running
+  // Multi-key keyboard driving controls:
+  // Space / W / ArrowUp = Gas | S / ArrowDown = Brake (all cars!) | A/ArrowLeft & D/ArrowRight = Steer (Highway)
+  const heldKeysRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !e.repeat && document.activeElement?.tagName !== 'INPUT') {
-        if (useConfiguratorStore.getState().engineRunning) {
-          e.preventDefault();
-          setRevving(true);
-        }
+    const syncKeysToStore = () => {
+      const keys = heldKeysRef.current;
+      const st = useConfiguratorStore.getState();
+
+      const gasHeld = keys.has('Space') || keys.has('KeyW') || keys.has('ArrowUp');
+      const brakeHeld = keys.has('KeyS') || keys.has('ArrowDown');
+      const leftHeld = keys.has('KeyA') || keys.has('ArrowLeft');
+      const rightHeld = keys.has('KeyD') || keys.has('ArrowRight');
+
+      if (st.engineRunning) {
+        setRevving(gasHeld);
+      }
+      setBraking(brakeHeld);
+      if (st.drivingMode === 'highway') {
+        const nextSteer = leftHeld && !rightHeld ? 1 : rightHeld && !leftHeld ? -1 : 0;
+        setSteerDir(nextSteer);
+      } else {
+        setSteerDir(0);
       }
     };
+
+    const isDrivingKey = (code: string) =>
+      code === 'Space' ||
+      code === 'KeyW' ||
+      code === 'KeyS' ||
+      code === 'KeyA' ||
+      code === 'KeyD' ||
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (document.activeElement?.tagName === 'INPUT') return;
+      if (!isDrivingKey(e.code)) return;
+
+      const st = useConfiguratorStore.getState();
+      const shouldCapture =
+        e.code === 'KeyS' ||
+        e.code === 'ArrowDown' ||
+        ((e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp') && st.engineRunning) ||
+        st.drivingMode === 'highway';
+      if (!shouldCapture) return;
+
+      e.preventDefault();
+      if (!heldKeysRef.current.has(e.code)) {
+        heldKeysRef.current.add(e.code);
+        syncKeysToStore();
+      }
+    };
+
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+      if (document.activeElement?.tagName === 'INPUT') return;
+      if (!isDrivingKey(e.code)) return;
+
+      if (heldKeysRef.current.has(e.code)) {
+        e.preventDefault();
+        heldKeysRef.current.delete(e.code);
+        syncKeysToStore();
+      } else if (e.code === 'Space' && useConfiguratorStore.getState().engineRunning) {
+        e.preventDefault();
         setRevving(false);
       }
     };
+
+    const onWindowBlur = () => {
+      heldKeysRef.current.clear();
+      setRevving(false);
+      setBraking(false);
+      setSteerDir(0);
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
-  }, [setRevving]);
+  }, [setRevving, setBraking, setSteerDir]);
 
   const handleEngineToggle = () => {
     if (engineRunning) {
@@ -272,6 +334,14 @@ export function StudioOverlay() {
     }
   };
 
+  const handleVenueSelect = (id: VenueId) => {
+    setVenueId(id);
+    if (id === 'dyno' || id === 'highway') {
+      v10Audio.setVolume(volume);
+      v10Audio.start();
+    }
+  };
+
   const handleExhaustPopBurst = () => {
     if (!exhaustFlamesOn) {
       toggleExhaustFlames();
@@ -287,23 +357,6 @@ export function StudioOverlay() {
       setRevving(false);
       v10Audio.triggerBackfire(0.95);
     }, 340);
-  };
-
-  const handlePlateInputChange = (raw: string) => {
-    const formatted = raw
-      .toUpperCase()
-      .replace(/[^A-Z0-9\s-]/g, '')
-      .slice(0, 12);
-    setPlateDraft(formatted);
-    if (formatted.trim().length > 0) {
-      setLicensePlate(formatted);
-    }
-  };
-
-  const handlePlateBlur = () => {
-    const clean = plateDraft.trim() || '06 AA 1107';
-    setLicensePlate(clean);
-    setPlateDraft(clean);
   };
 
   const venueLabel =
@@ -364,11 +417,10 @@ export function StudioOverlay() {
           {activeCar.year} · {activeCar.engineLabel} · {activeCar.horsepower} HP · {activePaint.oemName}
         </div>
         <div className="studio-status-pills">
-          <span className="status-mini-pill plate-mini">{licensePlate}</span>
           <span className="status-mini-pill">{venueLabel}</span>
           {drivingMode !== 'static' && (
             <span className="status-mini-pill live-drive">
-              {drivingMode === 'dyno' ? 'DYNO' : 'OTOYOL'} · {speedKmh} KM/H · V{gear}
+              {drivingMode === 'dyno' ? 'DYNO' : 'OTOYOL'} · {speedKmh} KM/H · {gear > 0 ? `V${gear}` : 'N'}
             </span>
           )}
         </div>
@@ -454,7 +506,7 @@ export function StudioOverlay() {
                 key={v.id}
                 type="button"
                 className={`studio-chip venue-chip ${venueId === v.id ? 'active' : ''}`}
-                onClick={() => setVenueId(v.id)}
+                onClick={() => handleVenueSelect(v.id)}
                 aria-pressed={venueId === v.id}
               >
                 {renderVenueIcon(v.id)}
@@ -675,27 +727,8 @@ export function StudioOverlay() {
           )}
         </section>
 
-        {/* 2B. 3D Turkish License Plate & Brand Gauge Cluster Toggle */}
+        {/* 2B. Brand Gauge Cluster Toggle */}
         <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">3D Plaka &amp; Gösterge</span>
-            <span className="section-meta">Ön + Arka TR</span>
-          </div>
-          <div className="tr-plate-editor">
-            <span className="tr-plate-band" aria-hidden="true">
-              TR
-            </span>
-            <input
-              type="text"
-              className="tr-plate-input"
-              value={plateDraft}
-              maxLength={12}
-              aria-label="3D Araç Plakası"
-              placeholder="06 AA 1107"
-              onChange={(e) => handlePlateInputChange(e.target.value)}
-              onBlur={handlePlateBlur}
-            />
-          </div>
           <div className="toggle-row">
             <span>Marka Devir Göstergesi</span>
             <button
@@ -938,16 +971,45 @@ export function StudioOverlay() {
                 type="button"
                 className={`btn-rev ${revving ? 'revving' : ''}`}
                 disabled={!engineRunning}
-                onPointerDown={() => setRevving(true)}
-                onPointerUp={() => setRevving(false)}
-                onPointerLeave={() => setRevving(false)}
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  setRevving(true);
+                }}
+                onPointerUp={(e) => {
+                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                  setRevving(false);
+                }}
+                onLostPointerCapture={() => setRevving(false)}
                 onPointerCancel={() => setRevving(false)}
-                title="Basılı tut veya Boşluk (Space) tuşuna bas"
+                title="Basılı tut veya W / Space tuşuna bas"
               >
                 <Flame size={15} />
                 <span>Gaz Ver</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              className={`btn-brake ${braking ? 'braking' : ''}`}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                setBraking(true);
+              }}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                setBraking(false);
+              }}
+              onLostPointerCapture={() => setBraking(false)}
+              onPointerCancel={() => setBraking(false)}
+              title="Basılı tut veya S / Aşağı Ok tuşuna bas (tüm araçlarda fren & stop lambaları)"
+            >
+              <Disc size={15} />
+              <span>Fren (S)</span>
+            </button>
 
             <div className="toggle-row" style={{ fontSize: '0.76rem' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1117,6 +1179,105 @@ export function StudioOverlay() {
           </div>
         </section>
       </aside>
+
+      {/* Live Highway & Dyno Driving Controls Bar (Steer Left/Right + Brake + Gas) */}
+      {drivingMode !== 'static' && (
+        <div
+          className="drive-controls-dock"
+          role="group"
+          aria-label="Sürüş kontrolleri: direksiyon, fren ve gaz"
+        >
+          {drivingMode === 'highway' && (
+            <button
+              type="button"
+              className={`drive-ctrl-btn ${steerDir === 1 ? 'active' : ''}`}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                setSteerDir(1);
+              }}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                setSteerDir(0);
+              }}
+              onLostPointerCapture={() => setSteerDir(0)}
+              onPointerCancel={() => setSteerDir(0)}
+              title="Sola Dön (A veya Sol Ok)"
+            >
+              <ArrowLeft size={15} />
+              <span>Sol</span>
+              <kbd>A</kbd>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`drive-ctrl-btn drive-brake-btn ${braking ? 'active' : ''}`}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              setBraking(true);
+            }}
+            onPointerUp={(e) => {
+              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+              setBraking(false);
+            }}
+            onLostPointerCapture={() => setBraking(false)}
+            onPointerCancel={() => setBraking(false)}
+            title="Fren (S veya Aşağı Ok)"
+          >
+            <Disc size={15} />
+            <span>Fren</span>
+            <kbd>S</kbd>
+          </button>
+          <button
+            type="button"
+            className={`drive-ctrl-btn drive-gas-btn ${revving && !braking ? 'active' : ''}`}
+            disabled={!engineRunning}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              setRevving(true);
+            }}
+            onPointerUp={(e) => {
+              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+              setRevving(false);
+            }}
+            onLostPointerCapture={() => setRevving(false)}
+            onPointerCancel={() => setRevving(false)}
+            title="Gaz Ver (W, Yukarı Ok veya Space)"
+          >
+            <Flame size={15} />
+            <span>Gaz</span>
+            <kbd>W</kbd>
+          </button>
+          {drivingMode === 'highway' && (
+            <button
+              type="button"
+              className={`drive-ctrl-btn ${steerDir === -1 ? 'active' : ''}`}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                setSteerDir(-1);
+              }}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                setSteerDir(0);
+              }}
+              onLostPointerCapture={() => setSteerDir(0)}
+              onPointerCancel={() => setSteerDir(0)}
+              title="Sağa Dön (D veya Sağ Ok)"
+            >
+              <span>Sağ</span>
+              <kbd>D</kbd>
+              <ArrowRight size={15} />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Bottom Camera Presets & Showroom Tour Bar */}
       <nav className="studio-bottom-bar" aria-label="Kamera açıları ve showroom turu">

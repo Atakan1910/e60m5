@@ -206,14 +206,6 @@
   color: var(--text-secondary);
 }
 
-.status-mini-pill.plate-mini {
-  background: linear-gradient(90deg, #003399 0%, #003399 18%, rgba(244, 247, 252, 0.94) 18%, rgba(244, 247, 252, 0.94) 100%);
-  color: #0b0e14;
-  border-color: rgba(255, 255, 255, 0.35);
-  padding-left: 18px;
-  font-weight: 800;
-}
-
 .status-mini-pill.live-drive {
   background: rgba(230, 28, 40, 0.24);
   border-color: rgba(255, 70, 82, 0.72);
@@ -252,47 +244,6 @@
   border-color: rgba(255, 72, 82, 0.85);
   color: #ffffff;
   box-shadow: 0 0 12px rgba(230, 28, 40, 0.28);
-}
-
-/* Authentic Embossed TR License Plate Editor */
-.tr-plate-editor {
-  display: flex;
-  align-items: stretch;
-  border-radius: 7px;
-  overflow: hidden;
-  border: 2px solid rgba(20, 24, 34, 0.88);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.55);
-  background: #f5f7fb;
-}
-
-.tr-plate-band {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  width: 28px;
-  padding-bottom: 4px;
-  background: #003399;
-  color: #ffffff;
-  font-family: var(--font-display);
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  flex-shrink: 0;
-}
-
-.tr-plate-input {
-  width: 100%;
-  border: none;
-  outline: none;
-  background: transparent;
-  padding: 7px 10px;
-  color: #0b0e14;
-  font-family: var(--font-mono);
-  font-size: 0.94rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-align: center;
-  text-transform: uppercase;
 }
 
 .flame-pop-btn {
@@ -770,6 +721,132 @@
   transform: scale(0.97);
 }
 
+.btn-brake {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(227, 38, 54, 0.42);
+  background: rgba(227, 38, 54, 0.12);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #ff8c96;
+  transition: transform 0.1s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.btn-brake:hover {
+  background: rgba(227, 38, 54, 0.22);
+  color: #ffffff;
+}
+
+.btn-brake.braking {
+  background: #e31b2b;
+  border-color: #ff4554;
+  color: #ffffff;
+  box-shadow: 0 0 16px rgba(227, 27, 43, 0.55);
+  transform: scale(0.98);
+}
+
+/* Floating Highway & Dyno Driving Controls Dock */
+.drive-controls-dock {
+  position: fixed;
+  bottom: 74px;
+  left: 50%;
+  transform: translateX(calc(-50% - 54px));
+  z-index: 13;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-panel);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--shadow-panel);
+}
+
+.drive-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  user-select: none;
+  touch-action: none;
+  transition: transform 0.1s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.drive-ctrl-btn kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.28);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.drive-ctrl-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.drive-ctrl-btn.active {
+  background: var(--accent-primary);
+  border-color: #60a5fa;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(45, 127, 249, 0.45);
+  transform: scale(0.96);
+}
+
+.drive-ctrl-btn.active kbd {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.drive-brake-btn {
+  border-color: rgba(227, 38, 54, 0.4);
+  color: #ff949d;
+}
+
+.drive-brake-btn.active {
+  background: #e31b2b;
+  border-color: #ff4f5e;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(227, 27, 43, 0.6);
+}
+
+.drive-gas-btn {
+  border-color: rgba(255, 140, 36, 0.42);
+  color: #ffc27a;
+}
+
+.drive-gas-btn.active {
+  background: linear-gradient(135deg, #ff7a18, #e32636);
+  border-color: #ff9b40;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 110, 24, 0.55);
+}
+
+.drive-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /* Bottom Camera & Tour Pill Bar */
 .studio-bottom-bar {
   position: fixed;
@@ -1027,6 +1104,24 @@
     transform: translateX(-50%);
     max-width: calc(100vw - 24px);
     overflow-x: auto;
+  }
+
+  .drive-controls-dock {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 72px;
+    max-width: calc(100vw - 24px);
+    gap: 6px;
+    padding: 5px 6px;
+  }
+
+  .drive-ctrl-btn {
+    padding: 7px 10px;
+    font-size: 0.72rem;
+  }
+
+  .drive-ctrl-btn kbd {
+    display: none;
   }
 
   .studio-hint {

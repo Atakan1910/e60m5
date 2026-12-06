@@ -4,11 +4,10 @@ import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getCarById, getCarPaintById } from '../config/bmwFleet';
 import { getWheelById } from '../config/e60Config';
-import { useConfiguratorStore } from '../store/useConfiguratorStore';
+import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
 import { stepDrivingPhysics, stepEngineRpm, v10Audio } from '../audio/v10EngineAudio';
 import { evaluateAngelEyesEffect } from './angelEyesEffects';
 import { BmwEngineBay } from './components/BmwEngineBay';
-import { LicensePlate3D } from './components/LicensePlate3D';
 import { ExhaustFlames3D } from './components/ExhaustFlames3D';
 import { CabinAmbientLight3D } from './components/CabinAmbientLight3D';
 import {
@@ -48,38 +47,38 @@ export type MeshRole =
   | 'other';
 
 const EXACT_PAINT_MAT_RE =
-  /^(body|body_2|body2|body3|body_color|paint|paint2|car_?paint|carpaint|body_paint|exterior_paint|chassis_paint|paint_main|primary|m3phong5SG1|mat_237_41|Vehicle_Exterior_mm_ext|e50MI_1241010001_002|M_2022_Mercedes_Benz_E_Class_AMG_Line_Diamond_White_Metallic|tMAT_Porsche_964_Turbo_Base1|PPorsche_911GT2_1993Paint_Material1|991_2phong2SG1|Porsche_911GT3RS992Tribute_2023Paint_Material|NNissan_GTRNismoNRewardRecycled_2017Paint_Material1|mazdaM_CarPaint_Max_018|mazdaM_CarPaintNormal_Max1|c63MAT_AMG_C63_Base_004|untitledMercedesAMG_GTRRewardHalloween_2017Paint_Material1|MMercedesAMG_G63SUVRewardRecycled_2020Paint_Material1|bM_CarPaint_Max1|BMW_M4CSLRewardRecycled_2022Paint_Material|m8f92_CarPaint|m8f92_CarPaint2)$/i;
+  /^(body|body_2|body2|body3|body_color|paint|paint2|car_?paint|carpaint|body_paint|exterior_paint|chassis_paint|paint_main|primary|wigeon|m3phong5SG1|mat_237_41|Vehicle_Exterior_mm_ext|e50MI_1241010001_002|M_2022_Mercedes_Benz_E_Class_AMG_Line_Diamond_White_Metallic|tMAT_Porsche_964_Turbo_Base1|PPorsche_911GT2_1993Paint_Material1|991_2phong2SG1|Porsche_911GT3RS992Tribute_2023Paint_Material|NNissan_GTRNismoNRewardRecycled_2017Paint_Material1|mazdaM_CarPaint_Max_018|mazdaM_CarPaintNormal_Max1|c63MAT_AMG_C63_Base_004|untitledMercedesAMG_GTRRewardHalloween_2017Paint_Material1|MMercedesAMG_G63SUVRewardRecycled_2020Paint_Material1|bM_CarPaint_Max1|BMW_M4CSLRewardRecycled_2022Paint_Material|m8f92_CarPaint|m8f92_CarPaint2)$/i;
 const XENON_MAT_RE = /(head_?light|projector|xenon|m8f92_(low|high)beam)/i;
 const TAIL_MAT_RE =
   /(tail_?light|detail_glass_red|brake_?light|lights_brakes|reartail|rearred|rearligh|REAR_TAIL_LIGHT|BrakeLightsMain|svetzad|REARLIGHT|rearled2|rear22|Red_glass|GlassRed|RED_GLASS|PRed_glass|M_LightGlassNormal_Red|M_LGlass_OuterRed|M_LightGlass_Red|m8f92_glass_red|m8f92_taillight|991_2phong12SG1|M_0021_DarkRed|_Red[12]$)/i;
 const AMBER_REFLECTOR_RE = /(detail_glass_amber)/i;
 const WHEEL_MAT_RE =
-  /(outer_rim|inner_rim|m_rim_main|rim_blurred_0|rim|alloy|spoke|felge|jant|m3phong8SG1|mat_237_71|Vehicle_Exterior_mm_wheel|amg63rim|e50MI_ChangeA_Rim1|RIM_MAT|M_0131_Silver|RIM\.00[13]|Rims[12]|rim2|Rim_Blurred|rimsiulver|991_2phong21SG1|m8f92_Rim2A|mazdaM_Rim_Main|bM_Rim_NoTint|bM_Rim_Main|Wheel2A|DISK1|tMAT_Hub1|3DWheel1[AG]_Material)/i;
+  /(outer_rim|inner_rim|m_rim_main|rim_blurred_0|rim|alloy|spoke|felge|jant|m3phong8SG1|mat_237_71|Vehicle_Exterior_mm_wheel|amg63rim|e50MI_ChangeA_Rim1|RIM_MAT|M_0131_Silver|RIM\.00[13]|Rims[12]|rim2|Rim_Blurred|rimsiulver|991_2phong21SG1|m8f92_Rim2A|mazdaM_Rim_Main|bM_Rim_NoTint|bM_Rim_Main|Wheel2A|DISK1|tMAT_Hub1|3DWheel1[AG]_Material|^wheel\.1$)/i;
 const GAUGE_MAT_RE = /(gauge_emissive|digital_gauge|dash_light|DASHLED)/i;
 const GLASS_MAT_RE =
-  /(glass|window|windshield|windscreen|lens|transparent|lighhglass|Translucent_Glass_Gray|blackGlass|navglass|glass_blue|m3phong4SG1|m3phong6SG1|m3phong14SG1|Vehicle_Exterior_mm_windows|GlassMtl|991_2phong13SG1|991_2phong18SG1|m8f92_glass|WindowDark|M_LGlass_OuterClear|M_LightGlassNormal_Clear)/i;
+  /(glass|window|windshield|windscreen|lens|transparent|lighhglass|Translucent_Glass_Gray|blackGlass|navglass|glass_blue|m3phong4SG1|m3phong6SG1|m3phong14SG1|Vehicle_Exterior_mm_windows|GlassMtl|wigeon_glass|991_2phong13SG1|991_2phong18SG1|m8f92_glass|WindowDark|M_LGlass_OuterClear|M_LightGlassNormal_Clear)/i;
 const TIRE_MAT_RE =
-  /(tire|tyre|rubber|tread|lastik|m3phong11SG1|Vehicle_Exterior_mm_tyre|TIREEES|Material_152|^gum(\.\d+)?$|Gar_gum1|m8f92_Tire1A|TireBlur)/i;
+  /(tire|tyre|rubber|tread|lastik|m3phong11SG1|Vehicle_Exterior_mm_tyre|TIREEES|Material_152|^gum(\.\d+)?$|Gar_gum1|m8f92_Tire1A|TireBlur|^wheel\.0$)/i;
 const CLEAR_HEADLIGHT_GLASS_RE =
   /(glass_hl|glass_lights|glass_ridges|glass_squares|glass_lens|lighhglass|Glass_Thin_wall|glass_clear|HeadLightsGlass|Taillight_Glass|BrakeLightsGlass|MI_Glass_Light|glass_blue|light_glass|M_LGlass_OuterClear|M_LightGlassNormal_Clear|991_2phong13SG1)/i;
 const DARK_TRIM_MAT_RE =
   /(black|plasticblack|extblack|grille|grills|carbon|undercar|charcoal|carpet|leather|alcantara|int_alc|puzo|sery|salon|torpeda|reflectDark|interiorbase|hoodliner|wiper|rubbertrim|frame_ext|plastic_smooth|plastic_gloss|Base$)/i;
 
 const HOOD_NODE_RE =
-  /(hooda|detach_hood|LOD_A_HOOD|SK_Hood|SM_Hood_|Hood(Paint|Carbon|Coloured|Grille)|Hood6_|m8f92_hood|bonnet_ok1|etk800_hood|(^|\/)HOOD(\/|$)|hood|bonnet|kaput)/i;
+  /^(?!.*stiv_r34_hood_Toyota_Supra_Badge).*(hooda|detach_hood|LOD_A_HOOD|SK_Hood|SM_Hood_|Hood(Paint|Carbon|Coloured|Grille)|Hood6_|m8f92_hood|stiv_r34_hood|bonnet_ok1|etk800_hood|(^|\/)HOOD(\/|$)|hood|bonnet|kaput)/i;
 // Attach trunk lid + spoiler while excluding static interior trunk liners & stray RS6 C8 Trunk_Badge outlier
 const TRUNK_NODE_RE =
-  /^(?!.*(trunk_seat|Trunk_Badge|AlcantaraMainRearTrunk|MetalBodyRearTrunk|PlasticRearTrunkInt|GrillsNetsTrunk|LeatherThirdTrunk|int_carpet_trunk)).*(trunk|winga|detach_trunk|LOD_A_BOOT|SK_Trunk|boot_ok1|Boot6_|Boot_Glass4_|etk800_tailgate|Trunk_Paint|Trunk_Coloured|TRUNK_C|TRUNK_CARBON|TrunkGlass|TrunkLight|TrunkDuckTail|m8f92_trunk|lokiu_01_292|lights_016_283|Object1134_317|Object1459_385|Object18269_457|Object18270_458|boot|bagaj|tailgate)/i;
+  /^(?!.*(trunk_seat|Trunk_Badge|AlcantaraMainRearTrunk|MetalBodyRearTrunk|PlasticRearTrunkInt|GrillsNetsTrunk|LeatherThirdTrunk|int_carpet_trunk)).*(trunk|winga|detach_trunk|LOD_A_BOOT|SK_Trunk|boot_ok1|Boot6_|Boot_Glass4_|etk800_tailgate|stiv_r34_tailgate|stiv_r34_hood_Toyota_Supra_Badge|Trunk_Paint|Trunk_Coloured|TRUNK_C|TRUNK_CARBON|TrunkGlass|TrunkLight|TrunkDuckTail|m8f92_trunk|lokiu_01_292|lights_016_283|Object1134_317|Object1459_385|Object18269_457|Object18270_458|boot|bagaj|tailgate)/i;
 const UNSPRUNG_NODE_RE =
-  /^(?!.*steering_wheel).*(wheel_wheel|lod0_wheel_rim|wheel(FL|FR|BL|BR)_pivot|LOD_A_BRAKE_CALIPER|LOD_A_TYRE_|TYRE_(LF|LR|RF|RR)|RIM_(LF|LR|RF|RR)|Ani_Wheel_|Ani_Disc_|SK_Brake_101|(^|\/)wheel[1-4](\/|$)|Wheel[1-4]|3DWheel|Calliper|SM_Disk_|SM_Hub_|SM_Brake_|WHEEL_(FL|FR|RL|RR)|CALIPER_(FL|FR|RL|RR)|Wheel(FL|FR|RL|RR)|m8f92_Wheel_|M_Rim_Main_SetRS|M_RimBadge_SetRS|Brembo[1-4]|KPZ_inx|KLZ_inx|(^|\/)gum\.?\d+|competition_wheel|rs6c7_wheel_|g_Tyre_|Desirefx\.?me_|g_Rim_Blurred_|geo_disc_|GEO_DISC_|g_wheel_hub_|Circle0(06|10|11|12)|Plane00[5-8]|(^|\/)Object(1126|18290|18296|18298|18300)_|caliper|rotor|brake_?disk)/i;
+  /^(?!.*steering_wheel).*(wheel_wheel|(^|\/)wheel\.?(00[1-3])?(\/|$)|lod0_wheel_rim|wheel(FL|FR|BL|BR)_pivot|LOD_A_BRAKE_CALIPER|LOD_A_TYRE_|TYRE_(LF|LR|RF|RR)|RIM_(LF|LR|RF|RR)|Ani_Wheel_|Ani_Disc_|SK_Brake_101|(^|\/)wheel[1-4](\/|$)|Wheel[1-4]|3DWheel|Calliper|SM_Disk_|SM_Hub_|SM_Brake_|WHEEL_(FL|FR|RL|RR)|CALIPER_(FL|FR|RL|RR)|Wheel(FL|FR|RL|RR)|m8f92_Wheel_|M_Rim_Main_SetRS|M_RimBadge_SetRS|Brembo[1-4]|KPZ_inx|KLZ_inx|(^|\/)gum\.?\d+|competition_wheel|rs6c7_wheel_|g_Tyre_|Desirefx\.?me_|g_Rim_Blurred_|geo_disc_|GEO_DISC_|g_wheel_hub_|Circle0(06|10|11|12)|Plane00[5-8]|(^|\/)Object(1126|18290|18296|18298|18300)_|caliper|rotor|brake_?disk)/i;
 
 const F90_SOUP_WHEEL_RE =
   /^(?!.*INT_TOPLEATHER).*(EXT_Tyre|M_Rim_Main_Max|M_Rim_Secondary|M_RimBadge|M_Rim_NoTint|rimsiulver|Rim_Blurred_0|Brake_Disk|Brake_Caliper)/i;
 
 const FL_ATTACH_RE =
-  /(glassLF|mirrorL|SM_SideMirror_L|LOD_A_GLASS_LEFT_mm_windows|LOD_A_MIRROR_(GLASS_)?LEFT|door_?fl|door_?lf|DOOR_LF|SK_Door_FL|ANC_Door_L|DoorL(Base|Carbon|Coloured|Glass|Grille|Interior|Paint|4_|6_|_Glass)|m8f92_doorpanel_L|m8f92_doortrim_L|m8f92_mirror_L|LOD_A_DOOR_LEFT(?!_REAR)|Front_Door1|front_?left_?door)/i;
+  /(glassLF|mirrorL|SM_SideMirror_L|LOD_A_GLASS_LEFT_mm_windows|LOD_A_MIRROR_(GLASS_)?LEFT|door_?fl|door_?lf|DOOR_LF|SK_Door_FL|ANC_Door_L|stiv_r34_door_L|stiv_r34_doorglass_L|DoorL(Base|Carbon|Coloured|Glass|Grille|Interior|Paint|4_|6_|_Glass)|m8f92_doorpanel_L|m8f92_doortrim_L|m8f92_mirror_L|LOD_A_DOOR_LEFT(?!_REAR)|Front_Door1|front_?left_?door)/i;
 const FR_ATTACH_RE =
-  /(glassRF|mirrorR|SM_SideMirror_R|LOD_A_GLASS_RIGHT_mm_windows|LOD_A_MIRROR_(GLASS_)?RIGHT|door_?fr|door_?rf|DOOR_RF|SK_Door_FR|ANC_Door_R|DoorR(Base|Carbon|Coloured|Glass|Grille|Interior|Paint|4_|6_|_Glass)|m8f92_doorpanel_R|m8f92_doortrim_R|m8f92_mirror_R|LOD_A_DOOR_RIGHT(?!_REAR)|Front_Door2|front_?right_?door)/i;
+  /(glassRF|mirrorR|SM_SideMirror_R|LOD_A_GLASS_RIGHT_mm_windows|LOD_A_MIRROR_(GLASS_)?RIGHT|door_?fr|door_?rf|DOOR_RF|SK_Door_FR|ANC_Door_R|stiv_r34_door_R|stiv_r34_doorglass_R|DoorR(Base|Carbon|Coloured|Glass|Grille|Interior|Paint|4_|6_|_Glass)|m8f92_doorpanel_R|m8f92_doortrim_R|m8f92_mirror_R|LOD_A_DOOR_RIGHT(?!_REAR)|Front_Door2|front_?right_?door)/i;
 const RL_ATTACH_RE =
   /(glassLM|door_?rl|door_?lr|DOOR_LR|SK_Door_BL|Rear_Door1|rear_?left_?door)/i;
 const RR_ATTACH_RE =
@@ -163,18 +162,22 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
   const doors = useConfiguratorStore((s) => s.doors);
   const engineRunning = useConfiguratorStore((s) => s.engineRunning);
   const revving = useConfiguratorStore((s) => s.revving);
+  const braking = useConfiguratorStore((s) => s.braking);
+  const steerDir = useConfiguratorStore((s) => s.steerDir);
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
-  const licensePlate = useConfiguratorStore((s) => s.licensePlate);
   const setGlbReport = useConfiguratorStore((s) => s.setGlbReport);
 
   const car = getCarById(activeCarId);
   const paint = getCarPaintById(car, paintId);
   const wheel = getWheelById(wheelId);
 
+  const vehicleRootRef = useRef<THREE.Group>(null);
   const sprungRef = useRef<THREE.Group>(null);
   const rpmRef = useRef(0);
   const speedRef = useRef(0);
   const gearRef = useRef(0);
+  const laneXRef = useRef(0);
+  const steerAngleRef = useRef(0);
   const rpmSyncTimer = useRef(0);
   const signalClockRef = useRef(0);
   const signalWasActiveRef = useRef(false);
@@ -229,6 +232,14 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       side: THREE.DoubleSide,
     });
     return { angelRing, eyebrow, leftSignal, rightSignal, whiteEyebrow };
+  }, []);
+
+  const headlightTargets = useMemo(() => {
+    const left = new THREE.Object3D();
+    left.position.set(0.66, 0.05, 11.5);
+    const right = new THREE.Object3D();
+    right.position.set(-0.66, 0.05, 11.5);
+    return { left, right };
   }, []);
 
   useEffect(() => {
@@ -1557,6 +1568,85 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         }
       }
 
+      // Stock 1998 Toyota Supra RZ (JZA80): crystal headlamp covers, bumper amber turn signals, & glowing crimson quad taillights!
+      if (car.id === 'supra-mk4' && !Array.isArray(obj.material)) {
+        if (/stiv_r34_headlightglass_L/i.test(ancestorPath)) {
+          const clearLens = new THREE.MeshStandardMaterial({
+            color: '#dce8f5',
+            transparent: true,
+            opacity: 0.14,
+            roughness: 0.04,
+            metalness: 0.12,
+            depthWrite: false,
+          });
+          clonedMaterials.add(clearLens);
+          obj.material = clearLens;
+          obj.castShadow = false;
+          continue;
+        }
+        if (/stiv_r34_headlightframe_L/i.test(ancestorPath) && /Toyota_Supra_Light_2/i.test(origMatName)) {
+          const posAttr = obj.geometry.getAttribute('position');
+          if (posAttr) {
+            obj.updateMatrixWorld(true);
+            for (let vi = 0; vi < posAttr.count; vi += Math.max(1, Math.floor(posAttr.count / 160))) {
+              tmpVert.fromBufferAttribute(posAttr, vi).applyMatrix4(obj.matrixWorld);
+              if (tmpVert.z > car.lengthMeters * 0.25 && tmpVert.x > 0.35 && tmpVert.y > 0.45) {
+                frontLeftLampBox.expandByPoint(tmpVert);
+              }
+            }
+          }
+          const refMat = upgradeMaterial(name, obj.material, false);
+          if (refMat instanceof THREE.MeshStandardMaterial) {
+            refMat.toneMapped = false;
+            xenonMats.push(refMat);
+          }
+          obj.material = refMat;
+          obj.castShadow = false;
+          continue;
+        }
+        if (/stiv_r34_airdam/i.test(ancestorPath) && /Toyota_Supra_Light_2/i.test(origMatName) && obj.parent) {
+          obj.updateMatrixWorld(true);
+          const parts = partitionGeometryByTriangleCentroid(obj.geometry, (cx, cy, cz) => {
+            tmpVert.set(cx, cy, cz).applyMatrix4(obj.matrixWorld);
+            return tmpVert.x >= 0 ? 'signal_left' : 'signal_right';
+          });
+          for (const [sideKey, sGeo] of parts.entries()) {
+            splitGeometries.push(sGeo);
+            const sub = new THREE.Mesh(
+              sGeo,
+              sideKey === 'signal_left' ? opticMaterials.leftSignal : opticMaterials.rightSignal,
+            );
+            sub.position.copy(obj.position);
+            sub.rotation.copy(obj.rotation);
+            sub.scale.copy(obj.scale);
+            sub.castShadow = false;
+            sub.name = `${name}_supra_${sideKey}`;
+            obj.parent.add(sub);
+            signalPartsCount++;
+          }
+          obj.visible = false;
+          continue;
+        }
+        if (
+          /(stiv_r34_taillightframe_R|stiv_r34_tailgate|stiv_r34_body_4w)/i.test(ancestorPath) &&
+          /Toyota_Supra_Light_2/i.test(origMatName)
+        ) {
+          const tm = new THREE.MeshStandardMaterial({
+            color: '#6b0810',
+            emissive: '#ff1224',
+            emissiveIntensity: 2.6,
+            roughness: 0.16,
+            toneMapped: false,
+          });
+          clonedMaterials.add(tm);
+          tailMats.push(tm);
+          obj.material = tm;
+          obj.castShadow = false;
+          if (/stiv_r34_tailgate/i.test(ancestorPath)) trunkMeshes.push(obj);
+          continue;
+        }
+      }
+
       // Porsche 991.2 GT3 RS: zero out blown-out white interior emissive on 991_2phong9SG1
       if (car.id === 'porsche-991' && /^991_2phong9SG1$/i.test(origMatName) && obj.material instanceof THREE.MeshStandardMaterial) {
         obj.material.emissive.set('#000000');
@@ -2099,6 +2189,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       pivot: THREE.Group;
       spinPivot: THREE.Group;
       side: 1 | -1; // +1 left, -1 right
+      isFront: boolean;
       baseY: number;
       halfWidth: number;
       radius: number;
@@ -2129,8 +2220,9 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       box.getCenter(c);
       box.getSize(sz);
 
-      // Outer camber pivot at tire contact patch center; inner spinPivot at wheel axle hub so tires/rims spin cleanly while calipers stay fixed!
+      // Outer camber/steering pivot at tire contact patch center; inner spinPivot at wheel axle hub!
       const wheelPivot = new THREE.Group();
+      wheelPivot.rotation.order = 'YXZ';
       wheelPivot.position.set(c.x, box.min.y, c.z);
       unsprungWrapper.add(wheelPivot);
 
@@ -2156,6 +2248,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         pivot: wheelPivot,
         spinPivot,
         side: key.endsWith('l') ? 1 : -1,
+        isFront: key.startsWith('f'),
         baseY: box.min.y,
         halfWidth: Math.min(sz.x * 0.5, 0.22),
         radius: Math.max(0.28, Math.min(0.45, sz.y * 0.5)),
@@ -2327,9 +2420,9 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       mat.needsUpdate = true;
     }
 
-    const tailInt = browOn ? (nightMode ? 2.8 : 1.3) : 0.1;
+    const tailInt = braking ? 7.4 : browOn ? (nightMode ? 2.8 : 1.3) : 0.1;
     for (const mat of rigged.tailMats) {
-      mat.emissive.set('#ff1224');
+      mat.emissive.set(braking ? '#ff0816' : '#ff1224');
       mat.emissiveIntensity = tailInt;
       mat.needsUpdate = true;
     }
@@ -2344,6 +2437,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     angelEyesOn,
     angelEyesColor,
     headlightsOn,
+    braking,
     nightMode,
     engineRunning,
     opticMaterials,
@@ -2352,6 +2446,23 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     rigged.tailMats,
     rigged.gaugeMats,
   ]);
+
+  useEffect(() => {
+    const st = useConfiguratorStore.getState();
+    rpmRef.current = st.rpm;
+    speedRef.current = st.speedKmh;
+    gearRef.current = st.gear;
+    if (drivingMode !== 'highway') {
+      laneXRef.current = 0;
+      steerAngleRef.current = 0;
+      liveDriveMotion.laneX = 0;
+      liveDriveMotion.yawRad = 0;
+      if (vehicleRootRef.current) {
+        vehicleRootRef.current.position.x = 0;
+        vehicleRootRef.current.rotation.y = 0;
+      }
+    }
+  }, [drivingMode, car.id]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -2410,9 +2521,9 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     if (drivingMode === 'dyno' || drivingMode === 'highway') {
       const phys = stepDrivingPhysics(
         {
-          rpm: Math.max(850, rpmRef.current),
+          rpm: rpmRef.current,
           speedKmh: speedRef.current,
-          gear: Math.max(1, gearRef.current),
+          gear: gearRef.current,
           flameTrigger: 0,
         },
         drivingMode,
@@ -2420,15 +2531,17 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         dt,
         car.redlineRpm,
         car.horsepower,
+        engineRunning,
+        braking,
       );
       nextRpm = phys.rpm;
       nextSpeed = phys.speedKmh;
       nextGear = phys.gear;
-      if (phys.flameTrigger > 0.2) {
+      if (engineRunning && phys.flameTrigger > 0.2) {
         v10Audio.triggerBackfire(phys.flameTrigger);
       }
     } else {
-      nextRpm = stepEngineRpm(rpmRef.current, engineRunning, revving, dt, car.redlineRpm);
+      nextRpm = stepEngineRpm(rpmRef.current, engineRunning, revving && !braking, dt, car.redlineRpm);
       nextSpeed = 0;
       nextGear = 0;
     }
@@ -2437,45 +2550,89 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     speedRef.current = nextSpeed;
     gearRef.current = nextGear;
 
-    if (engineRunning || drivingMode !== 'static') {
-      v10Audio.update(nextRpm, revving || drivingMode === 'highway');
+    if (engineRunning) {
+      v10Audio.update(nextRpm, revving && !braking);
+    }
+
+    // Highway Left/Right Steering, Smooth 3-Lane Weaving, Heading Yaw & Front Wheel Turning (ALL 37 Cars!)
+    const steerLerp = 1 - Math.exp(-9.5 * dt);
+    const targetSteer = drivingMode === 'highway' ? steerDir : 0;
+    steerAngleRef.current = THREE.MathUtils.lerp(steerAngleRef.current, targetSteer, steerLerp);
+
+    let effectiveYaw = 0;
+    if (drivingMode === 'highway') {
+      const maxLaneX = 5.5;
+      const moveFactor = nextSpeed > 0.6 ? Math.min(1, 0.36 + nextSpeed / 190) : 0;
+      const latSpeed = 7.4 * moveFactor;
+      const prevX = laneXRef.current;
+      laneXRef.current = THREE.MathUtils.clamp(
+        laneXRef.current + steerAngleRef.current * latSpeed * dt,
+        -maxLaneX,
+        maxLaneX,
+      );
+      const actualMove = Math.abs(laneXRef.current - prevX) / Math.max(dt, 0.001);
+      const yawScale = Math.min(1, actualMove / 2.2);
+      effectiveYaw = steerAngleRef.current * 0.145 * yawScale;
+    } else {
+      laneXRef.current = THREE.MathUtils.lerp(laneXRef.current, 0, lerpSpeed);
+    }
+
+    if (vehicleRootRef.current) {
+      vehicleRootRef.current.position.x = laneXRef.current;
+      vehicleRootRef.current.rotation.y = THREE.MathUtils.lerp(
+        vehicleRootRef.current.rotation.y,
+        effectiveYaw,
+        steerLerp,
+      );
+      liveDriveMotion.laneX = vehicleRootRef.current.position.x;
+      liveDriveMotion.yawRad = vehicleRootRef.current.rotation.y;
     }
 
     rpmSyncTimer.current += dt;
     if (rpmSyncTimer.current >= 0.05) {
       rpmSyncTimer.current = 0;
       const st = useConfiguratorStore.getState();
+      const roundedRpm = Math.round(nextRpm);
+      const roundedSpeed = Math.round(nextSpeed);
       if (
-        Math.abs(st.rpm - nextRpm) > 12 ||
-        Math.abs(st.speedKmh - nextSpeed) > 0.8 ||
+        Math.abs(st.rpm - roundedRpm) > 4 ||
+        (roundedRpm <= 855 && st.rpm !== roundedRpm) ||
+        st.speedKmh !== roundedSpeed ||
         st.gear !== nextGear
       ) {
-        st.setTelemetry(nextRpm, nextSpeed, nextGear);
+        st.setTelemetry(roundedRpm, roundedSpeed, nextGear);
       }
     }
 
     // Smooth Air Suspension Lowering + subtle realistic highway road heave / engine idle vibration!
-    // Supra MK4 GLB is already factory-stanced, so cap extra slam drop at -42mm so wide front tires never clip fenders!
-    const targetDropY =
-      car.id === 'supra-mk4' ? Math.max(-0.042, rideHeightMm / 1000) : rideHeightMm / 1000;
+    const targetDropY = rideHeightMm / 1000;
     if (sprungRef.current) {
       let vibY = 0;
       const t = state.clock.elapsedTime;
       if (drivingMode === 'highway') {
         const speedNorm = Math.min(1, nextSpeed / 260);
         vibY = (Math.sin(t * 14) * 0.0045 + Math.sin(t * 27) * 0.002) * speedNorm;
+        const targetPitch = braking && nextSpeed > 2 ? 0.024 : revving && !braking ? -0.013 : 0.002;
+        const targetRoll = -steerAngleRef.current * (0.016 + speedNorm * 0.022);
         sprungRef.current.rotation.x = THREE.MathUtils.lerp(
           sprungRef.current.rotation.x,
-          revving ? -0.011 : 0.003,
+          targetPitch,
+          lerpSpeed,
+        );
+        sprungRef.current.rotation.z = THREE.MathUtils.lerp(
+          sprungRef.current.rotation.z,
+          targetRoll,
           lerpSpeed,
         );
       } else if (drivingMode === 'dyno') {
-        // Subtle torque squat during full-throttle dyno pull!
-        const squat = revving ? -0.016 : -0.004;
+        // Subtle torque squat during full-throttle dyno pull & forward nose-dive under braking!
+        const squat = braking && nextSpeed > 3 ? 0.018 : revving && !braking ? -0.016 : -0.002;
         sprungRef.current.rotation.x = THREE.MathUtils.lerp(sprungRef.current.rotation.x, squat, lerpSpeed);
+        sprungRef.current.rotation.z = THREE.MathUtils.lerp(sprungRef.current.rotation.z, 0, lerpSpeed);
         vibY = Math.sin(t * 62) * (0.0014 + (nextRpm / car.redlineRpm) * 0.0025);
       } else {
         sprungRef.current.rotation.x = THREE.MathUtils.lerp(sprungRef.current.rotation.x, 0, lerpSpeed);
+        sprungRef.current.rotation.z = THREE.MathUtils.lerp(sprungRef.current.rotation.z, 0, lerpSpeed);
         if (engineRunning) {
           const intensity = 0.001 + (nextRpm / 8250) * 0.0022;
           vibY = Math.sin(t * 58) * intensity;
@@ -2493,6 +2650,9 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     const targetCamberRad = dropFactor * 0.052; // up to ~3.0 deg tuck
     const wheelSpeedMps = drivingMode !== 'static' ? nextSpeed / 3.6 : 0;
     for (const corner of rigged.wheelCornerPivots) {
+      // Front wheels steer smoothly left (+Y) / right (-Y) in Night Highway!
+      const targetSteerY = corner.isFront ? steerAngleRef.current * 0.34 : 0;
+      corner.pivot.rotation.y = THREE.MathUtils.lerp(corner.pivot.rotation.y, targetSteerY, steerLerp);
       // Negative camber tilts top of tire INWARD toward chassis; lift by halfWidth*sin(|angle|) so inner tread stays >= Y=0!
       const targetZ = corner.side > 0 ? targetCamberRad : -targetCamberRad;
       corner.pivot.rotation.z = THREE.MathUtils.lerp(corner.pivot.rotation.z, targetZ, lerpSpeed);
@@ -2555,7 +2715,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
   });
 
   return (
-    <group>
+    <group ref={vehicleRootRef}>
       {/* UNSPRUNG: All 4 Wheels, Tires, Rotors & Calipers Stay Grounded at Y=0 */}
       <primitive object={rigged.unsprungWrapper} />
 
@@ -2563,11 +2723,18 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       <group ref={sprungRef}>
         <primitive object={rigged.sprungWrapper} />
 
-        {/* Authentic 3D Front & Rear Turkish License Plates (default: 06 AA 1107) */}
-        <LicensePlate3D plateText={licensePlate} car={car} />
-
         {/* Real-Time Multi-Layered Exhaust Backfire Flames (Pops & Bangs) */}
         <ExhaustFlames3D car={car} />
+
+        {/* High-Intensity Red Brake Lamp Wash On Asphalt Behind Rear Bumper When Braking */}
+        {braking && (
+          <pointLight
+            position={[0, 0.42, -(car.lengthMeters * 0.5) - 0.85]}
+            intensity={2.4}
+            distance={6.2}
+            color="#ff1020"
+          />
+        )}
 
         {/* Interior Cabin Ambient Lighting (NO underglow per user instruction!) */}
         <CabinAmbientLight3D lengthScale={car.lengthMeters / 4.85} />
@@ -2580,7 +2747,8 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
           car.id !== 'w124-500e' &&
           car.id !== 'w210-e55' &&
           car.id !== 'w211-e55' &&
-          car.id !== 'rs6-c7' && (
+          car.id !== 'rs6-c7' &&
+          car.id !== 'supra-mk4' && (
             <BmwEngineBay
               car={car}
               hoodOpen={hoodOpen}
@@ -2594,13 +2762,14 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
             car.id === 'w124-500e' ||
             car.id === 'w210-e55' ||
             car.id === 'w211-e55' ||
-            car.id === 'rs6-c7') && (
+            car.id === 'rs6-c7' ||
+            car.id === 'supra-mk4') && (
             <pointLight position={[0, 1.35, 1.55]} intensity={0.65} distance={2.8} color="#eef6ff" />
           )}
 
         {/* Carpeted BMW Trunk Compartment Beneath Open Trunk
-            (G80 2025 GLB already includes built-in Alcantara trunk interior!) */}
-        {car.id !== 'g80-m3' ? (
+            (G80 2025 & 1998 Supra RZ GLBs already include built-in trunk/hatch interiors!) */}
+        {car.id !== 'g80-m3' && car.id !== 'supra-mk4' ? (
           <TrunkCompartment
             trunkOpen={trunkOpen && Boolean(rigged.pivots.trunkPivot)}
             scale={car.lengthMeters / 4.85}
@@ -2608,27 +2777,31 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         ) : (
           trunkOpen &&
           rigged.pivots.trunkPivot && (
-            <pointLight position={[0, 0.92, -1.85]} intensity={0.65} distance={1.8} color="#ffe8cc" />
+            <pointLight position={[0, 0.92, -1.75]} intensity={0.65} distance={1.8} color="#ffe8cc" />
           )
         )}
 
-        {/* Real Xenon Headlight Spotlights When Low Beams Are ON */}
+        {/* Real Xenon Headlight Spotlights Aimed Forward Onto Road (+Z) When Low Beams Are ON */}
         {headlightsOn && (
           <>
+            <primitive object={headlightTargets.left} />
+            <primitive object={headlightTargets.right} />
             <spotLight
-              position={[0.66, 0.72, 2.25]}
-              angle={0.48}
-              penumbra={0.5}
+              position={[0.64, 0.68, car.lengthMeters * 0.46]}
+              target={headlightTargets.left}
+              angle={0.46}
+              penumbra={0.55}
               intensity={14}
-              distance={16}
+              distance={18}
               color="#e8f3ff"
             />
             <spotLight
-              position={[-0.66, 0.72, 2.25]}
-              angle={0.48}
-              penumbra={0.5}
+              position={[-0.64, 0.68, car.lengthMeters * 0.46]}
+              target={headlightTargets.right}
+              angle={0.46}
+              penumbra={0.55}
               intensity={14}
-              distance={16}
+              distance={18}
               color="#e8f3ff"
             />
           </>

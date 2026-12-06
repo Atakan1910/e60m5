@@ -13,6 +13,16 @@ export type QualityMode = 'balanced' | 'ultra';
 export type VenueId = 'borusan' | 'parking' | 'highway' | 'dyno' | 'studio';
 export type WeatherMode = 'clear' | 'rain' | 'snow';
 export type DrivingMode = 'static' | 'dyno' | 'highway';
+export type SteerDirection = -1 | 0 | 1; // 1 = left (+X), -1 = right (-X), 0 = straight
+
+/**
+ * Shared 60-FPS mutable motion channel (zero React re-renders!) so vehicle steering
+ * and CameraRig stay frame-locked on the Night Highway.
+ */
+export const liveDriveMotion = {
+  laneX: 0,
+  yawRad: 0,
+};
 
 export interface DoorsState {
   frontLeft: boolean;
@@ -53,14 +63,13 @@ export interface ConfiguratorState {
   ambientLightOn: boolean;
   ambientLightColor: string;
 
-  // Venue, Weather, Driving Mode, Exhaust Flames, License Plate & Brand Gauge Cluster
+  // Venue, Weather, Driving Mode, Exhaust Flames & Brand Gauge Cluster
   venueId: VenueId;
   weatherMode: WeatherMode;
   drivingMode: DrivingMode;
   speedKmh: number;
   gear: number;
   exhaustFlamesOn: boolean;
-  licensePlate: string;
   showGaugeCluster: boolean;
 
   // Articulated parts
@@ -76,6 +85,8 @@ export interface ConfiguratorState {
   // Engine & Audio
   engineRunning: boolean;
   revving: boolean;
+  braking: boolean;
+  steerDir: SteerDirection;
   rpm: number;
   volume: number;
   customAudioName: string | null;
@@ -108,6 +119,8 @@ export interface ConfiguratorState {
   toggleShowroomTour: () => void;
   setEngineRunning: (running: boolean) => void;
   setRevving: (revving: boolean) => void;
+  setBraking: (braking: boolean) => void;
+  setSteerDir: (dir: SteerDirection) => void;
   setRpm: (rpm: number) => void;
   setTelemetry: (rpm: number, speedKmh: number, gear: number) => void;
   setVolume: (volume: number) => void;
@@ -118,7 +131,6 @@ export interface ConfiguratorState {
   toggleExhaustFlames: () => void;
   setAmbientLightOn: (on: boolean) => void;
   setAmbientLightColor: (hex: string) => void;
-  setLicensePlate: (plate: string) => void;
   toggleGaugeCluster: () => void;
   setGlbModel: (url: string | null, name: string | null) => void;
   setGlbReport: (report: GlbRigReport | null) => void;
@@ -130,16 +142,6 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 export function sanitizeHexColor(input: string, fallback = '#e8f4ff'): string {
   const trimmed = input.trim();
   return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : fallback;
-}
-
-export function sanitizeLicensePlate(input: string): string {
-  const cleaned = input
-    .toUpperCase()
-    .replace(/[^A-Z0-9\s-]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 12);
-  return cleaned || '06 AA 1107';
 }
 
 export function clampRideHeightMm(mm: number): number {
@@ -174,7 +176,6 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   speedKmh: 0,
   gear: 0,
   exhaustFlamesOn: true,
-  licensePlate: '06 AA 1107',
   showGaugeCluster: true,
 
   hoodOpen: false,
@@ -192,6 +193,8 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
 
   engineRunning: false,
   revving: false,
+  braking: false,
+  steerDir: 0,
   rpm: 0,
   volume: 0.72,
   customAudioName: null,
@@ -224,7 +227,12 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         glbName: null,
         glbReport: null,
         glbError: null,
-        rpm: s.engineRunning ? 850 : 0,
+        revving: false,
+        braking: false,
+        steerDir: 0,
+        speedKmh: s.drivingMode === 'highway' ? 10 : 0,
+        gear: s.drivingMode === 'highway' ? 1 : 0,
+        rpm: s.drivingMode === 'highway' ? 1280 : s.engineRunning ? 850 : 0,
       };
     }),
   setPaintId: (paintId) => set({ paintId }),
@@ -310,12 +318,15 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
     set((s) => ({
       engineRunning,
       revving: engineRunning ? s.revving : false,
+      braking: engineRunning ? s.braking : false,
       rpm: engineRunning ? 850 : 0,
     })),
   setRevving: (revving) =>
     set((s) => ({
       revving: s.engineRunning ? revving : false,
     })),
+  setBraking: (braking) => set({ braking }),
+  setSteerDir: (steerDir) => set({ steerDir }),
   setRpm: (rpm) =>
     set((s) => {
       const maxRpm = getCarById(s.activeCarId).redlineRpm;
@@ -334,6 +345,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   setCustomAudioName: (customAudioName) => set({ customAudioName }),
   setVenueId: (venueId) =>
     set((s) => {
+      if (s.venueId === venueId) return s;
       const nextDriving: DrivingMode =
         venueId === 'dyno'
           ? 'dyno'
@@ -341,14 +353,19 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
             ? 'highway'
             : 'static';
       const activeDynamic = nextDriving !== 'static';
+      const isHighway = nextDriving === 'highway';
       return {
         venueId,
         drivingMode: nextDriving,
         nightMode: venueId === 'highway' ? true : venueId === 'studio' ? false : s.nightMode,
         headlightsOn: venueId === 'highway' ? true : s.headlightsOn,
         engineRunning: activeDynamic ? true : s.engineRunning,
-        speedKmh: activeDynamic ? (s.speedKmh > 10 ? s.speedKmh : 95) : 0,
-        gear: activeDynamic ? Math.max(1, s.gear) : 0,
+        revving: false,
+        braking: false,
+        steerDir: 0,
+        rpm: isHighway ? 1280 : activeDynamic ? 850 : s.engineRunning ? 850 : 0,
+        speedKmh: isHighway ? 10 : 0,
+        gear: isHighway ? 1 : 0,
         hoodOpen: activeDynamic ? false : s.hoodOpen,
         trunkOpen: activeDynamic ? false : s.trunkOpen,
         doors: activeDynamic
@@ -359,6 +376,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   setWeatherMode: (weatherMode) => set({ weatherMode }),
   setDrivingMode: (drivingMode) =>
     set((s) => {
+      if (s.drivingMode === drivingMode) return s;
       const nextVenue: VenueId =
         drivingMode === 'dyno'
           ? 'dyno'
@@ -368,14 +386,19 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
               ? 'borusan'
               : s.venueId;
       const activeDynamic = drivingMode !== 'static';
+      const isHighway = drivingMode === 'highway';
       return {
         drivingMode,
         venueId: nextVenue,
         nightMode: drivingMode === 'highway' ? true : s.nightMode,
         headlightsOn: drivingMode === 'highway' ? true : s.headlightsOn,
         engineRunning: activeDynamic ? true : s.engineRunning,
-        speedKmh: activeDynamic ? 110 : 0,
-        gear: activeDynamic ? 3 : 0,
+        revving: false,
+        braking: false,
+        steerDir: 0,
+        rpm: isHighway ? 1280 : activeDynamic ? 850 : s.engineRunning ? 850 : 0,
+        speedKmh: isHighway ? 10 : 0,
+        gear: isHighway ? 1 : 0,
         hoodOpen: activeDynamic ? false : s.hoodOpen,
         trunkOpen: activeDynamic ? false : s.trunkOpen,
         doors: activeDynamic
@@ -390,7 +413,6 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       ambientLightColor: sanitizeHexColor(hex, s.ambientLightColor),
       ambientLightOn: true,
     })),
-  setLicensePlate: (plate) => set({ licensePlate: sanitizeLicensePlate(plate) }),
   toggleGaugeCluster: () => set((s) => ({ showGaugeCluster: !s.showGaugeCluster })),
   setGlbModel: (glbUrl, glbName) => set({ glbUrl, glbName, glbError: null }),
   setGlbReport: (glbReport) => set({ glbReport }),

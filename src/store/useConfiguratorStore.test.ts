@@ -4,7 +4,6 @@ import {
   areAnyDoorsOpen,
   clampRideHeightMm,
   sanitizeHexColor,
-  sanitizeLicensePlate,
   useConfiguratorStore,
 } from './useConfiguratorStore';
 
@@ -125,23 +124,29 @@ describe('E60 M5 Configurator Store', () => {
     expect(useConfiguratorStore.getState().seatedSeat).toBe('none');
   });
 
-  it('handles Turkish license plate 06 AA 1107, venues, weather, cabin ambient lighting, and driving modes', () => {
+  it('handles venues, weather, cabin ambient lighting, and driving modes cleanly', () => {
     const store = useConfiguratorStore.getState();
-    expect(store.licensePlate).toBe('06 AA 1107');
-    expect(sanitizeLicensePlate('  34 m5 507!! ')).toBe('34 M5 507');
-    expect(sanitizeLicensePlate('   ')).toBe('06 AA 1107');
-
-    store.setLicensePlate('06 aa 1107');
-    expect(useConfiguratorStore.getState().licensePlate).toBe('06 AA 1107');
 
     store.setDrivingMode('highway');
     expect(useConfiguratorStore.getState().venueId).toBe('highway');
     expect(useConfiguratorStore.getState().nightMode).toBe(true);
     expect(useConfiguratorStore.getState().engineRunning).toBe(true);
+    expect(useConfiguratorStore.getState().speedKmh).toBe(10);
+    expect(useConfiguratorStore.getState().gear).toBe(1);
+
+    store.setBraking(true);
+    expect(useConfiguratorStore.getState().braking).toBe(true);
+    store.setSteerDir(1);
+    expect(useConfiguratorStore.getState().steerDir).toBe(1);
+    store.setSteerDir(-1);
+    expect(useConfiguratorStore.getState().steerDir).toBe(-1);
 
     store.setDrivingMode('dyno');
     expect(useConfiguratorStore.getState().venueId).toBe('dyno');
     expect(useConfiguratorStore.getState().drivingMode).toBe('dyno');
+    expect(useConfiguratorStore.getState().speedKmh).toBe(0);
+    expect(useConfiguratorStore.getState().braking).toBe(false);
+    expect(useConfiguratorStore.getState().steerDir).toBe(0);
 
     store.setVenueId('studio');
     expect(useConfiguratorStore.getState().drivingMode).toBe('static');

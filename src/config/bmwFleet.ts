@@ -1328,7 +1328,7 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     chassisCode: 'MK4',
     shortLabel: 'Supra MK4',
     fullName: 'Toyota Supra RZ Turbo (A80)',
-    year: 1997,
+    year: 1998,
     bodyStyle: 'coupe',
     engineCode: '2JZ-GTE',
     engineLabel: '2JZ-GTE 3.0L TT I6',
@@ -1434,7 +1434,12 @@ export function getCarExhaustTips(car: BmwCarSpec): ExhaustTipSpec[] {
         { position: [0.55, 0.27, rearZ], direction: [0, 0, -1], scale: 1.12 },
       ];
     case 'jdm_single':
-      // Skyline R34 GT-R & Supra MK4 iconic large left-rear titanium cannon!
+      // 1998 Stock Toyota Supra RZ & Skyline R34 GT-R authentic left-rear exhaust exit!
+      if (car.id === 'supra-mk4') {
+        return [
+          { position: [0.53, 0.29, -halfLen + 0.1], direction: [0.06, 0.02, -1], scale: 1.22 },
+        ];
+      }
       return [
         { position: [0.53, 0.25, rearZ], direction: [0.1, 0.04, -1], scale: 1.3 },
       ];

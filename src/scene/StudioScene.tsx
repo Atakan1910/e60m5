@@ -9,7 +9,7 @@ import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getCameraPreset, getSeatPreset } from '../config/e60Config';
-import { useConfiguratorStore } from '../store/useConfiguratorStore';
+import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
 import { ProceduralBmwModel } from './ProceduralBmwModel';
 import { GlbE60Model } from './GlbE60Model';
 import { StudioVenues } from './components/StudioVenues';
@@ -20,52 +20,72 @@ function CameraRig() {
   const seatedSeat = useConfiguratorStore((s) => s.seatedSeat);
   const showroomTour = useConfiguratorStore((s) => s.showroomTour);
   const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
+  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
 
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const isTransitioningRef = useRef(false);
   const targetPos = useRef(new THREE.Vector3(4.6, 1.85, 4.8));
   const targetLook = useRef(new THREE.Vector3(0, 0.7, 0.1));
   const prevSeatRef = useRef(seatedSeat);
+  const prevLaneXRef = useRef(0);
   const { camera } = useThree();
 
   const isSeated = seatedSeat !== 'none';
 
   useEffect(() => {
     const dropY = useConfiguratorStore.getState().rideHeightMm / 1000;
+    const laneX = liveDriveMotion.laneX;
     if (seatedSeat !== 'none') {
       const seat = getSeatPreset(seatedSeat);
       targetPos.current.set(
-        seat.eyePosition[0],
+        seat.eyePosition[0] + laneX,
         seat.eyePosition[1] + dropY,
         seat.eyePosition[2],
       );
       targetLook.current.set(
-        seat.lookDirection[0],
+        seat.lookDirection[0] + laneX,
         seat.lookDirection[1] + dropY,
         seat.lookDirection[2],
       );
       isTransitioningRef.current = true;
     } else {
       const preset = getCameraPreset(cameraView);
-      targetPos.current.set(...preset.position);
-      targetLook.current.set(...preset.target);
+      targetPos.current.set(preset.position[0] + laneX, preset.position[1], preset.position[2]);
+      targetLook.current.set(preset.target[0] + laneX, preset.target[1], preset.target[2]);
       isTransitioningRef.current = true;
     }
     prevSeatRef.current = seatedSeat;
   }, [cameraView, seatedSeat]);
+
+  // Smoothly align into rear dynamic chase camera when entering Night Highway (so A=Left, D=Right!)
+  useEffect(() => {
+    if (seatedSeat !== 'none') return;
+    if (drivingMode === 'highway') {
+      const laneX = liveDriveMotion.laneX;
+      targetPos.current.set(laneX, 1.92, -5.95);
+      targetLook.current.set(laneX, 0.78, 2.2);
+      isTransitioningRef.current = true;
+    } else {
+      const preset = getCameraPreset(useConfiguratorStore.getState().cameraView);
+      targetPos.current.set(...preset.position);
+      targetLook.current.set(...preset.target);
+      isTransitioningRef.current = true;
+    }
+  }, [drivingMode, seatedSeat]);
 
   // If suspension height changes while seated inside the cabin, shift eye Y smoothly with the car!
   useEffect(() => {
     if (seatedSeat !== 'none') {
       const seat = getSeatPreset(seatedSeat);
       const dropY = rideHeightMm / 1000;
+      const laneX = liveDriveMotion.laneX;
       targetPos.current.set(
-        seat.eyePosition[0],
+        seat.eyePosition[0] + laneX,
         seat.eyePosition[1] + dropY,
         seat.eyePosition[2],
       );
       targetLook.current.set(
-        seat.lookDirection[0],
+        seat.lookDirection[0] + laneX,
         seat.lookDirection[1] + dropY,
         seat.lookDirection[2],
       );
@@ -78,6 +98,18 @@ function CameraRig() {
     if (!controls) return;
     const dt = Math.min(delta, 0.05);
     const alpha = 1 - Math.exp(-5.8 * dt);
+
+    // Frame-locked lateral highway lane tracking (preserves free 360° mouse orbit!)
+    const curLaneX = liveDriveMotion.laneX;
+    const laneDeltaX = curLaneX - prevLaneXRef.current;
+    if (Math.abs(laneDeltaX) > 1e-5) {
+      camera.position.x += laneDeltaX;
+      controls.target.x += laneDeltaX;
+      targetPos.current.x += laneDeltaX;
+      targetLook.current.x += laneDeltaX;
+      prevLaneXRef.current = curLaneX;
+      controls.update();
+    }
 
     // Smoothly widen FOV when seated inside the leather cabin for natural human perspective
     if (camera instanceof THREE.PerspectiveCamera) {
