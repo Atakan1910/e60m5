@@ -2,6 +2,7 @@ import { useEffect, useState, type DragEvent } from 'react';
 import { StudioScene } from './scene/StudioScene';
 import { StudioOverlay } from './components/StudioOverlay';
 import { WebGLErrorBoundary } from './components/WebGLErrorBoundary';
+import { getCarById } from './config/bmwFleet';
 import { useConfiguratorStore } from './store/useConfiguratorStore';
 import { v10Audio } from './audio/v10EngineAudio';
 import './styles/tokens.css';
@@ -9,16 +10,17 @@ import './styles/studio.css';
 
 export function App() {
   const [draggingFile, setDraggingFile] = useState(false);
+  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
+  const activeCar = getCarById(activeCarId);
 
-  // Auto-load real E60 GLB from public/models/ (supports 2009_bmw_m5_e60.glb or e60.glb)
+  // Sync audio synthesizer profile & auto-load matching local .glb in public/models/ whenever car changes
   useEffect(() => {
     let active = true;
-    const candidates = [
-      { url: './models/2009_bmw_m5_e60.glb', name: '2009_bmw_m5_e60.glb' },
-      { url: './models/e60.glb', name: 'e60.glb' },
-    ];
+    const car = getCarById(activeCarId);
+    v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm);
+
     const checkLocalModel = async () => {
-      for (const item of candidates) {
+      for (const item of car.modelCandidates) {
         try {
           const res = await fetch(item.url, { method: 'HEAD' });
           const contentType = res.headers.get('content-type') ?? '';
@@ -35,7 +37,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeCarId]);
 
   const handleDragOver = (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
@@ -98,8 +100,10 @@ export function App() {
       {draggingFile && (
         <div className="drop-overlay" aria-live="polite">
           <div className="drop-overlay-card">
-            <strong>Gerçek BMW E60 M5 (.glb) veya V10 Sesi (.mp3 / .wav) Bırakın</strong>
-            <span>Otomatik ölçeklenir, boya ve farlar anında bağlanır.</span>
+            <strong>
+              Gerçek {activeCar.fullName} (.glb) veya {activeCar.engineLabel} Sesi (.mp3 / .wav) Bırakın
+            </strong>
+            <span>Otomatik ölçeklenir, boya, farlar ve açılır parçalar anında bağlanır.</span>
           </div>
         </div>
       )}

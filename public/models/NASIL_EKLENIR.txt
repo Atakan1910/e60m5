@@ -1,12 +1,21 @@
-GERÇEK BMW E60 M5 MODELİ VE V10 SESİ NASIL EKLENİR?
+BMW M / STUDIO — GERCEK 3D .GLB MODEL EKLEME REHBERI
+=======================================================
 
-1) 3D MODEL (Birebir Gerçek E60 M5):
-   - Sketchfab.com'da "BMW M5 E60" araması yapıp sol menüden "Downloadable" seçin.
-   - İndirme penceresinden "glTF / GLB (.glb)" formatını seçip indirin.
-   - İki kolay yöntemden birini kullanın:
-     a) İndirdiğiniz dosyayı doğrudan tarayıcı penceresine SÜRÜKLEYİP BIRAKIN (veya sağ paneldeki "E60 .GLB Yükle" butonuna tıklayın).
-     b) Kalıcı olması için dosyanın adını "e60.glb" yapıp bu klasöre (public/models/e60.glb) kopyalayın. Uygulama her açılışta otomatik yükler.
+Asagidaki dosya adlarindan herhangi birini bu klasore (public/models/)
+kopyaladiginizda, garajda o araci sectiginiz an gercek CAD .glb modeli
+otomatik olarak yuklenir (veya herhangi bir .glb dosyasini dogrudan tarayici
+penceresine surukleyip birakabilirsiniz):
 
-2) GERÇEK S85 V10 MOTOR SESİ (Opsiyonel — Varsayılan Web Audio V10 sentezi zaten aktif):
-   - Gerçek bir E60 M5 V10 egzoz kaydını (.mp3 veya .wav) tarayıcıya sürükleyip bırakın veya sağ paneldeki "V10 .MP3 Yükle" butonundan seçin.
-   - Gaz verdikçe (Space / Gaz Ver) gerçek ses kaydı devirle (RPM) senkronize yükselir.
+M3 SERISI (6 ARAC):
+- E30 M3      -> e30_m3.glb       (veya e30.glb)
+- E36 M3      -> e36_m3.glb       (veya e36.glb)
+- E46 M3      -> e46_m3.glb       (veya e46.glb)
+- E92 M3      -> e92_m3.glb       (veya e92.glb)
+- F80 M3      -> f80_m3.glb       (veya f80.glb)
+- G80 M3      -> g80_m3.glb       (veya g80.glb)
+
+M5 SERISI (4 ARAC):
+- E39 M5      -> e39_m5.glb       (veya e39.glb)
+- E60 M5      -> 2009_bmw_m5_e60.glb (HALIHAZIRDA YUKLU)
+- F10 M5      -> f10_m5.glb       (veya f10.glb)
+- F90 M5      -> f90_m5.glb       (veya f90.glb)

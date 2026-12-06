@@ -130,9 +130,9 @@ export interface CameraPreset {
 export const CAMERA_PRESETS: readonly CameraPreset[] = [
   {
     id: 'hero',
-    label: 'Stüdyo',
-    position: [4.6, 1.85, 4.8],
-    target: [0, 0.7, 0.1],
+    label: 'Bayi Önü',
+    position: [4.65, 1.62, 5.85],
+    target: [-0.25, 1.25, -0.95],
   },
   {
     id: 'front',
@@ -143,21 +143,79 @@ export const CAMERA_PRESETS: readonly CameraPreset[] = [
   {
     id: 'engine',
     label: 'V10 Motor',
-    position: [1.85, 2.35, 3.35],
-    target: [0, 0.88, 1.35],
+    position: [1.55, 2.25, 3.15],
+    target: [0.22, 0.72, 1.52],
   },
   {
     id: 'rear',
-    label: 'Egzoz',
-    position: [-3.9, 1.5, -4.6],
-    target: [0, 0.68, -0.3],
+    label: 'Egzoz / Bagaj',
+    position: [-2.85, 1.68, -4.35],
+    target: [-0.28, 0.82, -1.2],
   },
   {
     id: 'interior',
     label: 'Kabin',
-    position: [2.7, 1.75, 0.45],
+    position: [2.7, 1.65, 0.35],
     target: [0, 0.9, -0.15],
   },
+] as const;
+
+export type SeatId = 'none' | 'driver' | 'passenger' | 'rearLeft' | 'rearRight';
+
+export interface SeatPreset {
+  id: Exclude<SeatId, 'none'>;
+  label: string;
+  shortLabel: string;
+  eyePosition: [number, number, number];
+  lookDirection: [number, number, number];
+}
+
+/**
+ * Calibrated eye positions inside the 2009 BMW M5 E60 cabin
+ * (world coordinates at stock rideHeightMm = 0; dynamically shifts with suspension lowering).
+ */
+export const SEAT_PRESETS: readonly SeatPreset[] = [
+  {
+    id: 'driver',
+    label: 'Sürücü Koltuğu',
+    shortLabel: 'Sürücü',
+    eyePosition: [0.39, 1.15, -0.02],
+    lookDirection: [0.39, 1.08, 0.18],
+  },
+  {
+    id: 'passenger',
+    label: 'Ön Yolcu Koltuğu',
+    shortLabel: 'Ön Yolcu',
+    eyePosition: [-0.4, 1.15, -0.02],
+    lookDirection: [-0.36, 1.09, 0.18],
+  },
+  {
+    id: 'rearLeft',
+    label: 'Sol Arka Koltuk',
+    shortLabel: 'Sol Arka',
+    eyePosition: [0.38, 1.19, -0.78],
+    lookDirection: [0.3, 1.12, -0.58],
+  },
+  {
+    id: 'rearRight',
+    label: 'Sağ Arka Koltuk',
+    shortLabel: 'Sağ Arka',
+    eyePosition: [-0.38, 1.19, -0.78],
+    lookDirection: [-0.3, 1.12, -0.58],
+  },
+] as const;
+
+export interface SuspensionPreset {
+  id: string;
+  label: string;
+  mm: number;
+}
+
+export const SUSPENSION_PRESETS: readonly SuspensionPreset[] = [
+  { id: 'stock', label: 'Stok', mm: 0 },
+  { id: 'sport', label: 'Spor', mm: -30 },
+  { id: 'low', label: 'Basık', mm: -55 },
+  { id: 'slammed', label: 'Dip Basık', mm: -80 },
 ] as const;
 
 export function getPaintById(id: PaintId): PaintOption {
@@ -170,4 +228,8 @@ export function getWheelById(id: WheelId): WheelOption {
 
 export function getCameraPreset(id: CameraViewId): CameraPreset {
   return CAMERA_PRESETS.find((c) => c.id === id) ?? CAMERA_PRESETS[0];
+}
+
+export function getSeatPreset(id: Exclude<SeatId, 'none'>): SeatPreset {
+  return SEAT_PRESETS.find((s) => s.id === id) ?? SEAT_PRESETS[0];
 }

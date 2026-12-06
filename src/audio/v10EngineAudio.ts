@@ -3,8 +3,84 @@
  * Zero external MP3 dependencies — pure real-time harmonic synthesis.
  */
 
+import type { EngineLayout } from '../config/bmwFleet';
+
 export const IDLE_RPM = 850;
 export const REDLINE_RPM = 8250;
+
+interface EngineAcousticProfile {
+  /** Firing events per crankshaft revolution (4-stroke = cylinders / 2) */
+  eventsPerRev: number;
+  harmonicRatio: number;
+  howlRatio: number;
+  saturation: number;
+  baseCutoff: number;
+  turboWhistle: boolean;
+  popAggression: number;
+}
+
+const ENGINE_PROFILES: Record<EngineLayout, EngineAcousticProfile> = {
+  // S14 2.3L I4: High-revving DTM 4-cylinder bark
+  i4: {
+    eventsPerRev: 2.0,
+    harmonicRatio: 2.0,
+    howlRatio: 3.0,
+    saturation: 22,
+    baseCutoff: 280,
+    turboWhistle: false,
+    popAggression: 0.7,
+  },
+  // S50 / S54 3.2L I6: Metallic BMW inline-6 rasp & ITB howl
+  i6: {
+    eventsPerRev: 3.0,
+    harmonicRatio: 1.5,
+    howlRatio: 2.5,
+    saturation: 24,
+    baseCutoff: 260,
+    turboWhistle: false,
+    popAggression: 0.85,
+  },
+  // S55 / B58 3.0L Twin-Turbo I6: Deep turbo inline-6 + spool whistle + aggressive pops
+  i6_tt: {
+    eventsPerRev: 3.0,
+    harmonicRatio: 1.5,
+    howlRatio: 2.0,
+    saturation: 20,
+    baseCutoff: 220,
+    turboWhistle: true,
+    popAggression: 1.25,
+  },
+  // S62 4.9L / S65 4.0L NA V8: Cross-plane V8 rumble + crisp high-RPM scream
+  v8_na: {
+    eventsPerRev: 4.0,
+    harmonicRatio: 1.25,
+    howlRatio: 2.0,
+    saturation: 20,
+    baseCutoff: 210,
+    turboWhistle: false,
+    popAggression: 0.9,
+  },
+  // S63 4.4L Twin-Turbo V8: Thunderous low-end V8 + turbo whistle + loud overrun crackles
+  v8_tt: {
+    eventsPerRev: 4.0,
+    harmonicRatio: 1.25,
+    howlRatio: 1.75,
+    saturation: 25,
+    baseCutoff: 195,
+    turboWhistle: true,
+    popAggression: 1.4,
+  },
+  // S85 5.0L V10: F1-derived 10-cylinder scream (5 events/rev)
+  v10: {
+    eventsPerRev: 5.0,
+    harmonicRatio: 1.5,
+    howlRatio: 2.0,
+    saturation: 18,
+    baseCutoff: 240,
+    turboWhistle: false,
+    popAggression: 1.0,
+  },
+};
 
 /**
  * 4-stroke V10 firing frequency: 5 combustion events per revolution -> (RPM / 60) * 5 = RPM / 12
@@ -15,6 +91,19 @@ export function computeV10FiringFrequency(rpm: number): number {
 }
 
 /**
+ * Generic 4-stroke engine firing frequency for any BMW M engine layout (I4, I6, V8, V10).
+ */
+export function computeEngineFiringFrequency(
+  rpm: number,
+  layout: EngineLayout = 'v10',
+  redlineRpm = REDLINE_RPM,
+): number {
+  const clamped = Math.max(0, Math.min(redlineRpm, rpm));
+  const profile = ENGINE_PROFILES[layout];
+  return (clamped / 60) * profile.eventsPerRev;
+}
+
+/**
  * Pure RPM dynamics integrator for smooth throttle response and engine braking.
  */
 export function stepEngineRpm(
@@ -22,6 +111,7 @@ export function stepEngineRpm(
   engineRunning: boolean,
   revving: boolean,
   dt: number,
+  redlineRpm = REDLINE_RPM,
 ): number {
   const safeDt = Math.min(Math.max(dt, 0), 0.1);
   if (!engineRunning) {
@@ -29,24 +119,20 @@ export function stepEngineRpm(
   }
 
   if (revving) {
-    // Fast V10 climb with slight redline bounce
-    const target = REDLINE_RPM - 150;
-    const accelRate = currentRpm < 4000 ? 4800 : 6200;
+    const target = redlineRpm - 150;
+    const accelRate = currentRpm < redlineRpm * 0.5 ? 4800 : 6200;
     const next = currentRpm + accelRate * safeDt;
     if (next >= target) {
-      // Soft rev-limiter oscillation near 8200 RPM
-      return REDLINE_RPM - 180 + Math.sin(performance.now() * 0.06) * 160;
+      return redlineRpm - 180 + Math.sin(performance.now() * 0.06) * 160;
     }
     return next;
   }
 
-  // Decelerate smoothly back toward idle
   if (currentRpm > IDLE_RPM) {
     const decelRate = 2900 + (currentRpm - IDLE_RPM) * 0.45;
     return Math.max(IDLE_RPM, currentRpm - decelRate * safeDt);
   }
 
-  // Smooth startup climb to idle
   return Math.min(IDLE_RPM, currentRpm + 2600 * safeDt);
 }
 
@@ -69,15 +155,29 @@ export class V10EngineAudio {
   private oscSub: OscillatorNode | null = null;
   private oscHarmonic: OscillatorNode | null = null;
   private oscHowl: OscillatorNode | null = null;
+  private oscTurbo: OscillatorNode | null = null;
+  private turboGain: GainNode | null = null;
   private noiseGain: GainNode | null = null;
   private exhaustFilter: BiquadFilterNode | null = null;
   private howlGain: GainNode | null = null;
   private isStarted = false;
   private volume = 0.72;
   private lastPopTime = 0;
+  private layout: EngineLayout = 'v10';
+  private redlineRpm = REDLINE_RPM;
   private customBuffer: AudioBuffer | null = null;
   private customSource: AudioBufferSourceNode | null = null;
   private customGain: GainNode | null = null;
+
+  public setEngineProfile(layout: EngineLayout, redlineRpm: number): void {
+    const changed = this.layout !== layout || this.redlineRpm !== redlineRpm;
+    this.layout = layout;
+    this.redlineRpm = redlineRpm;
+    if (changed && this.isStarted && !this.customBuffer) {
+      this.stop();
+      this.start();
+    }
+  }
 
   public async loadCustomAudioFile(file: File): Promise<void> {
     const ctx = this.ensureContext();
@@ -147,44 +247,54 @@ export class V10EngineAudio {
       return;
     }
 
+    const profile = ENGINE_PROFILES[this.layout];
+    const idleFreq = Math.max(24, computeEngineFiringFrequency(IDLE_RPM, this.layout, this.redlineRpm));
+
     const engineGain = ctx.createGain();
     engineGain.gain.setValueAtTime(0.001, now);
     engineGain.gain.exponentialRampToValueAtTime(0.32, now + 0.35);
 
     const shaper = ctx.createWaveShaper();
-    shaper.curve = createSaturationCurve(18);
+    shaper.curve = createSaturationCurve(profile.saturation);
     shaper.oversample = '2x';
 
     const exhaustFilter = ctx.createBiquadFilter();
     exhaustFilter.type = 'lowpass';
-    exhaustFilter.frequency.setValueAtTime(240, now);
+    exhaustFilter.frequency.setValueAtTime(profile.baseCutoff, now);
     exhaustFilter.Q.setValueAtTime(2.6, now);
 
-    // Primary V10 firing sawtooth
+    // Primary firing sawtooth
     const oscPrimary = ctx.createOscillator();
     oscPrimary.type = 'sawtooth';
-    oscPrimary.frequency.setValueAtTime(computeV10FiringFrequency(IDLE_RPM), now);
+    oscPrimary.frequency.setValueAtTime(idleFreq, now);
 
     // Sub-octave exhaust bass
     const oscSub = ctx.createOscillator();
     oscSub.type = 'sawtooth';
-    oscSub.frequency.setValueAtTime(computeV10FiringFrequency(IDLE_RPM) * 0.5, now);
+    oscSub.frequency.setValueAtTime(idleFreq * 0.5, now);
     const subGain = ctx.createGain();
-    subGain.gain.value = 0.55;
+    subGain.gain.value = 0.58;
 
-    // 1.5x V10 characteristic harmonic
+    // Signature harmonic (I4 bark / I6 rasp / V8 rumble / V10 howl)
     const oscHarmonic = ctx.createOscillator();
     oscHarmonic.type = 'triangle';
-    oscHarmonic.frequency.setValueAtTime(computeV10FiringFrequency(IDLE_RPM) * 1.5, now);
+    oscHarmonic.frequency.setValueAtTime(idleFreq * profile.harmonicRatio, now);
     const harmonicGain = ctx.createGain();
     harmonicGain.gain.value = 0.36;
 
-    // 2.0x high-RPM F1 howl
+    // High-RPM top-end scream
     const oscHowl = ctx.createOscillator();
     oscHowl.type = 'sine';
-    oscHowl.frequency.setValueAtTime(computeV10FiringFrequency(IDLE_RPM) * 2.0, now);
+    oscHowl.frequency.setValueAtTime(idleFreq * profile.howlRatio, now);
     const howlGain = ctx.createGain();
     howlGain.gain.value = 0.04;
+
+    // Optional Twin-Turbo spool whistle (S55 / B58 / S63)
+    const oscTurbo = ctx.createOscillator();
+    oscTurbo.type = 'sine';
+    oscTurbo.frequency.setValueAtTime(1450, now);
+    const turboGain = ctx.createGain();
+    turboGain.gain.value = 0.0001;
 
     // Filtered noise for exhaust air rush
     const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -212,25 +322,29 @@ export class V10EngineAudio {
 
     shaper.connect(exhaustFilter);
     exhaustFilter.connect(engineGain);
+    oscTurbo.connect(turboGain).connect(engineGain);
     engineGain.connect(this.masterGain);
 
     oscPrimary.start(now);
     oscSub.start(now);
     oscHarmonic.start(now);
     oscHowl.start(now);
+    oscTurbo.start(now);
     noiseSource.start(now);
 
     // Cold-start bark envelope
-    const barkFreq = computeV10FiringFrequency(2150);
-    oscPrimary.frequency.setValueAtTime(48, now);
+    const barkFreq = computeEngineFiringFrequency(2150, this.layout, this.redlineRpm);
+    oscPrimary.frequency.setValueAtTime(Math.max(22, idleFreq * 0.65), now);
     oscPrimary.frequency.linearRampToValueAtTime(barkFreq, now + 0.28);
-    oscPrimary.frequency.exponentialRampToValueAtTime(computeV10FiringFrequency(IDLE_RPM), now + 0.95);
+    oscPrimary.frequency.exponentialRampToValueAtTime(idleFreq, now + 0.95);
 
     this.engineGain = engineGain;
     this.oscPrimary = oscPrimary;
     this.oscSub = oscSub;
     this.oscHarmonic = oscHarmonic;
     this.oscHowl = oscHowl;
+    this.oscTurbo = oscTurbo;
+    this.turboGain = turboGain;
     this.noiseGain = noiseGain;
     this.exhaustFilter = exhaustFilter;
     this.howlGain = howlGain;
@@ -240,9 +354,10 @@ export class V10EngineAudio {
   public update(rpm: number, revving: boolean): void {
     if (!this.ctx || !this.isStarted) return;
 
+    const norm = Math.min(1, Math.max(0, (rpm - IDLE_RPM) / Math.max(1000, this.redlineRpm - IDLE_RPM)));
+
     if (this.customSource && this.customGain) {
       const now = this.ctx.currentTime;
-      const norm = Math.min(1, Math.max(0, (rpm - IDLE_RPM) / (REDLINE_RPM - IDLE_RPM)));
       const targetRate = 0.8 + norm * 0.95;
       this.customSource.playbackRate.setTargetAtTime(targetRate, now, 0.05);
       this.customGain.gain.setTargetAtTime(0.65 + norm * 0.35 + (revving ? 0.1 : 0), now, 0.05);
@@ -253,22 +368,32 @@ export class V10EngineAudio {
       return;
     }
 
+    const profile = ENGINE_PROFILES[this.layout];
     const now = this.ctx.currentTime;
-    const baseFreq = Math.max(32, computeV10FiringFrequency(rpm));
-    const norm = Math.min(1, Math.max(0, (rpm - IDLE_RPM) / (REDLINE_RPM - IDLE_RPM)));
+    const baseFreq = Math.max(24, computeEngineFiringFrequency(rpm, this.layout, this.redlineRpm));
 
     this.oscPrimary.frequency.setTargetAtTime(baseFreq, now, 0.035);
     this.oscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.035);
-    this.oscHarmonic.frequency.setTargetAtTime(baseFreq * 1.5, now, 0.035);
-    this.oscHowl.frequency.setTargetAtTime(baseFreq * 2.0, now, 0.035);
+    this.oscHarmonic.frequency.setTargetAtTime(baseFreq * profile.harmonicRatio, now, 0.035);
+    this.oscHowl.frequency.setTargetAtTime(baseFreq * profile.howlRatio, now, 0.035);
+
+    if (this.oscTurbo && this.turboGain) {
+      if (profile.turboWhistle) {
+        const whistleHz = 1400 + norm * 3400 + (revving ? 650 : 0);
+        const whistleVol = revving ? 0.012 + norm * 0.042 : 0.002 + norm * 0.012;
+        this.oscTurbo.frequency.setTargetAtTime(whistleHz, now, 0.07);
+        this.turboGain.gain.setTargetAtTime(whistleVol, now, 0.08);
+      } else {
+        this.turboGain.gain.setTargetAtTime(0.0001, now, 0.05);
+      }
+    }
 
     if (this.exhaustFilter) {
-      const cutoff = 230 + norm * 2400 + (revving ? 420 : 0);
+      const cutoff = profile.baseCutoff + norm * 2400 + (revving ? 420 : 0);
       this.exhaustFilter.frequency.setTargetAtTime(cutoff, now, 0.045);
     }
 
     if (this.howlGain) {
-      // V10 scream comes alive above 4000 RPM
       const howlAmt = 0.03 + Math.pow(norm, 1.8) * 0.34;
       this.howlGain.gain.setTargetAtTime(howlAmt, now, 0.05);
     }
@@ -282,22 +407,23 @@ export class V10EngineAudio {
     }
 
     // Overrun exhaust pop/crackle when lifting throttle at high RPM
-    if (!revving && rpm > 3200 && now - this.lastPopTime > 0.18 + Math.random() * 0.24) {
-      this.triggerExhaustPop();
+    const popGap = (0.2 + Math.random() * 0.22) / profile.popAggression;
+    if (!revving && rpm > 2800 && now - this.lastPopTime > popGap) {
+      this.triggerExhaustPop(profile.popAggression);
       this.lastPopTime = now;
     }
   }
 
-  private triggerExhaustPop(): void {
+  private triggerExhaustPop(aggression = 1.0): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(145 + Math.random() * 70, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.065);
+    osc.frequency.setValueAtTime(140 + Math.random() * 75, now);
+    osc.frequency.exponentialRampToValueAtTime(40, now + 0.065);
 
-    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.setValueAtTime(Math.min(0.32, 0.2 * aggression), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
 
     osc.connect(gain).connect(this.masterGain);
@@ -350,7 +476,7 @@ export class V10EngineAudio {
     if (this.engineGain) {
       this.engineGain.gain.setTargetAtTime(0.0001, now, 0.08);
     }
-    const nodes = [this.oscPrimary, this.oscSub, this.oscHarmonic, this.oscHowl];
+    const nodes = [this.oscPrimary, this.oscSub, this.oscHarmonic, this.oscHowl, this.oscTurbo];
     setTimeout(() => {
       for (const node of nodes) {
         try {
@@ -366,6 +492,8 @@ export class V10EngineAudio {
     this.oscSub = null;
     this.oscHarmonic = null;
     this.oscHowl = null;
+    this.oscTurbo = null;
+    this.turboGain = null;
     this.engineGain = null;
     this.noiseGain = null;
     this.exhaustFilter = null;

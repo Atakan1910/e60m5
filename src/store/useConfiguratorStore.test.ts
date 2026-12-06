@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { PAINT_OPTIONS } from '../config/e60Config';
 import {
   areAnyDoorsOpen,
+  clampRideHeightMm,
   sanitizeHexColor,
   useConfiguratorStore,
 } from './useConfiguratorStore';
@@ -99,5 +100,27 @@ describe('E60 M5 Configurator Store', () => {
     store.setEngineRunning(false);
     expect(useConfiguratorStore.getState().revving).toBe(false);
     expect(useConfiguratorStore.getState().rpm).toBe(0);
+  });
+
+  it('clamps air suspension ride height between -80mm and 0mm and toggles cabin seats cleanly', () => {
+    const store = useConfiguratorStore.getState();
+    store.setRideHeightMm(-120);
+    expect(useConfiguratorStore.getState().rideHeightMm).toBe(-80);
+    store.setRideHeightMm(25);
+    expect(useConfiguratorStore.getState().rideHeightMm).toBe(0);
+    store.setRideHeightMm(-55);
+    expect(useConfiguratorStore.getState().rideHeightMm).toBe(-55);
+    expect(clampRideHeightMm(Number.NaN)).toBe(0);
+
+    store.setSeatedSeat('driver');
+    expect(useConfiguratorStore.getState().seatedSeat).toBe('driver');
+    // Clicking the active seat exits back to exterior view
+    store.setSeatedSeat('driver');
+    expect(useConfiguratorStore.getState().seatedSeat).toBe('none');
+
+    store.setSeatedSeat('rearRight');
+    expect(useConfiguratorStore.getState().seatedSeat).toBe('rearRight');
+    store.setCameraView('hero');
+    expect(useConfiguratorStore.getState().seatedSeat).toBe('none');
   });
 });

@@ -24,6 +24,84 @@
   pointer-events: none;
 }
 
+.studio-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.car-cycle-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.car-cycle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  backdrop-filter: blur(12px);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.car-cycle-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  transform: scale(1.06);
+}
+
+/* BMW M Garage Chassis Selector Grid */
+.garage-car-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.garage-car-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 7px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
+}
+
+.garage-car-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.garage-car-btn.active {
+  background: rgba(45, 127, 249, 0.22);
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+.garage-car-code {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.garage-car-sub {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  opacity: 0.78;
+}
+
 .studio-brand {
   display: flex;
   align-items: center;
@@ -293,6 +371,17 @@
 }
 
 /* Wheel & Part Action Grids */
+.chip-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.chip-grid-4 .studio-chip {
+  padding: 7px 4px;
+  font-size: 0.7rem;
+}
+
 .chip-grid-3 {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -479,6 +568,17 @@
   color: var(--text-primary);
 }
 
+.bottom-pill-btn.exit-seat-btn {
+  background: rgba(227, 38, 54, 0.22);
+  border-color: var(--accent-m-red);
+  color: #ff7b86;
+}
+
+.bottom-pill-btn.exit-seat-btn:hover {
+  background: rgba(227, 38, 54, 0.34);
+  color: #ffffff;
+}
+
 .studio-hint {
   position: fixed;
   bottom: 26px;
@@ -526,6 +626,69 @@
   font-size: 0.72rem;
 }
 
+/* Angel Eyes RGBW Effects Grid */
+.angel-effect-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.angel-effect-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.angel-effect-btn {
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-secondary);
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.angel-effect-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.angel-effect-btn.active {
+  background: rgba(28, 105, 212, 0.24);
+  border-color: rgba(74, 158, 255, 0.75);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(28, 105, 212, 0.35);
+}
+
+.angel-effect-btn.active.effect-rainbow {
+  background: linear-gradient(135deg, rgba(255, 0, 110, 0.28), rgba(0, 180, 255, 0.28));
+  border-color: rgba(180, 140, 255, 0.85);
+}
+
+.angel-effect-btn.active.effect-m_tricolor {
+  background: linear-gradient(135deg, rgba(0, 166, 255, 0.3), rgba(26, 56, 212, 0.3), rgba(232, 28, 40, 0.32));
+  border-color: rgba(0, 166, 255, 0.85);
+}
+
+.angel-effect-btn.active.effect-police {
+  background: linear-gradient(135deg, rgba(255, 20, 36, 0.32), rgba(0, 123, 255, 0.32));
+  border-color: rgba(255, 80, 110, 0.85);
+}
+
 .drop-overlay {
   position: fixed;
   inset: 0;
@@ -566,7 +729,7 @@
   color: var(--text-primary);
 }
 
-@media (max-width: 1260px) {
+@media (max-width: 1420px) {
   .studio-hint {
     display: none;
   }

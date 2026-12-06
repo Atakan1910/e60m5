@@ -1,5 +1,15 @@
 import { create } from 'zustand';
-import type { CameraViewId, PaintId, SignalMode, WheelId } from '../config/e60Config';
+import { getCarById, type BmwCarId } from '../config/bmwFleet';
+import type { AngelEyesEffectId } from '../scene/angelEyesEffects';
+import type {
+  CameraViewId,
+  PaintId,
+  SeatId,
+  SignalMode,
+  WheelId,
+} from '../config/e60Config';
+
+export type QualityMode = 'balanced' | 'ultra';
 
 export interface DoorsState {
   frontLeft: boolean;
@@ -18,14 +28,23 @@ export interface GlbRigReport {
 }
 
 export interface ConfiguratorState {
+  // Active BMW M Garage Model
+  activeCarId: BmwCarId;
+
   // Appearance
   paintId: PaintId;
   wheelId: WheelId;
   nightMode: boolean;
+  qualityMode: QualityMode;
+
+  // Suspension / Air Ride Lowering (0 = Stock, -80 = Slammed)
+  rideHeightMm: number;
 
   // Lighting
   angelEyesOn: boolean;
   angelEyesColor: string;
+  angelEyesEffect: AngelEyesEffectId;
+  angelEyesEffectNonce: number;
   headlightsOn: boolean;
   signalMode: SignalMode;
 
@@ -34,8 +53,9 @@ export interface ConfiguratorState {
   trunkOpen: boolean;
   doors: DoorsState;
 
-  // Camera & Showroom
+  // Camera, Showroom & Cabin Seating
   cameraView: CameraViewId;
+  seatedSeat: SeatId;
   showroomTour: boolean;
 
   // Engine & Audio
@@ -52,11 +72,15 @@ export interface ConfiguratorState {
   glbError: string | null;
 
   // Actions
+  selectCar: (id: BmwCarId) => void;
   setPaintId: (id: PaintId) => void;
   setWheelId: (id: WheelId) => void;
   toggleNightMode: () => void;
+  setQualityMode: (mode: QualityMode) => void;
+  setRideHeightMm: (mm: number) => void;
   setAngelEyesOn: (on: boolean) => void;
   setAngelEyesColor: (hex: string) => void;
+  setAngelEyesEffect: (effect: AngelEyesEffectId) => void;
   toggleHeadlights: () => void;
   setSignalMode: (mode: SignalMode) => void;
   toggleHood: () => void;
@@ -65,6 +89,7 @@ export interface ConfiguratorState {
   toggleAllDoors: () => void;
   closeAllPanels: () => void;
   setCameraView: (view: CameraViewId) => void;
+  setSeatedSeat: (seat: SeatId) => void;
   toggleShowroomTour: () => void;
   setEngineRunning: (running: boolean) => void;
   setRevving: (revving: boolean) => void;
@@ -83,17 +108,27 @@ export function sanitizeHexColor(input: string, fallback = '#e8f4ff'): string {
   return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : fallback;
 }
 
+export function clampRideHeightMm(mm: number): number {
+  if (!Number.isFinite(mm)) return 0;
+  return Math.max(-80, Math.min(0, Math.round(mm)));
+}
+
 export function areAnyDoorsOpen(doors: DoorsState): boolean {
   return doors.frontLeft || doors.frontRight || doors.rearLeft || doors.rearRight;
 }
 
 export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
+  activeCarId: 'e60-m5',
   paintId: 'siyah',
   wheelId: 'style166',
   nightMode: true,
+  qualityMode: 'balanced',
+  rideHeightMm: 0,
 
   angelEyesOn: true,
   angelEyesColor: '#e8f4ff',
+  angelEyesEffect: 'static',
+  angelEyesEffectNonce: 0,
   headlightsOn: false,
   signalMode: 'off',
 
@@ -107,6 +142,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   },
 
   cameraView: 'hero',
+  seatedSeat: 'none',
   showroomTour: false,
 
   engineRunning: false,
@@ -120,13 +156,51 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   glbReport: null,
   glbError: null,
 
+  selectCar: (activeCarId) =>
+    set((s) => {
+      if (s.activeCarId === activeCarId) return s;
+      const car = getCarById(activeCarId);
+      if (s.glbUrl && s.glbUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(s.glbUrl);
+      }
+      return {
+        activeCarId,
+        angelEyesColor: car.defaultDrlHex,
+        hoodOpen: false,
+        trunkOpen: false,
+        doors: {
+          frontLeft: false,
+          frontRight: false,
+          rearLeft: false,
+          rearRight: false,
+        },
+        seatedSeat: 'none',
+        glbUrl: null,
+        glbName: null,
+        glbReport: null,
+        glbError: null,
+        rpm: s.engineRunning ? 850 : 0,
+      };
+    }),
   setPaintId: (paintId) => set({ paintId }),
   setWheelId: (wheelId) => set({ wheelId }),
   toggleNightMode: () => set((s) => ({ nightMode: !s.nightMode })),
-  setAngelEyesOn: (angelEyesOn) => set({ angelEyesOn }),
+  setQualityMode: (qualityMode) => set({ qualityMode }),
+  setRideHeightMm: (mm) => set({ rideHeightMm: clampRideHeightMm(mm) }),
+  setAngelEyesOn: (angelEyesOn) =>
+    set((s) => ({
+      angelEyesOn,
+      angelEyesEffectNonce: angelEyesOn ? s.angelEyesEffectNonce + 1 : s.angelEyesEffectNonce,
+    })),
   setAngelEyesColor: (hex) =>
     set((s) => ({
       angelEyesColor: sanitizeHexColor(hex, s.angelEyesColor),
+      angelEyesOn: true,
+    })),
+  setAngelEyesEffect: (angelEyesEffect) =>
+    set((s) => ({
+      angelEyesEffect,
+      angelEyesEffectNonce: s.angelEyesEffectNonce + 1,
       angelEyesOn: true,
     })),
   toggleHeadlights: () => set((s) => ({ headlightsOn: !s.headlightsOn })),
@@ -138,12 +212,14 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
     set((s) => ({
       hoodOpen: !s.hoodOpen,
       cameraView: !s.hoodOpen ? 'engine' : s.cameraView,
+      seatedSeat: !s.hoodOpen ? 'none' : s.seatedSeat,
       showroomTour: false,
     })),
   toggleTrunk: () =>
     set((s) => ({
       trunkOpen: !s.trunkOpen,
       cameraView: !s.trunkOpen ? 'rear' : s.cameraView,
+      seatedSeat: !s.trunkOpen ? 'none' : s.seatedSeat,
       showroomTour: false,
     })),
   toggleDoor: (door) =>
@@ -173,8 +249,18 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         rearRight: false,
       },
     }),
-  setCameraView: (cameraView) => set({ cameraView, showroomTour: false }),
-  toggleShowroomTour: () => set((s) => ({ showroomTour: !s.showroomTour })),
+  setCameraView: (cameraView) =>
+    set({ cameraView, seatedSeat: 'none', showroomTour: false }),
+  setSeatedSeat: (seatedSeat) =>
+    set((s) => ({
+      seatedSeat: s.seatedSeat === seatedSeat ? 'none' : seatedSeat,
+      showroomTour: false,
+    })),
+  toggleShowroomTour: () =>
+    set((s) => ({
+      showroomTour: !s.showroomTour,
+      seatedSeat: !s.showroomTour ? 'none' : s.seatedSeat,
+    })),
   setEngineRunning: (engineRunning) =>
     set((s) => ({
       engineRunning,
@@ -185,7 +271,11 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
     set((s) => ({
       revving: s.engineRunning ? revving : false,
     })),
-  setRpm: (rpm) => set({ rpm: Math.max(0, Math.min(8250, Math.round(rpm))) }),
+  setRpm: (rpm) =>
+    set((s) => {
+      const maxRpm = getCarById(s.activeCarId).redlineRpm;
+      return { rpm: Math.max(0, Math.min(maxRpm, Math.round(rpm))) };
+    }),
   setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)) }),
   setCustomAudioName: (customAudioName) => set({ customAudioName }),
   setGlbModel: (glbUrl, glbName) => set({ glbUrl, glbName, glbError: null }),

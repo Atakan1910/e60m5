@@ -3,3 +3,5 @@ dist
 .DS_Store
 *.local
 .vscode
+# Unused 139 MB G80 draft exceeds GitHub's 100 MB single-file limit (replaced by bmw_m3_g80_2025.glb)
+public/models/bmw_m3_competition_g80.glb

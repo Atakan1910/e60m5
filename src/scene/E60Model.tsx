@@ -22,6 +22,7 @@ export function E60Model() {
   const paintId = useConfiguratorStore((s) => s.paintId);
   const wheelId = useConfiguratorStore((s) => s.wheelId);
   const nightMode = useConfiguratorStore((s) => s.nightMode);
+  const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
   const angelEyesOn = useConfiguratorStore((s) => s.angelEyesOn);
   const angelEyesColor = useConfiguratorStore((s) => s.angelEyesColor);
   const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
@@ -213,13 +214,22 @@ export function E60Model() {
     }
 
     if (chassisRef.current) {
+      const targetDropY = rideHeightMm / 1000;
       if (engineRunning) {
         const t = state.clock.elapsedTime;
         const intensity = 0.0012 + (nextRpm / 8250) * 0.0024;
-        chassisRef.current.position.y = Math.sin(t * 58) * intensity;
+        chassisRef.current.position.y = THREE.MathUtils.lerp(
+          chassisRef.current.position.y,
+          targetDropY + Math.sin(t * 58) * intensity,
+          lerpSpeed,
+        );
         chassisRef.current.rotation.z = Math.sin(t * 36) * intensity * 0.8;
       } else {
-        chassisRef.current.position.y = THREE.MathUtils.lerp(chassisRef.current.position.y, 0, lerpSpeed);
+        chassisRef.current.position.y = THREE.MathUtils.lerp(
+          chassisRef.current.position.y,
+          targetDropY,
+          lerpSpeed,
+        );
         chassisRef.current.rotation.z = THREE.MathUtils.lerp(chassisRef.current.rotation.z, 0, lerpSpeed);
       }
     }
