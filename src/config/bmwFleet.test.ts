@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { BMW_FLEET, getCarById } from './bmwFleet';
+import { BMW_FLEET, getCarBrand, getCarById, getCarExhaustTips } from './bmwFleet';
 import { computeEngineFiringFrequency } from '../audio/v10EngineAudio';
 import { useConfiguratorStore } from '../store/useConfiguratorStore';
 
-describe('BMW M 10-Car Garage Registry & Multi-Engine Math', () => {
-  it('contains all 10 requested BMW M chassis (E30..G80 M3 & E39..F90 M5)', () => {
+describe('37-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', () => {
+  it('contains all 37 cars across 8 series (BMW M3/M5/Coupe, Mercedes E-Class & AMG, Audi RS6, Porsche 911, JDM)', () => {
+    expect(BMW_FLEET).toHaveLength(37);
     const ids = BMW_FLEET.map((c) => c.id);
     expect(ids).toEqual([
       'e30-m3',
@@ -17,20 +18,70 @@ describe('BMW M 10-Car Garage Registry & Multi-Engine Math', () => {
       'e60-m5',
       'f10-m5',
       'f90-m5',
+      'w124-500e',
+      'w210-e55',
+      'w211-e55',
+      'w212-e63',
+      'w213-e63',
+      'w214-e53',
+      'rs6-c5',
+      'rs6-c6',
+      'rs6-c7',
+      'rs6-c8',
+      'f87-m2',
+      'f82-m4',
+      'g82-m4',
+      'f92-m8',
+      'w204-c63',
+      'w205-c63',
+      'amg-gtr',
+      'g63-amg',
+      'porsche-964',
+      'porsche-993',
+      'porsche-997',
+      'porsche-991',
+      'porsche-992',
+      'gtr-r34',
+      'gtr-r35',
+      'supra-mk4',
+      'rx7-fd',
     ]);
     for (const car of BMW_FLEET) {
       expect(car.paints).toHaveLength(4);
-      expect(car.modelCandidates.length).toBeGreaterThanOrEqual(2);
-      expect(car.redlineRpm).toBeGreaterThanOrEqual(7000);
+      expect(car.modelCandidates.length).toBeGreaterThanOrEqual(1);
+      expect(car.modelCandidates[0].url).toMatch(/^\.\/models\/.+\.glb$/);
+      expect(car.redlineRpm).toBeGreaterThanOrEqual(6000);
       expect(car.lengthMeters).toBeGreaterThan(4.2);
+      expect(getCarExhaustTips(car).length).toBeGreaterThanOrEqual(1);
     }
   });
 
-  it('computes distinct 4-stroke firing frequencies across I4, I6, V8, and V10 engines', () => {
+  it('resolves authentic brand identities and specialized exhaust tip layouts', () => {
+    expect(getCarBrand(getCarById('g82-m4'))).toBe('bmw');
+    expect(getCarBrand(getCarById('g63-amg'))).toBe('mercedes');
+    expect(getCarBrand(getCarById('rs6-c8'))).toBe('audi');
+    expect(getCarBrand(getCarById('porsche-992'))).toBe('porsche');
+    expect(getCarBrand(getCarById('rx7-fd'))).toBe('jdm');
+
+    // G63 has side-exit dual exhausts on both flanks
+    const g63Tips = getCarExhaustTips(getCarById('g63-amg'));
+    expect(g63Tips).toHaveLength(4);
+    expect(Math.abs(g63Tips[0].direction[0])).toBeGreaterThan(0.8);
+
+    // Porsche 992 GT3 RS has twin center exhausts
+    const gt3Tips = getCarExhaustTips(getCarById('porsche-992'));
+    expect(gt3Tips).toHaveLength(2);
+    expect(Math.abs(gt3Tips[0].position[0])).toBeLessThan(0.2);
+  });
+
+  it('computes distinct firing frequencies across I4, I6, Flat-6, V6 TT, V8, V10, and Rotary engines', () => {
     expect(computeEngineFiringFrequency(6000, 'i4', 7250)).toBeCloseTo(200, 1);
     expect(computeEngineFiringFrequency(6000, 'i6', 8000)).toBeCloseTo(300, 1);
+    expect(computeEngineFiringFrequency(6000, 'flat6', 9000)).toBeCloseTo(300, 1);
+    expect(computeEngineFiringFrequency(6000, 'v6_tt', 7100)).toBeCloseTo(300, 1);
     expect(computeEngineFiringFrequency(6000, 'v8_na', 8400)).toBeCloseTo(400, 1);
     expect(computeEngineFiringFrequency(6000, 'v10', 8250)).toBeCloseTo(500, 1);
+    expect(computeEngineFiringFrequency(6000, 'rotary', 8500)).toBeCloseTo(200, 1);
   });
 
   it('switches cars cleanly via store.selectCar, resetting panels and applying car DRL defaults', () => {
@@ -39,13 +90,13 @@ describe('BMW M 10-Car Garage Registry & Multi-Engine Math', () => {
     store.toggleDoor('frontLeft');
     store.setSeatedSeat('driver');
 
-    store.selectCar('e30-m3');
+    store.selectCar('porsche-992');
     const state = useConfiguratorStore.getState();
-    expect(state.activeCarId).toBe('e30-m3');
+    expect(state.activeCarId).toBe('porsche-992');
     expect(state.hoodOpen).toBe(false);
     expect(state.doors.frontLeft).toBe(false);
     expect(state.seatedSeat).toBe('none');
-    expect(state.angelEyesColor).toBe(getCarById('e30-m3').defaultDrlHex);
+    expect(state.angelEyesColor).toBe(getCarById('porsche-992').defaultDrlHex);
 
     store.selectCar('e60-m5');
     expect(useConfiguratorStore.getState().activeCarId).toBe('e60-m5');

@@ -13,6 +13,7 @@ interface BorusanShowroomProps {
   qualityMode: QualityMode;
   modelReady: boolean;
   carKey: string;
+  wetFloor?: boolean;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
@@ -133,6 +134,7 @@ export function BorusanShowroom({
   qualityMode,
   modelReady,
   carKey,
+  wetFloor = false,
 }: BorusanShowroomProps) {
   const isUltra = qualityMode === 'ultra';
   const textures = useMemo(() => {
@@ -167,22 +169,22 @@ export function BorusanShowroom({
       </mesh>
 
       {/* ==================== 2. OPEN DEALERSHIP PARKING LOT ASPHALT ==================== */}
-      {nightMode && isUltra ? (
+      {(nightMode && isUltra) || wetFloor ? (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
           <planeGeometry args={[90, 90]} />
           <MeshReflectorMaterial
             map={textures.asphalt}
-            blur={[180, 70]}
-            resolution={256}
-            mixBlur={0.92}
-            mixStrength={14}
-            roughness={0.46}
+            blur={[wetFloor ? 120 : 180, wetFloor ? 50 : 70]}
+            resolution={isUltra ? 384 : 256}
+            mixBlur={wetFloor ? 0.8 : 0.92}
+            mixStrength={wetFloor ? 26 : 14}
+            roughness={wetFloor ? 0.14 : 0.46}
             depthScale={0.5}
             minDepthThreshold={0.4}
             maxDepthThreshold={1.4}
-            color="#151922"
-            metalness={0.26}
-            mirror={0.3}
+            color={wetFloor ? '#111620' : '#151922'}
+            metalness={wetFloor ? 0.48 : 0.26}
+            mirror={wetFloor ? 0.58 : 0.3}
           />
         </mesh>
       ) : (

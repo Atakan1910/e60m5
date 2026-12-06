@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { BmwCarSpec } from '../../config/bmwFleet';
-import { getCarPaintById } from '../../config/bmwFleet';
+import { getCarBrand, getCarPaintById } from '../../config/bmwFleet';
 import { useConfiguratorStore } from '../../store/useConfiguratorStore';
 import { V10EngineBay } from './V10EngineBay';
 
@@ -80,13 +80,28 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
 
   const plaqueTex = useMemo(() => {
     if (car.engineLayout === 'v10') return null;
-    const isDark = car.engineLayout === 'i6_tt' || car.engineLayout === 'v8_tt';
+    const isDark =
+      car.engineLayout === 'i6_tt' ||
+      car.engineLayout === 'v8_tt' ||
+      car.engineLayout === 'v6_tt' ||
+      car.engineLayout === 'rotary';
+    const brand = getCarBrand(car);
+    const brandTitle =
+      brand === 'mercedes'
+        ? 'MERCEDES-AMG'
+        : brand === 'audi'
+          ? 'AUDI SPORT'
+          : brand === 'porsche'
+            ? 'PORSCHE GT'
+            : brand === 'jdm'
+              ? 'JDM TURBO'
+              : 'BMW M POWER';
     return buildValveCoverTexture(
-      'BMW M POWER',
+      brandTitle,
       `${car.engineCode} · ${car.horsepower} HP`,
       isDark,
     );
-  }, [car.engineCode, car.engineLayout, car.horsepower]);
+  }, [car]);
 
   useEffect(() => {
     return () => {

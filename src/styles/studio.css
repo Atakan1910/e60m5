@@ -149,6 +149,252 @@
   background: #e32636;
 }
 
+/* Multi-Brand Emblem Bars */
+.brand-emblem {
+  display: inline-flex;
+  gap: 2px;
+  height: 14px;
+  transform: skewX(-18deg);
+}
+
+.brand-emblem span {
+  width: 4px;
+  height: 100%;
+  border-radius: 1px;
+}
+
+.brand-bmw span:nth-child(1) { background: #38a3ff; }
+.brand-bmw span:nth-child(2) { background: #1d4ed8; }
+.brand-bmw span:nth-child(3) { background: #e32636; }
+
+.brand-mercedes span:nth-child(1) { background: #cbd5e1; }
+.brand-mercedes span:nth-child(2) { background: #64748b; }
+.brand-mercedes span:nth-child(3) { background: #e61c28; }
+
+.brand-audi span:nth-child(1) { background: #e01a28; }
+.brand-audi span:nth-child(2) { background: #e01a28; width: 6px; }
+.brand-audi span:nth-child(3) { background: #94a3b8; }
+
+.brand-porsche span:nth-child(1) { background: #f2c400; }
+.brand-porsche span:nth-child(2) { background: #c8102e; }
+.brand-porsche span:nth-child(3) { background: #11141a; border: 1px solid rgba(255,255,255,0.28); }
+
+.brand-jdm span:nth-child(1) { background: #ff2a2a; }
+.brand-jdm span:nth-child(2) { background: #ff9a1f; }
+.brand-jdm span:nth-child(3) { background: #e2e8f0; }
+
+.studio-status-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.status-mini-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-panel);
+  backdrop-filter: blur(12px);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.status-mini-pill.plate-mini {
+  background: linear-gradient(90deg, #003399 0%, #003399 18%, rgba(244, 247, 252, 0.94) 18%, rgba(244, 247, 252, 0.94) 100%);
+  color: #0b0e14;
+  border-color: rgba(255, 255, 255, 0.35);
+  padding-left: 18px;
+  font-weight: 800;
+}
+
+.status-mini-pill.live-drive {
+  background: rgba(230, 28, 40, 0.24);
+  border-color: rgba(255, 70, 82, 0.72);
+  color: #ffd0d4;
+}
+
+/* 8-Series Compact Tab Grid & 5-Venue Grid */
+.series-tab-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.series-tab-btn {
+  padding: 6px 3px !important;
+  font-size: 0.67rem !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.venue-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.venue-chip {
+  padding: 7px 6px !important;
+  font-size: 0.72rem !important;
+  gap: 4px !important;
+}
+
+.studio-chip.drive-active {
+  background: rgba(230, 28, 40, 0.24);
+  border-color: rgba(255, 72, 82, 0.85);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(230, 28, 40, 0.28);
+}
+
+/* Authentic Embossed TR License Plate Editor */
+.tr-plate-editor {
+  display: flex;
+  align-items: stretch;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 2px solid rgba(20, 24, 34, 0.88);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  background: #f5f7fb;
+}
+
+.tr-plate-band {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 28px;
+  padding-bottom: 4px;
+  background: #003399;
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.tr-plate-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 7px 10px;
+  color: #0b0e14;
+  font-family: var(--font-mono);
+  font-size: 0.94rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.flame-pop-btn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 118, 28, 0.72);
+  background: rgba(255, 92, 18, 0.2);
+  color: #ffbd80;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  transition: background 0.14s ease, transform 0.1s ease, color 0.14s ease;
+}
+
+.flame-pop-btn:hover {
+  background: rgba(255, 92, 18, 0.38);
+  color: #ffffff;
+}
+
+.flame-pop-btn:active {
+  transform: scale(0.95);
+}
+
+/* Brand-Authentic Live Telemetry Gauge Dock (Bottom-Left) */
+.brand-gauge-dock {
+  position: fixed;
+  left: 22px;
+  bottom: 22px;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.gauge-card {
+  width: 244px;
+  padding: 10px 12px 9px;
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(9, 12, 18, 0.84);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f4f7fc;
+}
+
+.gauge-bmw { border-color: rgba(56, 163, 255, 0.34); }
+.gauge-mercedes { border-color: rgba(255, 187, 24, 0.36); }
+.gauge-audi { border-color: rgba(224, 26, 40, 0.4); }
+.gauge-porsche { border-color: rgba(242, 196, 0, 0.45); }
+.gauge-jdm { border-color: rgba(255, 110, 26, 0.42); }
+
+.gauge-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.gauge-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge-brand-tag {
+  font-family: var(--font-display);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(224, 234, 248, 0.72);
+}
+
+.gauge-rpm-readout {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.gauge-rpm-readout small {
+  font-size: 0.6rem;
+  opacity: 0.62;
+}
+
+.gauge-pill {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #dbe6f7;
+}
+
+.gauge-pill.hot {
+  background: rgba(230, 28, 40, 0.85);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(230, 28, 40, 0.6);
+}
+
 .studio-spec-line {
   font-family: var(--font-mono);
   font-size: 0.72rem;
@@ -529,7 +775,7 @@
   position: fixed;
   bottom: 22px;
   left: 50%;
-  transform: translateX(calc(-50% - 140px));
+  transform: translateX(calc(-50% - 54px));
   z-index: 12;
   display: flex;
   align-items: center;
@@ -733,9 +979,29 @@
   .studio-hint {
     display: none;
   }
+
+  .brand-gauge-dock {
+    left: 16px;
+    bottom: 18px;
+  }
+
+  .gauge-card {
+    width: 212px;
+    padding: 8px 10px 7px;
+  }
 }
 
 @media (max-width: 960px) {
+  .brand-gauge-dock {
+    left: 14px;
+    bottom: 74px;
+  }
+
+  .gauge-card {
+    width: 188px;
+    padding: 7px 9px 6px;
+  }
+
   .mobile-panel-toggle {
     display: inline-flex;
   }

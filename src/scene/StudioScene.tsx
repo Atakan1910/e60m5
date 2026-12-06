@@ -12,7 +12,8 @@ import { getCameraPreset, getSeatPreset } from '../config/e60Config';
 import { useConfiguratorStore } from '../store/useConfiguratorStore';
 import { ProceduralBmwModel } from './ProceduralBmwModel';
 import { GlbE60Model } from './GlbE60Model';
-import { BorusanShowroom } from './components/BorusanShowroom';
+import { StudioVenues } from './components/StudioVenues';
+import { WeatherEffects3D } from './components/WeatherEffects3D';
 
 function CameraRig() {
   const cameraView = useConfiguratorStore((s) => s.cameraView);
@@ -128,11 +129,32 @@ export function StudioScene() {
   const nightMode = useConfiguratorStore((s) => s.nightMode);
   const qualityMode = useConfiguratorStore((s) => s.qualityMode);
   const seatedSeat = useConfiguratorStore((s) => s.seatedSeat);
+  const venueId = useConfiguratorStore((s) => s.venueId);
+  const weatherMode = useConfiguratorStore((s) => s.weatherMode);
   const glbUrl = useConfiguratorStore((s) => s.glbUrl);
   const glbName = useConfiguratorStore((s) => s.glbName);
   const glbReport = useConfiguratorStore((s) => s.glbReport);
 
   const isUltra = qualityMode === 'ultra';
+  const isWhiteStudio = venueId === 'studio';
+  const effectiveNight = isWhiteStudio ? false : venueId === 'highway' ? true : nightMode;
+  const bgHex = isWhiteStudio
+    ? '#e2e7ef'
+    : venueId === 'parking'
+      ? '#11151d'
+      : venueId === 'dyno'
+        ? '#121620'
+        : venueId === 'highway'
+          ? '#050810'
+          : effectiveNight
+            ? '#070b14'
+            : weatherMode === 'rain'
+              ? '#7c8ea4'
+              : weatherMode === 'snow'
+                ? '#a8bdd4'
+                : '#b8d4ee';
+  const fogNear = weatherMode === 'clear' ? 22 : 12;
+  const fogFar = weatherMode === 'clear' ? 62 : 42;
 
   return (
     <Canvas
@@ -147,29 +169,29 @@ export function StudioScene() {
       }}
       style={{ width: '100%', height: '100%' }}
     >
-      <color attach="background" args={[nightMode ? '#070b14' : '#b8d4ee']} />
-      <fog attach="fog" args={[nightMode ? '#090f1c' : '#cde0f2', 22, 62]} />
+      <color attach="background" args={[bgHex]} />
+      <fog attach="fog" args={[bgHex, fogNear, fogFar]} />
 
       {/* Open-Air Outdoor Forecourt Lighting (Moonlight + Street Lamps at Night / Crisp Sun at Day) */}
       <hemisphereLight
         args={[
-          nightMode ? '#3b5c94' : '#cbe4ff',
-          nightMode ? '#141923' : '#5e6875',
-          nightMode ? 0.55 : 0.85,
+          isWhiteStudio ? '#ffffff' : effectiveNight ? '#3b5c94' : '#cbe4ff',
+          isWhiteStudio ? '#d4dae4' : effectiveNight ? '#141923' : '#5e6875',
+          isWhiteStudio ? 1.15 : effectiveNight ? 0.58 : 0.85,
         ]}
       />
       <directionalLight
         position={[7, 11, 8]}
-        intensity={nightMode ? 1.15 : 2.35}
+        intensity={isWhiteStudio ? 1.85 : effectiveNight ? 1.18 : 2.35}
         castShadow={isUltra}
         shadow-mapSize={[1024, 1024]}
         shadow-bias={-0.0004}
-        color={nightMode ? '#b9d4ff' : '#fff8ec'}
+        color={isWhiteStudio ? '#ffffff' : effectiveNight ? '#b9d4ff' : '#fff8ec'}
       />
       <directionalLight
         position={[-7, 5, -6]}
-        intensity={nightMode ? 0.65 : 0.7}
-        color={nightMode ? '#ffcf96' : '#d6e8ff'}
+        intensity={isWhiteStudio ? 1.1 : effectiveNight ? 0.65 : 0.7}
+        color={isWhiteStudio ? '#f4f8ff' : effectiveNight ? '#ffcf96' : '#d6e8ff'}
       />
 
       {/* Warm Soft Cabin Dome Light When Seated Inside the Car */}
@@ -216,12 +238,15 @@ export function StudioScene() {
         ) : (
           <ProceduralBmwModel key={activeCarId} />
         )}
-        <BorusanShowroom
-          nightMode={nightMode}
+        <StudioVenues
+          venueId={venueId}
+          weatherMode={weatherMode}
+          nightMode={effectiveNight}
           qualityMode={qualityMode}
           modelReady={Boolean(glbReport) || !glbUrl}
           carKey={activeCarId}
         />
+        <WeatherEffects3D weatherMode={weatherMode} nightMode={effectiveNight} />
       </Suspense>
 
       <CameraRig />

@@ -10,11 +10,56 @@ export type BmwCarId =
   | 'e39-m5'
   | 'e60-m5'
   | 'f10-m5'
-  | 'f90-m5';
+  | 'f90-m5'
+  | 'f87-m2'
+  | 'f82-m4'
+  | 'g82-m4'
+  | 'f92-m8'
+  | 'w124-500e'
+  | 'w210-e55'
+  | 'w211-e55'
+  | 'w212-e63'
+  | 'w213-e63'
+  | 'w214-e53'
+  | 'w204-c63'
+  | 'w205-c63'
+  | 'amg-gtr'
+  | 'g63-amg'
+  | 'rs6-c5'
+  | 'rs6-c6'
+  | 'rs6-c7'
+  | 'rs6-c8'
+  | 'porsche-964'
+  | 'porsche-993'
+  | 'porsche-997'
+  | 'porsche-991'
+  | 'porsche-992'
+  | 'gtr-r34'
+  | 'gtr-r35'
+  | 'supra-mk4'
+  | 'rx7-fd';
 
-export type BmwSeriesGroup = '3_4' | '5';
+export type BrandId = 'bmw' | 'mercedes' | 'audi' | 'porsche' | 'jdm';
+export type BmwSeriesGroup =
+  | '3_4'
+  | '5'
+  | 'bmw_csl'
+  | 'mb_e'
+  | 'mb_amg'
+  | 'audi_rs6'
+  | 'porsche_911'
+  | 'jdm';
 export type BodyStyle = 'coupe' | 'sedan';
-export type EngineLayout = 'i4' | 'i6' | 'i6_tt' | 'v8_na' | 'v8_tt' | 'v10';
+export type EngineLayout =
+  | 'i4'
+  | 'i6'
+  | 'i6_tt'
+  | 'v6_tt'
+  | 'flat6'
+  | 'rotary'
+  | 'v8_na'
+  | 'v8_tt'
+  | 'v10';
 export type HeadlightStyle =
   | 'quad_round'
   | 'e36_box'
@@ -24,7 +69,16 @@ export type HeadlightStyle =
   | 'l_drl';
 export type GrilleStyle = 'classic_narrow' | 'classic_wide' | 'modern_wide' | 'g80_vertical';
 export type RearWingStyle = 'dtm_tall' | 'gt_mid' | 'lip' | 'ducktail';
-export type ExhaustStyle = 'twin_left' | 'quad_m';
+export type ExhaustStyle =
+  | 'twin_left'
+  | 'twin_right'
+  | 'quad_m'
+  | 'dual_oval'
+  | 'center_dual'
+  | 'center_gtr'
+  | 'side_dual'
+  | 'jdm_dual'
+  | 'jdm_single';
 
 export interface BmwCarSpec {
   id: BmwCarId;
@@ -443,8 +497,9 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     carbonRoof: true,
     fenderFlareBoost: 0.04,
     modelCandidates: [
-      { url: './models/bmw_f90_m5_competiton.glb', name: 'bmw_f90_m5_competiton.glb' },
+      { url: './models/2018_bmw_m5_f90.glb', name: '2018_bmw_m5_f90.glb' },
       { url: './models/f90_m5.glb', name: 'f90_m5.glb' },
+      { url: './models/bmw_f90_m5_competiton.glb', name: 'bmw_f90_m5_competiton.glb' },
     ],
     paints: makePalette(
       { oemName: 'Black Sapphire Metallic', hex: '#0d0f14' },
@@ -454,7 +509,961 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     ),
     defaultDrlHex: '#eef6ff',
   },
+
+  // ==================== MERCEDES-BENZ E-SERİSİ (W124 – W214) ====================
+  {
+    id: 'w124-500e',
+    seriesGroup: 'mb_e',
+    chassisCode: 'W124',
+    shortLabel: 'W124 500E',
+    fullName: 'Mercedes-Benz 500E (W124)',
+    year: 1994,
+    bodyStyle: 'sedan',
+    engineCode: 'M119E50',
+    engineLabel: 'M119 5.0L V8',
+    engineLayout: 'v8_na',
+    horsepower: 326,
+    redlineRpm: 6200,
+    lengthMeters: 4.75,
+    proportions: { scaleX: 0.96, scaleY: 0.99, scaleZ: 0.98 },
+    headlightStyle: 'e36_box',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'twin_left',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.032,
+    modelCandidates: [
+      { url: './models/w124_500e.glb', name: 'w124_500e.glb' },
+      { url: './models/w124.glb', name: 'w124.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Blue-Black Metallic (199)', hex: '#14171d' },
+      { name: 'Bordo', oemName: 'Almandine Red Metallic', hex: '#6c131d' },
+      { name: 'Gümüş', oemName: 'Brilliant Silver Metallic', hex: '#adb5c0' },
+      { oemName: 'Arctic White', hex: '#eceff4' },
+    ),
+    defaultDrlHex: '#ffdfa8',
+  },
+  {
+    id: 'w210-e55',
+    seriesGroup: 'mb_e',
+    chassisCode: 'W210',
+    shortLabel: 'W210 E55',
+    fullName: 'Mercedes-Benz E55 AMG (W210)',
+    year: 2000,
+    bodyStyle: 'sedan',
+    engineCode: 'M113E55',
+    engineLabel: 'M113 5.4L V8',
+    engineLayout: 'v8_na',
+    horsepower: 354,
+    redlineRpm: 6200,
+    lengthMeters: 4.82,
+    proportions: { scaleX: 0.98, scaleY: 0.99, scaleZ: 0.99 },
+    headlightStyle: 'angel_round',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'twin_left',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.025,
+    modelCandidates: [
+      { url: './models/w210_e55.glb', name: 'w210_e55.glb' },
+      { url: './models/w210.glb', name: 'w210.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Obsidian Black Metallic', hex: '#0d1016' },
+      { name: 'Bordo', oemName: 'Titanite Red Metallic', hex: '#6a121c' },
+      { name: 'Gümüş', oemName: 'Brilliant Silver Metallic', hex: '#b6bec9' },
+      { oemName: 'Alabaster White', hex: '#eff2f7' },
+    ),
+    defaultDrlHex: '#ffebc2',
+  },
+  {
+    id: 'w211-e55',
+    seriesGroup: 'mb_e',
+    chassisCode: 'W211',
+    shortLabel: 'W211 E55',
+    fullName: 'Mercedes-Benz E55 AMG (W211)',
+    year: 2005,
+    bodyStyle: 'sedan',
+    engineCode: 'M113K',
+    engineLabel: 'M113K 5.4L SC V8',
+    engineLayout: 'v8_tt',
+    horsepower: 476,
+    redlineRpm: 6500,
+    lengthMeters: 4.85,
+    proportions: { scaleX: 0.99, scaleY: 0.99, scaleZ: 1.0 },
+    headlightStyle: 'angel_round',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.03,
+    modelCandidates: [
+      { url: './models/w211_e55.glb', name: 'w211_e55.glb' },
+      { url: './models/w211.glb', name: 'w211.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Obsidian Black Metallic', hex: '#0c0f14' },
+      { name: 'Gri', oemName: 'Flint Grey Metallic', hex: '#3e4552' },
+      { name: 'Gümüş', oemName: 'Iridium Silver Metallic', hex: '#b7c0cc' },
+      { oemName: 'Calcite White', hex: '#f0f3f7' },
+    ),
+    defaultDrlHex: '#e8f4ff',
+  },
+  {
+    id: 'w212-e63',
+    seriesGroup: 'mb_e',
+    chassisCode: 'W212',
+    shortLabel: 'W212 E63',
+    fullName: 'Mercedes-Benz E63 AMG S (W212)',
+    year: 2014,
+    bodyStyle: 'sedan',
+    engineCode: 'M157',
+    engineLabel: 'M157 5.5L TT V8',
+    engineLayout: 'v8_tt',
+    horsepower: 585,
+    redlineRpm: 6500,
+    lengthMeters: 4.89,
+    proportions: { scaleX: 1.01, scaleY: 0.99, scaleZ: 1.01 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.036,
+    modelCandidates: [
+      { url: './models/w212_e63.glb', name: 'w212_e63.glb' },
+      { url: './models/w212.glb', name: 'w212.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Obsidian Black Metallic', hex: '#0c0f15' },
+      { name: 'Gri', oemName: 'Tenorite Grey Metallic', hex: '#383f4c' },
+      { name: 'Mavi', oemName: 'Cavansite Blue Metallic', hex: '#142d59' },
+      { oemName: 'Designo Diamond White', hex: '#f2f5fa' },
+    ),
+    defaultDrlHex: '#edf6ff',
+  },
+  {
+    id: 'w213-e63',
+    seriesGroup: 'mb_e',
+    chassisCode: 'W213',
+    shortLabel: 'W213 E63 S',
+    fullName: 'Mercedes-AMG E63 S 4MATIC+ (W213)',
+    year: 2021,
+    bodyStyle: 'sedan',
+    engineCode: 'M177',
+    engineLabel: 'M177 4.0L TT V8',
+    engineLayout: 'v8_tt',
+    horsepower: 612,
+    redlineRpm: 7000,
+    lengthMeters: 4.99,
+    proportions: { scaleX: 1.03, scaleY: 1.0, scaleZ: 1.03 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'ducktail',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.044,
+    modelCandidates: [
+      { url: './models/w213_e63.glb', name: 'w213_e63.glb' },
+      { url: './models/w213.glb', name: 'w213.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Obsidian Black Metallic', hex: '#0b0e14' },
+      { name: 'Gri', oemName: 'Selenite Grey Magno', hex: '#434b57' },
+      { name: 'Kırmızı', oemName: 'Designo Hyacinth Red', hex: '#8e1420' },
+      { oemName: 'Polar White', hex: '#f1f4f8' },
+    ),
+    defaultDrlHex: '#eef7ff',
+  },
+  {
+    id: 'w214-e53',
+    seriesGroup: 'mb_e',
+    chassisCode: 'W214',
+    shortLabel: 'W214 E53',
+    fullName: 'Mercedes-AMG E53 Hybrid (W214)',
+    year: 2024,
+    bodyStyle: 'sedan',
+    engineCode: 'M256M',
+    engineLabel: 'M256 3.0L TT I6 Hybrid',
+    engineLayout: 'i6_tt',
+    horsepower: 585,
+    redlineRpm: 7000,
+    lengthMeters: 4.96,
+    proportions: { scaleX: 1.03, scaleY: 1.01, scaleZ: 1.02 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.036,
+    modelCandidates: [
+      { url: './models/w214_e53.glb', name: 'w214_e53.glb' },
+      { url: './models/w214.glb', name: 'w214.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Obsidian Black Metallic', hex: '#0c0f15' },
+      { name: 'Gri', oemName: 'Alpine Grey MANUFAKTUR', hex: '#7b828d' },
+      { name: 'Mavi', oemName: 'Nautic Blue Metallic', hex: '#12294d' },
+      { oemName: 'Opalite White Bright', hex: '#f2f5fa' },
+    ),
+    defaultDrlHex: '#f0f8ff',
+  },
+
+  // ==================== AUDI RS6 AVANT (C5 – C8) ====================
+  {
+    id: 'rs6-c5',
+    seriesGroup: 'audi_rs6',
+    chassisCode: 'C5',
+    shortLabel: 'RS6 C5',
+    fullName: 'Audi RS6 (C5)',
+    year: 2003,
+    bodyStyle: 'sedan',
+    engineCode: 'BCY',
+    engineLabel: '4.2L Biturbo V8',
+    engineLayout: 'v8_tt',
+    horsepower: 450,
+    redlineRpm: 7000,
+    lengthMeters: 4.86,
+    proportions: { scaleX: 1.0, scaleY: 0.99, scaleZ: 1.0 },
+    headlightStyle: 'angel_round',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'twin_left',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.038,
+    modelCandidates: [
+      { url: './models/2003_audi_rs6.glb', name: '2003_audi_rs6.glb' },
+      { url: './models/rs6_c5.glb', name: 'rs6_c5.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Ebony Black Pearl', hex: '#0d0f14' },
+      { name: 'Gri', oemName: 'Daytona Grey Pearl', hex: '#3d434e' },
+      { name: 'Mavi', oemName: 'Mugello Blue Pearl', hex: '#132a5c' },
+      { oemName: 'Avus Silver Pearl', hex: '#b6bec9' },
+    ),
+    defaultDrlHex: '#eef5ff',
+  },
+  {
+    id: 'rs6-c6',
+    seriesGroup: 'audi_rs6',
+    chassisCode: 'C6',
+    shortLabel: 'RS6 C6',
+    fullName: 'Audi RS6 Avant (C6)',
+    year: 2009,
+    bodyStyle: 'sedan',
+    engineCode: 'BUH',
+    engineLabel: '5.0L TFSI Biturbo V10',
+    engineLayout: 'v10',
+    horsepower: 580,
+    redlineRpm: 7000,
+    lengthMeters: 4.93,
+    proportions: { scaleX: 1.02, scaleY: 1.0, scaleZ: 1.02 },
+    headlightStyle: 'angel_lci',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.048,
+    modelCandidates: [
+      { url: './models/2009_audi_rs6.glb', name: '2009_audi_rs6.glb' },
+      { url: './models/rs6_c6.glb', name: 'rs6_c6.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Phantom Black Pearl', hex: '#0c0f15' },
+      { name: 'Kırmızı', oemName: 'Misano Red Pearl', hex: '#a1141e' },
+      { name: 'Mavi', oemName: 'Sepang Blue Pearl', hex: '#144fa8' },
+      { oemName: 'Ibis White', hex: '#eff3f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'rs6-c7',
+    seriesGroup: 'audi_rs6',
+    chassisCode: 'C7',
+    shortLabel: 'RS6 C7',
+    fullName: 'Audi RS6 Avant Performance (C7)',
+    year: 2016,
+    bodyStyle: 'sedan',
+    engineCode: 'CWUC',
+    engineLabel: '4.0L TFSI Biturbo V8',
+    engineLayout: 'v8_tt',
+    horsepower: 605,
+    redlineRpm: 7000,
+    lengthMeters: 4.98,
+    proportions: { scaleX: 1.04, scaleY: 0.99, scaleZ: 1.03 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.052,
+    modelCandidates: [
+      { url: './models/2015_audi_rs6.glb', name: '2015_audi_rs6.glb' },
+      { url: './models/rs6_c7.glb', name: 'rs6_c7.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Mythos Black Metallic', hex: '#0c0e14' },
+      { name: 'Nardo', oemName: 'Nardo Grey', hex: '#6c737d' },
+      { name: 'Mavi', oemName: 'Ascari Blue Metallic', hex: '#13479a' },
+      { oemName: 'Glacier White Metallic', hex: '#eff3f8' },
+    ),
+    defaultDrlHex: '#f0f7ff',
+  },
+  {
+    id: 'rs6-c8',
+    seriesGroup: 'audi_rs6',
+    chassisCode: 'C8',
+    shortLabel: 'RS6 C8',
+    fullName: 'Audi RS6 Avant Performance (C8)',
+    year: 2024,
+    bodyStyle: 'sedan',
+    engineCode: 'DJPB',
+    engineLabel: '4.0L TFSI Biturbo V8',
+    engineLayout: 'v8_tt',
+    horsepower: 630,
+    redlineRpm: 7000,
+    lengthMeters: 4.99,
+    proportions: { scaleX: 1.05, scaleY: 0.99, scaleZ: 1.04 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'ducktail',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.06,
+    modelCandidates: [
+      { url: './models/2024_audi_rs6.glb', name: '2024_audi_rs6.glb' },
+      { url: './models/rs6_c8.glb', name: 'rs6_c8.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Mythos Black Metallic', hex: '#0c0e14' },
+      { name: 'Nardo', oemName: 'Nardo Grey', hex: '#6d747e' },
+      { name: 'Kırmızı', oemName: 'Tango Red Metallic', hex: '#a6141e' },
+      { oemName: 'Glacier White Metallic', hex: '#f0f4f9' },
+    ),
+    defaultDrlHex: '#f2f8ff',
+  },
+  // ==================== BMW M COUPE / CSL SERİSİ (4) ====================
+  {
+    id: 'f87-m2',
+    seriesGroup: 'bmw_csl',
+    chassisCode: 'F87',
+    shortLabel: 'F87 M2',
+    fullName: 'BMW M2 Competition / CS (F87)',
+    year: 2020,
+    bodyStyle: 'coupe',
+    engineCode: 'S55B30',
+    engineLabel: 'S55 3.0L TT I6',
+    engineLayout: 'i6_tt',
+    horsepower: 450,
+    redlineRpm: 7600,
+    lengthMeters: 4.46,
+    proportions: { scaleX: 1.0, scaleY: 0.99, scaleZ: 0.94 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: true,
+    fenderFlareBoost: 0.055,
+    modelCandidates: [{ url: './models/f87_m2.glb', name: 'f87_m2.glb' }],
+    paints: makePalette(
+      { oemName: 'Black Sapphire Metallic', hex: '#0c1018' },
+      { name: 'Mavi', oemName: 'Misano Blue Metallic', hex: '#1458c4' },
+      { name: 'Turuncu', oemName: 'Sunset Orange Metallic', hex: '#c84814' },
+      { oemName: 'Hockenheim Silver', hex: '#d8dee6' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'f82-m4',
+    seriesGroup: 'bmw_csl',
+    chassisCode: 'F82',
+    shortLabel: 'F82 M4',
+    fullName: 'BMW M4 LCI / GTS Coupe (F82)',
+    year: 2018,
+    bodyStyle: 'coupe',
+    engineCode: 'S55B30',
+    engineLabel: 'S55 3.0L TT I6',
+    engineLayout: 'i6_tt',
+    horsepower: 500,
+    redlineRpm: 7600,
+    lengthMeters: 4.67,
+    proportions: { scaleX: 1.01, scaleY: 0.98, scaleZ: 0.98 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: true,
+    fenderFlareBoost: 0.055,
+    modelCandidates: [{ url: './models/f82_m4.glb', name: 'f82_m4.glb' }],
+    paints: makePalette(
+      { oemName: 'Black Sapphire Metallic', hex: '#0b0e14' },
+      { name: 'Sarı', oemName: 'Austin Yellow Metallic', hex: '#c7a418' },
+      { name: 'Mavi', oemName: 'Yas Marina Blue', hex: '#2886cf' },
+      { oemName: 'Mineral White Metallic', hex: '#eef3f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'g82-m4',
+    seriesGroup: 'bmw_csl',
+    chassisCode: 'G82',
+    shortLabel: 'G82 M4 CSL',
+    fullName: 'BMW M4 CSL Coupe (G82)',
+    year: 2023,
+    bodyStyle: 'coupe',
+    engineCode: 'S58B30T0',
+    engineLabel: 'S58 3.0L TT I6',
+    engineLayout: 'i6_tt',
+    horsepower: 550,
+    redlineRpm: 7200,
+    lengthMeters: 4.79,
+    proportions: { scaleX: 1.03, scaleY: 0.98, scaleZ: 1.0 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'g80_vertical',
+    rearWingStyle: 'ducktail',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: true,
+    fenderFlareBoost: 0.065,
+    modelCandidates: [{ url: './models/g82_m4_csl.glb', name: 'g82_m4_csl.glb' }],
+    paints: makePalette(
+      { oemName: 'Black Sapphire Metallic', hex: '#0c0f16' },
+      { name: 'Gri', oemName: 'Frozen Brooklyn Grey', hex: '#727b86' },
+      { name: 'Yeşil', oemName: 'Isle of Man Green', hex: '#0d4e38' },
+      { oemName: 'Alpine White', hex: '#f0f4f8' },
+    ),
+    defaultDrlHex: '#ffd000',
+  },
+  {
+    id: 'f92-m8',
+    seriesGroup: 'bmw_csl',
+    chassisCode: 'F92',
+    shortLabel: 'F92 M8',
+    fullName: 'BMW M8 Competition Coupe (F92)',
+    year: 2022,
+    bodyStyle: 'coupe',
+    engineCode: 'S63B44T4',
+    engineLabel: 'S63 4.4L TT V8',
+    engineLayout: 'v8_tt',
+    horsepower: 625,
+    redlineRpm: 7200,
+    lengthMeters: 4.87,
+    proportions: { scaleX: 1.04, scaleY: 0.96, scaleZ: 1.02 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: true,
+    fenderFlareBoost: 0.055,
+    modelCandidates: [{ url: './models/f92_m8.glb', name: 'f92_m8.glb' }],
+    paints: makePalette(
+      { oemName: 'Black Sapphire Metallic', hex: '#0b0e14' },
+      { name: 'Kırmızı', oemName: 'Motegi Red Metallic', hex: '#9e121e' },
+      { name: 'Mavi', oemName: 'Marina Bay Blue Metallic', hex: '#144aa8' },
+      { oemName: 'Frozen Brilliant White', hex: '#eef3f8' },
+    ),
+    defaultDrlHex: '#ffd000',
+  },
+  // ==================== MERCEDES-AMG İKONLARI (4) ====================
+  {
+    id: 'w204-c63',
+    seriesGroup: 'mb_amg',
+    chassisCode: 'W204',
+    shortLabel: 'W204 C63 BS',
+    fullName: 'Mercedes-Benz C63 AMG Black Series (W204)',
+    year: 2012,
+    bodyStyle: 'coupe',
+    engineCode: 'M156',
+    engineLabel: 'M156 6.2L NA V8',
+    engineLayout: 'v8_na',
+    horsepower: 517,
+    redlineRpm: 7200,
+    lengthMeters: 4.71,
+    proportions: { scaleX: 1.03, scaleY: 0.98, scaleZ: 0.98 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.065,
+    modelCandidates: [{ url: './models/w204_c63_bs.glb', name: 'w204_c63_bs.glb' }],
+    paints: makePalette(
+      { oemName: 'Obsidian Black Metallic', hex: '#0c0f15' },
+      { name: 'Kırmızı', oemName: 'Mars Red (Fire Opal)', hex: '#b3121c' },
+      { name: 'Sarı', oemName: 'AMG Solarbeam Yellow', hex: '#d4a614' },
+      { oemName: 'Designo Diamond White', hex: '#eef2f7' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'w205-c63',
+    seriesGroup: 'mb_amg',
+    chassisCode: 'W205',
+    shortLabel: 'W205 C63 S',
+    fullName: 'Mercedes-AMG C63 S Coupe (W205)',
+    year: 2019,
+    bodyStyle: 'coupe',
+    engineCode: 'M177',
+    engineLabel: 'M177 4.0L Bi-Turbo V8',
+    engineLayout: 'v8_tt',
+    horsepower: 510,
+    redlineRpm: 7000,
+    lengthMeters: 4.75,
+    proportions: { scaleX: 1.02, scaleY: 0.98, scaleZ: 0.99 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.05,
+    modelCandidates: [{ url: './models/w205_c63s.glb', name: 'w205_c63s.glb' }],
+    paints: makePalette(
+      { oemName: 'Obsidian Black Metallic', hex: '#0b0e14' },
+      { name: 'Gri', oemName: 'Selenite Grey Magno', hex: '#545c68' },
+      { name: 'Mavi', oemName: 'Brilliant Blue Metallic', hex: '#144ca6' },
+      { oemName: 'Polar White', hex: '#eff3f8' },
+    ),
+    defaultDrlHex: '#f0f7ff',
+  },
+  {
+    id: 'amg-gtr',
+    seriesGroup: 'mb_amg',
+    chassisCode: 'C190',
+    shortLabel: 'AMG GT R',
+    fullName: 'Mercedes-AMG GT R (C190)',
+    year: 2018,
+    bodyStyle: 'coupe',
+    engineCode: 'M178',
+    engineLabel: 'M178 4.0L Bi-Turbo V8',
+    engineLayout: 'v8_tt',
+    horsepower: 585,
+    redlineRpm: 7000,
+    lengthMeters: 4.55,
+    proportions: { scaleX: 1.08, scaleY: 0.92, scaleZ: 0.96 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'center_gtr',
+    hoodPowerdome: true,
+    carbonRoof: true,
+    fenderFlareBoost: 0.07,
+    modelCandidates: [{ url: './models/amg_gtr.glb', name: 'amg_gtr.glb' }],
+    paints: makePalette(
+      { oemName: 'Obsidian Black Metallic', hex: '#0c0e14' },
+      { name: 'Yeşil', oemName: 'AMG Green Hell Magno', hex: '#1d7a2f' },
+      { name: 'Gri', oemName: 'Selenite Grey Magno', hex: '#58606c' },
+      { oemName: 'Designo Diamond White', hex: '#eef3f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'g63-amg',
+    seriesGroup: 'mb_amg',
+    chassisCode: 'W463A',
+    shortLabel: 'G63 AMG',
+    fullName: 'Mercedes-AMG G63 (W463A)',
+    year: 2020,
+    bodyStyle: 'sedan',
+    engineCode: 'M177',
+    engineLabel: 'M177 4.0L Bi-Turbo V8',
+    engineLayout: 'v8_tt',
+    horsepower: 585,
+    redlineRpm: 7000,
+    lengthMeters: 4.87,
+    proportions: { scaleX: 1.06, scaleY: 1.32, scaleZ: 1.0 },
+    headlightStyle: 'angel_round',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'side_dual',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.06,
+    modelCandidates: [{ url: './models/g63_amg.glb', name: 'g63_amg.glb' }],
+    paints: makePalette(
+      { oemName: 'G Manufaktur Night Black Magno', hex: '#0b0d12' },
+      { name: 'Zeytin', oemName: 'Olive Metallic', hex: '#3e4a35' },
+      { name: 'Gri', oemName: 'Monza Grey Magno', hex: '#5e6670' },
+      { oemName: 'Polar White', hex: '#eff3f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  // ==================== PORSCHE 911 SERİSİ (5) ====================
+  {
+    id: 'porsche-964',
+    seriesGroup: 'porsche_911',
+    chassisCode: '964',
+    shortLabel: '964 Turbo',
+    fullName: 'Porsche 911 Turbo S 3.6 (964)',
+    year: 1992,
+    bodyStyle: 'coupe',
+    engineCode: 'M64/50',
+    engineLabel: '3.6L Air-Cooled Turbo Flat-6',
+    engineLayout: 'flat6',
+    horsepower: 381,
+    redlineRpm: 6800,
+    lengthMeters: 4.25,
+    proportions: { scaleX: 0.98, scaleY: 0.92, scaleZ: 0.9 },
+    headlightStyle: 'quad_round',
+    grilleStyle: 'classic_narrow',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'dual_oval',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.06,
+    modelCandidates: [{ url: './models/porsche_964_turbo.glb', name: 'porsche_964_turbo.glb' }],
+    paints: makePalette(
+      { oemName: 'Black (Schwarz)', hex: '#0c0e13' },
+      { name: 'Kırmızı', oemName: 'Guards Red', hex: '#ba161c' },
+      { name: 'Sarı', oemName: 'Speed Yellow', hex: '#d8aa10' },
+      { oemName: 'Grand Prix White', hex: '#eff2f6' },
+    ),
+    defaultDrlHex: '#ffe3a8',
+  },
+  {
+    id: 'porsche-993',
+    seriesGroup: 'porsche_911',
+    chassisCode: '993',
+    shortLabel: '993 GT2',
+    fullName: 'Porsche 911 GT2 (993)',
+    year: 1995,
+    bodyStyle: 'coupe',
+    engineCode: 'M64/60R',
+    engineLabel: '3.6L Twin-Turbo Flat-6',
+    engineLayout: 'flat6',
+    horsepower: 450,
+    redlineRpm: 7000,
+    lengthMeters: 4.25,
+    proportions: { scaleX: 1.02, scaleY: 0.91, scaleZ: 0.9 },
+    headlightStyle: 'quad_round',
+    grilleStyle: 'classic_narrow',
+    rearWingStyle: 'dtm_tall',
+    exhaustStyle: 'dual_oval',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.075,
+    modelCandidates: [{ url: './models/porsche_993_gt2.glb', name: 'porsche_993_gt2.glb' }],
+    paints: makePalette(
+      { oemName: 'Basalt Black', hex: '#0c0f15' },
+      { name: 'Kırmızı', oemName: 'Arena Red Metallic', hex: '#7c1420' },
+      { name: 'Mavi', oemName: 'Riviera Blue', hex: '#1e88c9' },
+      { oemName: 'Polar Silver Metallic', hex: '#cfd6df' },
+    ),
+    defaultDrlHex: '#ffe6b0',
+  },
+  {
+    id: 'porsche-997',
+    seriesGroup: 'porsche_911',
+    chassisCode: '997',
+    shortLabel: '997 GT3 RS',
+    fullName: 'Porsche 911 GT3 RS (997.2)',
+    year: 2010,
+    bodyStyle: 'coupe',
+    engineCode: 'M97/77',
+    engineLabel: '3.8L Mezger NA Flat-6',
+    engineLayout: 'flat6',
+    horsepower: 450,
+    redlineRpm: 8500,
+    lengthMeters: 4.46,
+    proportions: { scaleX: 1.02, scaleY: 0.92, scaleZ: 0.93 },
+    headlightStyle: 'angel_round',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'dtm_tall',
+    exhaustStyle: 'center_dual',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.06,
+    modelCandidates: [{ url: './models/porsche_997_gt3.glb', name: 'porsche_997_gt3.glb' }],
+    paints: makePalette(
+      { oemName: 'Jet Black Metallic', hex: '#0c0e14' },
+      { name: 'Turuncu', oemName: 'RS Orange', hex: '#d85510' },
+      { name: 'Gri', oemName: 'Grey Black', hex: '#525862' },
+      { oemName: 'Carrara White', hex: '#f0f3f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'porsche-991',
+    seriesGroup: 'porsche_911',
+    chassisCode: '991.2',
+    shortLabel: '991.2 GT3 RS',
+    fullName: 'Porsche 911 GT3 RS (991.2)',
+    year: 2019,
+    bodyStyle: 'coupe',
+    engineCode: 'MA1.76',
+    engineLabel: '4.0L NA Flat-6 (9000 RPM)',
+    engineLayout: 'flat6',
+    horsepower: 520,
+    redlineRpm: 9000,
+    lengthMeters: 4.56,
+    proportions: { scaleX: 1.05, scaleY: 0.92, scaleZ: 0.95 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'dtm_tall',
+    exhaustStyle: 'center_dual',
+    hoodPowerdome: false,
+    carbonRoof: true,
+    fenderFlareBoost: 0.065,
+    modelCandidates: [{ url: './models/porsche_991_gt3rs.glb', name: 'porsche_991_gt3rs.glb' }],
+    paints: makePalette(
+      { oemName: 'Jet Black Metallic', hex: '#0c0e14' },
+      { name: 'Yeşil', oemName: 'Lizard Green', hex: '#3ab528' },
+      { name: 'Mavi', oemName: 'Miami Blue', hex: '#14a2c8' },
+      { oemName: 'Chalk / Crayon', hex: '#d8dce0' },
+    ),
+    defaultDrlHex: '#f2f8ff',
+  },
+  {
+    id: 'porsche-992',
+    seriesGroup: 'porsche_911',
+    chassisCode: '992',
+    shortLabel: '992 GT3 RS',
+    fullName: 'Porsche 911 GT3 RS (992)',
+    year: 2023,
+    bodyStyle: 'coupe',
+    engineCode: 'MA2.75',
+    engineLabel: '4.0L NA Flat-6 (9000 RPM)',
+    engineLayout: 'flat6',
+    horsepower: 525,
+    redlineRpm: 9000,
+    lengthMeters: 4.57,
+    proportions: { scaleX: 1.06, scaleY: 0.92, scaleZ: 0.96 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'dtm_tall',
+    exhaustStyle: 'center_dual',
+    hoodPowerdome: false,
+    carbonRoof: true,
+    fenderFlareBoost: 0.075,
+    modelCandidates: [{ url: './models/porsche_992_gt3rs.glb', name: 'porsche_992_gt3rs.glb' }],
+    paints: makePalette(
+      { oemName: 'Jet Black Metallic', hex: '#0c0e14' },
+      { name: 'Kırmızı', oemName: 'Guards Red', hex: '#c2181e' },
+      { name: 'Sarı', oemName: 'Racing Yellow', hex: '#deb412' },
+      { oemName: 'Ice Grey Metallic', hex: '#e4e8ee' },
+    ),
+    defaultDrlHex: '#f2f8ff',
+  },
+  // ==================== JDM EFSANELERİ (4) ====================
+  {
+    id: 'gtr-r34',
+    seriesGroup: 'jdm',
+    chassisCode: 'R34',
+    shortLabel: 'Skyline R34',
+    fullName: 'Nissan Skyline GT-R V-Spec (BNR34)',
+    year: 1999,
+    bodyStyle: 'coupe',
+    engineCode: 'RB26DETT',
+    engineLabel: 'RB26 2.6L TT I6',
+    engineLayout: 'i6_tt',
+    horsepower: 330,
+    redlineRpm: 8000,
+    lengthMeters: 4.6,
+    proportions: { scaleX: 1.0, scaleY: 0.96, scaleZ: 0.96 },
+    headlightStyle: 'e36_box',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'jdm_single',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.05,
+    modelCandidates: [{ url: './models/nissan_gtr_r34.glb', name: 'nissan_gtr_r34.glb' }],
+    paints: makePalette(
+      { oemName: 'Black Pearl (GV1)', hex: '#0c0f16' },
+      { name: 'Mavi', oemName: 'Bayside Blue (TV2)', hex: '#144ec4' },
+      { name: 'Mor', oemName: 'Midnight Purple II', hex: '#381a5c' },
+      { oemName: 'White Pearl (QM1)', hex: '#eef2f7' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'gtr-r35',
+    seriesGroup: 'jdm',
+    chassisCode: 'R35',
+    shortLabel: 'GT-R R35',
+    fullName: 'Nissan GT-R R35 Nismo N-Attack',
+    year: 2017,
+    bodyStyle: 'coupe',
+    engineCode: 'VR38DETT',
+    engineLabel: 'VR38 3.8L TT V6',
+    engineLayout: 'v6_tt',
+    horsepower: 600,
+    redlineRpm: 7100,
+    lengthMeters: 4.69,
+    proportions: { scaleX: 1.04, scaleY: 0.97, scaleZ: 0.98 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: true,
+    fenderFlareBoost: 0.055,
+    modelCandidates: [{ url: './models/nissan_gtr_r35.glb', name: 'nissan_gtr_r35.glb' }],
+    paints: makePalette(
+      { oemName: 'Jet Black Pearl', hex: '#0b0e14' },
+      { name: 'Kırmızı', oemName: 'Vibrant Red', hex: '#b6141e' },
+      { name: 'Gri', oemName: 'Nismo Stealth Grey', hex: '#5c6470' },
+      { oemName: 'Brilliant White Pearl', hex: '#f0f4f8' },
+    ),
+    defaultDrlHex: '#f2f8ff',
+  },
+  {
+    id: 'supra-mk4',
+    seriesGroup: 'jdm',
+    chassisCode: 'MK4',
+    shortLabel: 'Supra MK4',
+    fullName: 'Toyota Supra RZ Turbo (A80)',
+    year: 1997,
+    bodyStyle: 'coupe',
+    engineCode: '2JZ-GTE',
+    engineLabel: '2JZ-GTE 3.0L TT I6',
+    engineLayout: 'i6_tt',
+    horsepower: 325,
+    redlineRpm: 7200,
+    lengthMeters: 4.52,
+    proportions: { scaleX: 1.01, scaleY: 0.92, scaleZ: 0.95 },
+    headlightStyle: 'angel_round',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'jdm_single',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.05,
+    modelCandidates: [{ url: './models/toyota_supra_mk4.glb', name: 'toyota_supra_mk4.glb' }],
+    paints: makePalette(
+      { oemName: 'Black (202)', hex: '#0a0d12' },
+      { name: 'Kırmızı', oemName: 'Renaissance Red (3L2)', hex: '#b2141c' },
+      { name: 'Turuncu', oemName: 'Supra Pearl Orange', hex: '#d85c12' },
+      { oemName: 'Super White II (040)', hex: '#f0f3f7' },
+    ),
+    defaultDrlHex: '#fff0cc',
+  },
+  {
+    id: 'rx7-fd',
+    seriesGroup: 'jdm',
+    chassisCode: 'FD3S',
+    shortLabel: 'RX-7 FD',
+    fullName: 'Mazda RX-7 Spirit R Type A (FD3S)',
+    year: 2002,
+    bodyStyle: 'coupe',
+    engineCode: '13B-REW',
+    engineLabel: '13B-REW 1.3L TT Rotary',
+    engineLayout: 'rotary',
+    horsepower: 280,
+    redlineRpm: 8500,
+    lengthMeters: 4.29,
+    proportions: { scaleX: 0.98, scaleY: 0.89, scaleZ: 0.9 },
+    headlightStyle: 'quad_round',
+    grilleStyle: 'classic_narrow',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'twin_right',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.045,
+    modelCandidates: [{ url: './models/mazda_rx7_fd.glb', name: 'mazda_rx7_fd.glb' }],
+    paints: makePalette(
+      { oemName: 'Brilliant Black', hex: '#0b0e14' },
+      { name: 'Kırmızı', oemName: 'Vintage Red', hex: '#aa1420' },
+      { name: 'Sarı', oemName: 'Sunburst Yellow', hex: '#d4ac14' },
+      { oemName: 'Titanium Grey Metallic', hex: '#7c848e' },
+    ),
+    defaultDrlHex: '#ffe6b0',
+  },
 ] as const;
+
+export function getCarBrand(car: BmwCarSpec): BrandId {
+  if (car.seriesGroup === 'mb_e' || car.seriesGroup === 'mb_amg') return 'mercedes';
+  if (car.seriesGroup === 'audi_rs6') return 'audi';
+  if (car.seriesGroup === 'porsche_911') return 'porsche';
+  if (car.seriesGroup === 'jdm') return 'jdm';
+  return 'bmw';
+}
+
+export interface ExhaustTipSpec {
+  position: [number, number, number];
+  direction: [number, number, number];
+  scale: number;
+}
+
+/**
+ * Returns real-photo-calibrated exhaust outlet coordinates in normalized car space
+ * (front = +Z, rear = -Z, ground = Y=0) seated directly inside each muffler opening!
+ */
+export function getCarExhaustTips(car: BmwCarSpec): ExhaustTipSpec[] {
+  const halfLen = car.lengthMeters * 0.5;
+  // Seat flame base directly inside the actual lower diffuser pipe openings (zero detached gap!)
+  const rearZ = -halfLen + 0.13;
+  const lowY = car.id === 'g63-amg' ? 0.34 : 0.28;
+
+  switch (car.exhaustStyle) {
+    case 'center_dual':
+      return [
+        { position: [-0.082, 0.28, -halfLen + 0.08], direction: [0, 0, -1], scale: 1.02 },
+        { position: [0.082, 0.28, -halfLen + 0.08], direction: [0, 0, -1], scale: 1.02 },
+      ];
+    case 'center_gtr':
+      return [
+        { position: [0, 0.28, -halfLen + 0.12], direction: [0, 0, -1], scale: 1.32 },
+      ];
+    case 'side_dual':
+      // Mercedes-AMG G63 signature dual side-exit pipes under both rear doors!
+      return [
+        { position: [0.94, lowY, -0.56], direction: [1, 0, -0.25], scale: 0.92 },
+        { position: [0.94, lowY, -0.72], direction: [1, 0, -0.25], scale: 0.92 },
+        { position: [-0.94, lowY, -0.56], direction: [-1, 0, -0.25], scale: 0.92 },
+        { position: [-0.94, lowY, -0.72], direction: [-1, 0, -0.25], scale: 0.92 },
+      ];
+    case 'dual_oval':
+      return [
+        { position: [-0.55, 0.27, rearZ], direction: [0, 0, -1], scale: 1.12 },
+        { position: [0.55, 0.27, rearZ], direction: [0, 0, -1], scale: 1.12 },
+      ];
+    case 'jdm_single':
+      // Skyline R34 GT-R & Supra MK4 iconic large left-rear titanium cannon!
+      return [
+        { position: [0.53, 0.25, rearZ], direction: [0.1, 0.04, -1], scale: 1.3 },
+      ];
+    case 'twin_right':
+      // Mazda RX-7 Spirit R FD3S authentic right-rear twin-tip muffler!
+      return [
+        { position: [-0.45, 0.25, rearZ], direction: [0, 0, -1], scale: 0.92 },
+        { position: [-0.55, 0.25, rearZ], direction: [0, 0, -1], scale: 0.92 },
+      ];
+    case 'jdm_dual':
+      return [
+        { position: [-0.5, 0.26, rearZ], direction: [0, 0, -1], scale: 1.12 },
+        { position: [0.5, 0.26, rearZ], direction: [0, 0, -1], scale: 1.12 },
+      ];
+    case 'twin_left':
+      return [
+        { position: [0.44, 0.26, rearZ], direction: [0, 0, -1], scale: 0.92 },
+        { position: [0.56, 0.26, rearZ], direction: [0, 0, -1], scale: 0.92 },
+      ];
+    case 'quad_m':
+    default:
+      return [
+        { position: [-0.6, 0.27, rearZ], direction: [0, 0, -1], scale: 0.88 },
+        { position: [-0.46, 0.27, rearZ], direction: [0, 0, -1], scale: 0.88 },
+        { position: [0.46, 0.27, rearZ], direction: [0, 0, -1], scale: 0.88 },
+        { position: [0.6, 0.27, rearZ], direction: [0, 0, -1], scale: 0.88 },
+      ];
+  }
+}
 
 export function getCarById(id: BmwCarId): BmwCarSpec {
   return BMW_FLEET.find((c) => c.id === id) ?? BMW_FLEET.find((c) => c.id === 'e60-m5')!;

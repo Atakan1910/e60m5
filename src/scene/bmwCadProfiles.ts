@@ -51,6 +51,21 @@ export function isSplittableOpticMesh(carId: BmwCarId, meshName: string): boolea
     // Three.js GLTFLoader sanitizes colons (':') out of node names
     return /chassis_detailschassis_m3:?phong1SG1/i.test(meshName);
   }
+  if (carId === 'rs6-c5') {
+    return /(headlight(L|R)_detail_glass_clear|glass(L|R)TL_detail_glass_amber|taillight(L|R)_textured_reflector)/i.test(
+      meshName,
+    );
+  }
+  if (carId === 'rs6-c6') {
+    return /(headlight(L|R)_detail_glass_clear|mirror(L|R)_(reflector|textured_reflector)|glass(L|R)TL_glass)/i.test(
+      meshName,
+    );
+  }
+  if (carId === 'w204-c63') {
+    return /(headlight(L|R)_(detail_glass_clear|reflector)|mirror(L|R)_reflector|taillight(L|R)_detail_glass_clear)/i.test(
+      meshName,
+    );
+  }
   return false;
 }
 
@@ -237,6 +252,52 @@ export function classifyBmwOpticComponent(
     return 'keep';
   }
 
+  // ==================== 2003 Audi RS6 (C5) & 2009 Audi RS6 (C6) — Forza OUTPISTON ====================
+  if (carId === 'rs6-c5') {
+    if (/headlight(L|R)_detail_glass_clear/i.test(meshName)) {
+      // Only wire outer corner turn indicator; crisp twin projector halos are fitted inside glassLHL/glassRHL!
+      if (Math.abs(center.x) > 0.72) {
+        return /headlightL/i.test(meshName) ? 'signal_left' : 'signal_right';
+      }
+      return 'keep';
+    }
+    if (/glass(L|R)TL_detail_glass_amber|taillight(L|R)_textured_reflector/i.test(meshName)) {
+      return /(glassLTL|taillightL)/i.test(meshName) ? 'signal_left' : 'signal_right';
+    }
+    return 'keep';
+  }
+  if (carId === 'rs6-c6') {
+    if (/headlight(L|R)_detail_glass_clear/i.test(meshName)) {
+      // Only wire outer corner turn indicator; iconic C6 10-LED lower DRL strip is fitted inside glassLHL/glassRHL!
+      if (Math.abs(center.x) > 0.73 && size.z > 0.1) {
+        return /headlightL/i.test(meshName) ? 'signal_left' : 'signal_right';
+      }
+      return 'keep';
+    }
+    if (/mirror(L|R)_(reflector|textured_reflector)/i.test(meshName)) {
+      return /mirrorL/i.test(meshName) ? 'signal_left' : 'signal_right';
+    }
+    if (/glass(L|R)TL_glass/i.test(meshName)) {
+      return /glassLTL/i.test(meshName) ? 'signal_left' : 'signal_right';
+    }
+    return 'keep';
+  }
+  if (carId === 'w204-c63') {
+    if (/headlight(L|R)_(detail_glass_clear|reflector)/i.test(meshName)) {
+      if (Math.abs(center.x) > 0.72) {
+        return /headlightL/i.test(meshName) ? 'signal_left' : 'signal_right';
+      }
+      return 'keep';
+    }
+    if (/mirror(L|R)_reflector/i.test(meshName)) {
+      return /mirrorL/i.test(meshName) ? 'signal_left' : 'signal_right';
+    }
+    if (/taillight(L|R)_detail_glass_clear/i.test(meshName)) {
+      return /taillightL/i.test(meshName) ? 'signal_left' : 'signal_right';
+    }
+    return 'keep';
+  }
+
   return 'keep';
 }
 
@@ -250,10 +311,34 @@ export function isSplittableDoorMesh(carId: BmwCarId, meshName: string): boolean
       meshName,
     );
   }
-  if (carId === 'f90-m5' || carId === 'g80-m3') {
+  if (
+    carId === 'f90-m5' ||
+    carId === 'g80-m3' ||
+    carId === 'w124-500e' ||
+    carId === 'w210-e55' ||
+    carId === 'w211-e55' ||
+    carId === 'w212-e63' ||
+    carId === 'w213-e63' ||
+    carId === 'w214-e53' ||
+    carId === 'w205-c63' ||
+    carId === 'amg-gtr' ||
+    carId === 'g63-amg' ||
+    carId === 'rs6-c5' ||
+    carId === 'rs6-c7' ||
+    carId === 'rs6-c8' ||
+    carId === 'f87-m2' ||
+    carId === 'f82-m4' ||
+    carId === 'g82-m4' ||
+    carId === 'f92-m8' ||
+    carId.startsWith('porsche-') ||
+    carId === 'gtr-r34' ||
+    carId === 'gtr-r35' ||
+    carId === 'supra-mk4' ||
+    carId === 'rx7-fd'
+  ) {
     return false;
   }
-  // All 7 Forza CAD BMW models (E30, E36, E39, E46, E92, E60, F10)
+  // All Forza CAD models (E30, E36, E39, E46, E92, E60, F10, RS6 C5, RS6 C6)
   return /(lod0_body_(body|body_2|black|rubber_trim|plastic2|weatherstrip|misc)__|cockpit_interior_(leather|plastic|chrome|cloth|metal|bump_leather|bump_leather2|bump_plastic|bump_plastic2|solid)__)/i.test(
     meshName,
   );
@@ -461,6 +546,57 @@ export function classifyBmwDoorComponent(
       }
       if (absMinX >= 0.58 && min.z >= -1.43 && max.z <= -0.39) {
         return isLeft ? 'rl' : 'rr';
+      }
+    }
+    return null;
+  }
+
+  // ==================== 2003 Audi RS6 (C5) & 2009 Audi RS6 (C6) — 4-Door Forza Sedan ====================
+  if (carId === 'rs6-c5' || carId === 'rs6-c6') {
+    const isLeft = center.x < 0;
+    if (isBody) {
+      if (absMinX >= 0.72 && min.z >= -0.96 && max.z <= 0.34 && max.y <= 0.88) {
+        return isLeft ? 'fl' : 'fr';
+      }
+      if (absMinX >= 0.72 && min.z >= 0.16 && max.z <= 1.38 && max.y <= 0.9) {
+        return isLeft ? 'rl' : 'rr';
+      }
+      return null;
+    }
+    if (isTrim) {
+      if (absMinX >= 0.58 && min.y >= 0.12 && max.y <= 1.24) {
+        if (min.z >= -0.94 && max.z <= 0.36) return isLeft ? 'fl' : 'fr';
+        if (min.z >= 0.18 && max.z <= 1.36) return isLeft ? 'rl' : 'rr';
+      }
+      return null;
+    }
+    if (isInterior) {
+      if (absMinX >= 0.65 && absMaxX <= 0.92 && min.y >= 0.14 && max.y <= 0.88) {
+        if (min.z >= -0.9 && max.z <= 0.32) return isLeft ? 'fl' : 'fr';
+        if (min.z >= 0.18 && max.z <= 1.32) return isLeft ? 'rl' : 'rr';
+      }
+    }
+    return null;
+  }
+
+  // ==================== 2012 Mercedes-Benz C63 AMG Black Series (W204 Coupe — Forza) ====================
+  if (carId === 'w204-c63') {
+    const isLeft = center.x < 0;
+    if (isBody) {
+      if (absMinX >= 0.74 && min.z >= -0.82 && max.z <= 0.52 && max.y <= 0.84) {
+        return isLeft ? 'fl' : 'fr';
+      }
+      return null;
+    }
+    if (isTrim) {
+      if (absMinX >= 0.56 && min.y >= 0.14 && min.z >= -0.82 && max.z <= 0.54 && max.y <= 1.18) {
+        return isLeft ? 'fl' : 'fr';
+      }
+      return null;
+    }
+    if (isInterior) {
+      if (absMinX >= 0.62 && absMaxX <= 0.9 && min.y >= 0.14 && max.y <= 0.84 && min.z >= -0.8 && max.z <= 0.5) {
+        return isLeft ? 'fl' : 'fr';
       }
     }
     return null;

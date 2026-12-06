@@ -3,10 +3,11 @@ import {
   IDLE_RPM,
   REDLINE_RPM,
   computeV10FiringFrequency,
+  stepDrivingPhysics,
   stepEngineRpm,
 } from './v10EngineAudio';
 
-describe('S85 V10 Engine Audio Math', () => {
+describe('S85 V10 Engine Audio Math & Dynamic Driving Physics', () => {
   it('computes accurate 4-stroke V10 firing frequency', () => {
     expect(computeV10FiringFrequency(0)).toBe(0);
     expect(computeV10FiringFrequency(1200)).toBe(100);
@@ -34,5 +35,19 @@ describe('S85 V10 Engine Audio Math', () => {
       rpm = stepEngineRpm(rpm, false, false, 0.05);
     }
     expect(rpm).toBe(0);
+  });
+
+  it('steps dynamic driving gears, speed, and backfires cleanly in dyno and highway modes', () => {
+    let state = { rpm: 1400, speedKmh: 0, gear: 1, flameTrigger: 0 };
+    let sawBackfire = false;
+
+    for (let i = 0; i < 160; i++) {
+      state = stepDrivingPhysics(state, 'highway', i < 120, 0.05, 8250, 625);
+      if (state.flameTrigger > 0) sawBackfire = true;
+    }
+
+    expect(state.speedKmh).toBeGreaterThan(100);
+    expect(state.gear).toBeGreaterThanOrEqual(2);
+    expect(sawBackfire).toBe(true);
   });
 });
