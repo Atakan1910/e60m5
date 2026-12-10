@@ -4,6 +4,7 @@ import {
   createInitialTrafficPool,
   pickFairRespawn,
   stepHighwayTraffic,
+  yieldTrafficAhead,
 } from './highwayTrafficMath';
 
 describe('Highway AI Traffic & AABB Collision System', () => {
@@ -49,5 +50,40 @@ describe('Highway AI Traffic & AABB Collision System', () => {
     const hit = stepHighwayTraffic(pool, 0, 180, 4.85, 0.05);
     expect(hit).not.toBeNull();
     expect(hit?.label.length).toBeGreaterThan(2);
+  });
+
+  it('yields traffic ahead smoothly on Selektör flash and awards Makas near-miss passes at high speed', () => {
+    const pool = createInitialTrafficPool();
+    // Place all other cars far away so lane 1 (center) is clean & lane 2 (right) is open
+    for (let i = 1; i < pool.length; i++) {
+      pool[i].z = 160 + i * 15;
+    }
+    pool[0].laneIndex = 1;
+    pool[0].targetLaneIndex = 1;
+    pool[0].x = HIGHWAY_LANE_XS[1];
+    pool[0].z = 28;
+    pool[0].nearMissAwarded = false;
+
+    const yielded = yieldTrafficAhead(pool, 0);
+    expect(yielded).toBe(1);
+    expect(pool[0].targetLaneIndex).toBe(2);
+
+    // Step traffic so car glides right out of center lane
+    for (let s = 0; s < 30; s++) {
+      stepHighwayTraffic(pool, 0, 90, 4.85, 0.05);
+    }
+    expect(pool[0].x).toBeLessThan(-2.5);
+
+    // Tight high-speed Makas pass beside pool[0] -> awards near-miss without crashing!
+    pool[0].x = -2.25;
+    pool[0].targetLaneIndex = 2;
+    pool[0].z = 0.2;
+    pool[0].nearMissAwarded = false;
+    let makasCount = 0;
+    const hit = stepHighwayTraffic(pool, 0, 180, 4.85, 0.05, Math.random, () => {
+      makasCount += 1;
+    });
+    expect(hit).toBeNull();
+    expect(makasCount).toBe(1);
   });
 });

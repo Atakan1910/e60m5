@@ -1,5 +1,4 @@
-import { useEffect, useMemo } from 'react';
-import { ContactShadows, MeshReflectorMaterial } from '@react-three/drei';
+import { useMemo } from 'react';
 import * as THREE from 'three';
 import type { QualityMode } from '../../store/useConfiguratorStore';
 import {
@@ -7,6 +6,7 @@ import {
   BorusanFasciaSign3D,
   buildBmwRoundelFaceTexture,
 } from './BorusanSignage3D';
+import { GroundContactShadow } from './GroundContactShadow';
 
 interface BorusanShowroomProps {
   nightMode: boolean;
@@ -14,7 +14,12 @@ interface BorusanShowroomProps {
   modelReady: boolean;
   carKey: string;
   wetFloor?: boolean;
+  active?: boolean;
 }
+
+const borusanAsphaltCache = new Map<string, THREE.CanvasTexture>();
+const borusanSkyCache = new Map<string, THREE.CanvasTexture>();
+let borusanBannerCache: THREE.CanvasTexture | null = null;
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
   if (typeof document === 'undefined') return null;
@@ -27,35 +32,44 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
 }
 
 function buildAsphaltTexture(nightMode: boolean): THREE.CanvasTexture | null {
-  const pair = makeCanvas(1024, 1024);
+  const key = nightMode ? 'night' : 'day';
+  const cached = borusanAsphaltCache.get(key);
+  if (cached) return cached;
+
+  const size = 512;
+  const pair = makeCanvas(size, size);
   if (!pair) return null;
   const [canvas, ctx] = pair;
 
-  // Fine-grain architectural dealership forecourt asphalt
-  ctx.fillStyle = nightMode ? '#14171e' : '#3a404a';
-  ctx.fillRect(0, 0, 1024, 1024);
-
-  // Asphalt aggregate speckle texture
-  for (let i = 0; i < 42000; i++) {
-    const x = Math.random() * 1024;
-    const y = Math.random() * 1024;
-    const base = nightMode ? 14 : 46;
-    const v = base + Math.floor(Math.random() * (nightMode ? 24 : 36));
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(x, y, 2, 2);
+  // Fine-grain architectural dealership forecourt asphalt via single ImageData write (zero stutter!)
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const baseR = nightMode ? 18 : 54;
+  const baseG = nightMode ? 21 : 60;
+  const baseB = nightMode ? 27 : 70;
+  const spread = nightMode ? 22 : 34;
+  let seed = nightMode ? 1337 : 7331;
+  for (let i = 0; i < data.length; i += 4) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const jitter = ((seed >>> 24) / 255 - 0.5) * spread;
+    data[i] = Math.max(0, Math.min(255, baseR + jitter));
+    data[i + 1] = Math.max(0, Math.min(255, baseG + jitter));
+    data[i + 2] = Math.max(0, Math.min(255, baseB + jitter));
+    data[i + 3] = 255;
   }
+  ctx.putImageData(img, 0, 0);
 
   // Subtle paving expansion joints
   ctx.strokeStyle = nightMode ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.06)';
-  ctx.lineWidth = 2;
-  for (let p = 256; p < 1024; p += 256) {
+  ctx.lineWidth = 1.5;
+  for (let p = 128; p < size; p += 128) {
     ctx.beginPath();
     ctx.moveTo(p, 0);
-    ctx.lineTo(p, 1024);
+    ctx.lineTo(p, size);
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(0, p);
-    ctx.lineTo(1024, p);
+    ctx.lineTo(size, p);
     ctx.stroke();
   }
 
@@ -65,6 +79,18 @@ function buildAsphaltTexture(nightMode: boolean): THREE.CanvasTexture | null {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(16, 16);
   tex.anisotropy = 8;
+  borusanAsphaltCache.set(key, tex);
+  return tex;
+}
+
+function getBannerTexture(): THREE.CanvasTexture | null {
+  if (borusanBannerCache) return borusanBannerCache;
+  const flagRoundel = buildBmwRoundelFaceTexture(true);
+  const roundelCanvas =
+    flagRoundel?.image instanceof HTMLCanvasElement ? flagRoundel.image : null;
+  const tex = buildBannerTexture(roundelCanvas);
+  flagRoundel?.dispose();
+  if (tex) borusanBannerCache = tex;
   return tex;
 }
 
@@ -101,6 +127,10 @@ function buildBannerTexture(roundelCanvas: HTMLCanvasElement | null): THREE.Canv
 }
 
 function buildSkyGradientTexture(nightMode: boolean): THREE.CanvasTexture | null {
+  const key = nightMode ? 'night' : 'day';
+  const cached = borusanSkyCache.get(key);
+  if (cached) return cached;
+
   const pair = makeCanvas(64, 512);
   if (!pair) return null;
   const [canvas, ctx] = pair;
@@ -126,42 +156,41 @@ function buildSkyGradientTexture(nightMode: boolean): THREE.CanvasTexture | null
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  borusanSkyCache.set(key, tex);
   return tex;
 }
 
 export function BorusanShowroom({
   nightMode,
   qualityMode,
-  modelReady,
   carKey,
   wetFloor = false,
+  active = true,
 }: BorusanShowroomProps) {
   const isUltra = qualityMode === 'ultra';
   const textures = useMemo(() => {
     const asphalt = buildAsphaltTexture(nightMode);
-    const flagRoundel = buildBmwRoundelFaceTexture(true);
-    const banner = buildBannerTexture(
-      flagRoundel?.image instanceof HTMLCanvasElement ? flagRoundel.image : null,
-    );
-    flagRoundel?.dispose();
+    const banner = getBannerTexture();
     const sky = buildSkyGradientTexture(nightMode);
     return { asphalt, banner, sky };
   }, [nightMode]);
 
-  useEffect(() => {
-    return () => {
-      textures.asphalt?.dispose();
-      textures.banner?.dispose();
-      textures.sky?.dispose();
-    };
-  }, [textures]);
-
   const mullionColor = nightMode ? '#1e2633' : '#334155';
   const concreteCurbColor = nightMode ? '#4a5260' : '#c6cdd6';
   const parkingLineColor = nightMode ? '#d2dae6' : '#f1f5f9';
+  const floorColor = wetFloor
+    ? nightMode
+      ? '#151b26'
+      : '#424c5c'
+    : nightMode
+      ? '#222834'
+      : '#7a828f';
+  const floorRoughness = wetFloor ? 0.14 : nightMode ? 0.34 : 0.84;
+  const floorMetalness = wetFloor ? 0.44 : nightMode ? 0.24 : 0.04;
+  const floorEnvIntensity = wetFloor ? 1.65 : nightMode ? 1.05 : 0.52;
 
   return (
-    <group>
+    <group visible={active}>
       {/* ==================== 1. OPEN-AIR SKY DOME ==================== */}
       <mesh>
         <sphereGeometry args={[58, 32, 24]} />
@@ -169,49 +198,18 @@ export function BorusanShowroom({
       </mesh>
 
       {/* ==================== 2. OPEN DEALERSHIP PARKING LOT ASPHALT ==================== */}
-      {(nightMode && isUltra) || wetFloor ? (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
-          <planeGeometry args={[90, 90]} />
-          <MeshReflectorMaterial
-            map={textures.asphalt}
-            blur={[wetFloor ? 120 : 180, wetFloor ? 50 : 70]}
-            resolution={isUltra ? 384 : 256}
-            mixBlur={wetFloor ? 0.8 : 0.92}
-            mixStrength={wetFloor ? 26 : 14}
-            roughness={wetFloor ? 0.14 : 0.46}
-            depthScale={0.5}
-            minDepthThreshold={0.4}
-            maxDepthThreshold={1.4}
-            color={wetFloor ? '#111620' : '#151922'}
-            metalness={wetFloor ? 0.48 : 0.26}
-            mirror={wetFloor ? 0.58 : 0.3}
-          />
-        </mesh>
-      ) : (
-        <group>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow={isUltra}>
-            <planeGeometry args={[90, 90]} />
-            <meshStandardMaterial
-              map={textures.asphalt}
-              color={nightMode ? '#222834' : '#7a828f'}
-              roughness={nightMode ? 0.38 : 0.86}
-              metalness={nightMode ? 0.24 : 0.04}
-              envMapIntensity={nightMode ? 0.9 : 0.5}
-            />
-          </mesh>
-          {/* Baked ContactShadows (frames={2} -> renders ONCE when car/model/theme settles, 0ms per frame after!) */}
-          <ContactShadows
-            key={`cs-${carKey}-${nightMode ? 'n' : 'd'}-${modelReady ? 'glb' : 'proc'}-${qualityMode}`}
-            frames={2}
-            resolution={isUltra ? 512 : 256}
-            position={[0, 0.003, 0]}
-            opacity={nightMode ? 0.68 : 0.54}
-            scale={10.5}
-            blur={1.85}
-            far={3.0}
-          />
-        </group>
-      )}
+      {/* Single permanently mounted PBR asphalt + zero-FBO GroundContactShadow -> 0ms stall on Rain/Night/Car switch! */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow={isUltra}>
+        <planeGeometry args={[90, 90]} />
+        <meshStandardMaterial
+          map={textures.asphalt}
+          color={floorColor}
+          roughness={floorRoughness}
+          metalness={floorMetalness}
+          envMapIntensity={floorEnvIntensity}
+        />
+      </mesh>
+      <GroundContactShadow carKey={carKey} opacity={nightMode ? 0.86 : 0.68} />
 
       {/* ==================== 3. PAINTED PARKING BAY LINES & CONCRETE WHEEL STOPS ==================== */}
       {/* Crisp white parking bay dividers (Car sits squarely inside center VIP bay!) */}
@@ -551,15 +549,7 @@ export function BorusanShowroom({
         </group>
       ))}
 
-      {/* ==================== 10. BALANCED ARCHITECTURAL NIGHT LIGHTING ==================== */}
-      {/* Positioned wide and soft to illuminate forecourt without circular specular orbs on glass or pylon */}
-      {nightMode && (
-        <>
-          <pointLight position={[-10.4, 5.1, -4.4]} intensity={4.8} distance={18} color="#ffe3bd" />
-          <pointLight position={[5.6, 5.1, -4.4]} intensity={4.4} distance={18} color="#ffe3bd" />
-          <pointLight position={[-6.4, 0.65, -4.75]} intensity={2.2} distance={8} color="#dcebff" />
-        </>
-      )}
+      {/* Architectural night point lights live in persistent VenueLightRig (StudioVenues.tsx) so venue switches never recompile WebGL shaders */}
     </group>
   );
 }

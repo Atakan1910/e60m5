@@ -311,16 +311,6 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
         <boxGeometry args={[0.05, 0.03, 0.07]} />
         <meshStandardMaterial color="#cf1d2a" roughness={0.42} />
       </mesh>
-
-      {/* Subtle Soft Hood Open Work Light */}
-      {hoodOpen && (
-        <pointLight
-          position={[0, 0.54, 0.1]}
-          intensity={engineRunning ? 1.45 : 1.2}
-          distance={2.6}
-          color="#eef4ff"
-        />
-      )}
     </group>
   );
 }

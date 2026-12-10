@@ -237,7 +237,6 @@ export function ProceduralBmwModel() {
   const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
   const doors = useConfiguratorStore((s) => s.doors);
   const engineRunning = useConfiguratorStore((s) => s.engineRunning);
-  const revving = useConfiguratorStore((s) => s.revving);
   const toggleHood = useConfiguratorStore((s) => s.toggleHood);
   const toggleTrunk = useConfiguratorStore((s) => s.toggleTrunk);
   const toggleDoor = useConfiguratorStore((s) => s.toggleDoor);
@@ -406,10 +405,11 @@ export function ProceduralBmwModel() {
     }
 
     // RPM & Engine Audio with car-specific redline!
-    const nextRpm = stepEngineRpm(rpmRef.current, engineRunning, revving, dt, car.redlineRpm);
+    const isRevving = useConfiguratorStore.getState().revving;
+    const nextRpm = stepEngineRpm(rpmRef.current, engineRunning, isRevving, dt, car.redlineRpm);
     rpmRef.current = nextRpm;
     if (engineRunning) {
-      v10Audio.update(nextRpm, revving);
+      v10Audio.update(nextRpm, isRevving);
     }
 
     rpmSyncTimer.current += dt;

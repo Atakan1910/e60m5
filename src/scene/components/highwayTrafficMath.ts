@@ -141,10 +141,12 @@ export interface TrafficCarState {
   id: number;
   archetypeIndex: number;
   laneIndex: number;
+  targetLaneIndex: number;
   x: number;
   z: number;
   speedKmh: number;
   wheelAngle: number;
+  nearMissAwarded: boolean;
 }
 
 export function getPlayerLaneIndex(playerX: number): number {
@@ -174,10 +176,12 @@ export function createInitialTrafficPool(): TrafficCarState[] {
       id: i,
       archetypeIndex: i,
       laneIndex,
+      targetLaneIndex: laneIndex,
       x: HIGHWAY_LANE_XS[laneIndex],
       z: baseZ[i],
       speedKmh: midSpeed,
       wheelAngle: 0,
+      nearMissAwarded: false,
     });
   }
   return pool;
@@ -234,8 +238,44 @@ export function pickFairRespawn(
 }
 
 /**
- * Steps all AI traffic relative to player speed and enforces inter-vehicle safety spacing.
- * Returns the first colliding traffic car archetype if an AABB collision occurred, else null.
+ * Selektör (High-Beam Flash): prompts the closest traffic car ahead in the player's lane
+ * to politely yield into an open adjacent lane if safe clearance exists!
+ */
+export function yieldTrafficAhead(pool: TrafficCarState[], playerX: number): number {
+  const playerLane = getPlayerLaneIndex(playerX);
+  let targetCar: TrafficCarState | null = null;
+  let minZ = Infinity;
+
+  for (const car of pool) {
+    if (car.targetLaneIndex === playerLane && car.z > 4 && car.z < 78 && car.z < minZ) {
+      minZ = car.z;
+      targetCar = car;
+    }
+  }
+  if (!targetCar) return 0;
+
+  // Prefer moving right (towards slower lane: +1 index) first, else left (-1)
+  const candidateLanes =
+    playerLane === 0 ? [1] : playerLane === 2 ? [1] : [2, 0];
+
+  for (const nextLane of candidateLanes) {
+    const blocked = pool.some(
+      (other) =>
+        other.id !== targetCar.id &&
+        (other.laneIndex === nextLane || other.targetLaneIndex === nextLane) &&
+        Math.abs(other.z - targetCar.z) < 16,
+    );
+    if (!blocked) {
+      targetCar.targetLaneIndex = nextLane;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Steps all AI traffic relative to player speed, smoothly executes Selektör lane yields,
+ * awards thrilling Makas near-miss passes, and enforces exact AABB collision detection.
  */
 export function stepHighwayTraffic(
   pool: TrafficCarState[],
@@ -244,6 +284,7 @@ export function stepHighwayTraffic(
   playerLengthMeters: number,
   dt: number,
   rng: () => number = Math.random,
+  onNearMiss?: (arch: TrafficArchetype, gapMeters: number) => void,
 ): TrafficArchetype | null {
   const safeDt = Math.min(Math.max(dt, 0), 0.05);
   const playerHalfW = 0.84;
@@ -251,6 +292,17 @@ export function stepHighwayTraffic(
 
   // Prevent AI cars in the same lane from ghosting through each other
   for (const car of pool) {
+    // Smooth Selektör lane-yield lateral steering
+    const targetX = HIGHWAY_LANE_XS[car.targetLaneIndex];
+    const dxLane = targetX - car.x;
+    if (Math.abs(dxLane) > 0.02) {
+      const stepX = Math.sign(dxLane) * Math.min(Math.abs(dxLane), 3.6 * safeDt);
+      car.x += stepX;
+      if (Math.abs(targetX - car.x) < 0.45) {
+        car.laneIndex = car.targetLaneIndex;
+      }
+    }
+
     let effSpeed = car.speedKmh;
     for (const ahead of pool) {
       if (ahead.id === car.id || ahead.laneIndex !== car.laneIndex) continue;
@@ -268,15 +320,19 @@ export function stepHighwayTraffic(
     if (car.z < -62) {
       const next = pickFairRespawn(car, pool, true, playerX, rng);
       car.laneIndex = next.laneIndex;
+      car.targetLaneIndex = next.laneIndex;
       car.x = HIGHWAY_LANE_XS[next.laneIndex];
       car.z = next.z;
       car.speedKmh = next.speedKmh;
+      car.nearMissAwarded = false;
     } else if (car.z > 215) {
       const next = pickFairRespawn(car, pool, false, playerX, rng);
       car.laneIndex = next.laneIndex;
+      car.targetLaneIndex = next.laneIndex;
       car.x = HIGHWAY_LANE_XS[next.laneIndex];
       car.z = next.z;
       car.speedKmh = next.speedKmh;
+      car.nearMissAwarded = false;
     }
   }
 
@@ -287,6 +343,22 @@ export function stepHighwayTraffic(
     const halfL = arch.length * 0.46;
     if (Math.abs(playerX - car.x) < playerHalfW + halfW && Math.abs(car.z) < playerHalfL + halfL) {
       return arch;
+    }
+  }
+
+  // Makas (High-Speed Near-Miss) detection when slicing cleanly past a traffic car at >= 85 km/h!
+  if (onNearMiss && playerSpeedKmh >= 85) {
+    for (const car of pool) {
+      if (car.nearMissAwarded) continue;
+      if (car.z <= 0.6 && car.z >= -4.8) {
+        const arch = TRAFFIC_ARCHETYPES[car.archetypeIndex];
+        const combinedHalfW = playerHalfW + arch.width * 0.46;
+        const latDist = Math.abs(playerX - car.x);
+        if (latDist >= combinedHalfW && latDist <= combinedHalfW + 1.95) {
+          car.nearMissAwarded = true;
+          onNearMiss(arch, Math.max(0.08, latDist - combinedHalfW));
+        }
+      }
     }
   }
 

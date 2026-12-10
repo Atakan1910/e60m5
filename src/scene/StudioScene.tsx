@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useDeferredValue, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import {
   Environment,
@@ -8,12 +8,31 @@ import {
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { getCarById } from '../config/bmwFleet';
 import { getCameraPreset, getSeatPreset } from '../config/e60Config';
 import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
 import { ProceduralBmwModel } from './ProceduralBmwModel';
 import { GlbE60Model } from './GlbE60Model';
 import { StudioVenues } from './components/StudioVenues';
 import { WeatherEffects3D } from './components/WeatherEffects3D';
+import { ExhaustFlames3D } from './components/ExhaustFlames3D';
+import { CabinAmbientLight3D } from './components/CabinAmbientLight3D';
+
+const CANVAS_CAMERA_CONFIG = {
+  position: [4.65, 1.62, 5.85] as [number, number, number],
+  fov: 40,
+  near: 0.04,
+  far: 220,
+};
+
+const CANVAS_GL_CONFIG = {
+  antialias: true,
+  powerPreference: 'high-performance' as const,
+  toneMapping: THREE.ACESFilmicToneMapping,
+  toneMappingExposure: 1.04,
+};
+
+const CANVAS_STYLE = { width: '100%', height: '100%' } as const;
 
 function CameraRig() {
   const cameraView = useConfiguratorStore((s) => s.cameraView);
@@ -125,9 +144,11 @@ function CameraRig() {
       controls.update();
     }
 
-    // Smoothly widen FOV when seated inside the leather cabin for natural human perspective
+    // Smoothly widen FOV inside cabin and gently during high-speed highway pulls
     if (camera instanceof THREE.PerspectiveCamera) {
-      const desiredFov = isSeated ? 64 : 38;
+      const stSpeed = useConfiguratorStore.getState().speedKmh;
+      const speedKick = drivingMode === 'highway' ? Math.min(4.5, Math.max(0, (stSpeed - 140) / 48)) : 0;
+      const desiredFov = isSeated ? 64 : 38 + speedKick;
       if (Math.abs(camera.fov - desiredFov) > 0.1) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, desiredFov, alpha);
         camera.updateProjectionMatrix();
@@ -170,6 +191,140 @@ function CameraRig() {
   );
 }
 
+/**
+ * Permanently mounted vehicle light & flame rig living OUTSIDE the car <Suspense> boundary.
+ * Keeps NUM_POINT_LIGHTS & NUM_SPOT_LIGHTS 100% constant across all 39 cars, braking,
+ * headlights, hood/trunk toggles, and car switches -> ZERO WebGL shader recompilations!
+ */
+function VehicleLightRig() {
+  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
+  const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
+  const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
+  const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
+  const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
+  const engineRunning = useConfiguratorStore((s) => s.engineRunning);
+
+  const car = getCarById(activeCarId);
+  const rootRef = useRef<THREE.Group>(null);
+  const brakeLightRef = useRef<THREE.PointLight>(null);
+  const hoodLightRef = useRef<THREE.PointLight>(null);
+  const trunkLightRef = useRef<THREE.PointLight>(null);
+  const leftHeadlightRef = useRef<THREE.SpotLight>(null);
+  const rightHeadlightRef = useRef<THREE.SpotLight>(null);
+
+  const headlightTargets = useMemo(() => {
+    const left = new THREE.Object3D();
+    left.position.set(0.66, 0.05, 11.5);
+    const right = new THREE.Object3D();
+    right.position.set(-0.66, 0.05, 11.5);
+    return { left, right };
+  }, []);
+
+  useFrame(() => {
+    if (rootRef.current) {
+      rootRef.current.position.set(liveDriveMotion.laneX, rideHeightMm / 1000, 0);
+      rootRef.current.rotation.y = liveDriveMotion.yawRad;
+    }
+    if (brakeLightRef.current) {
+      brakeLightRef.current.intensity = useConfiguratorStore.getState().braking ? 2.4 : 0;
+    }
+    if (hoodLightRef.current) {
+      hoodLightRef.current.intensity =
+        hoodOpen && liveDriveMotion.hasHoodPivot ? (engineRunning ? 0.85 : 0.7) : 0;
+    }
+    if (trunkLightRef.current) {
+      trunkLightRef.current.intensity = trunkOpen && liveDriveMotion.hasTrunkPivot ? 0.55 : 0;
+    }
+    // Selektör (F key) double high-beam flash beam spike!
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const flashRem = liveDriveMotion.highBeamFlashUntil - nowMs;
+    const flashPulse = flashRem > 300 || (flashRem > 40 && flashRem < 200);
+    const spotInt = flashPulse ? 38 : headlightsOn ? 14 : 0;
+    if (leftHeadlightRef.current) leftHeadlightRef.current.intensity = spotInt;
+    if (rightHeadlightRef.current) rightHeadlightRef.current.intensity = spotInt;
+  });
+
+  const isUltraLowSupercar =
+    car.id === 'lambo-svj' ||
+    car.id === 'ferrari-488' ||
+    car.id === 'ferrari-f40' ||
+    car.id === 'bugatti-chiron';
+  const ambientHeightScale = isUltraLowSupercar
+    ? 0.64
+    : car.bodyStyle === 'coupe' && (car.seriesGroup === 'porsche_911' || car.id === 'amg-gtr' || car.id === 'rx7-fd')
+      ? 0.84
+      : 1.0;
+
+  return (
+    <group ref={rootRef}>
+      <ExhaustFlames3D car={car} />
+      <CabinAmbientLight3D lengthScale={car.lengthMeters / 4.85} heightScale={ambientHeightScale} />
+      <pointLight
+        ref={brakeLightRef}
+        position={[0, 0.42, -(car.lengthMeters * 0.5) - 0.85]}
+        intensity={0}
+        distance={6.2}
+        color="#ff1020"
+      />
+      <pointLight
+        ref={hoodLightRef}
+        position={[0, 1.35, 1.55]}
+        intensity={0}
+        distance={2.8}
+        color="#eef6ff"
+      />
+      <pointLight
+        ref={trunkLightRef}
+        position={[0, 0.92, -1.78]}
+        intensity={0}
+        distance={1.9}
+        color="#ffe8cc"
+      />
+      <primitive object={headlightTargets.left} />
+      <primitive object={headlightTargets.right} />
+      <spotLight
+        ref={leftHeadlightRef}
+        position={[0.64, 0.68, car.lengthMeters * 0.46]}
+        target={headlightTargets.left}
+        angle={0.46}
+        penumbra={0.55}
+        intensity={headlightsOn ? 14 : 0}
+        distance={26}
+        color="#e8f3ff"
+      />
+      <spotLight
+        ref={rightHeadlightRef}
+        position={[-0.64, 0.68, car.lengthMeters * 0.46]}
+        target={headlightTargets.right}
+        angle={0.46}
+        penumbra={0.55}
+        intensity={headlightsOn ? 14 : 0}
+        distance={26}
+        color="#e8f3ff"
+      />
+    </group>
+  );
+}
+
+/**
+ * Registers an on-demand crisp WebGL PNG screenshot bridge without enabling preserveDrawingBuffer
+ * (keeps 100+ FPS zero-copy swapchain while allowing instant Photo Mode downloads!).
+ */
+function PhotoCaptureBridge() {
+  const { gl, scene, camera } = useThree();
+  useEffect(() => {
+    const win = window as unknown as { __captureStudioPng?: () => string };
+    win.__captureStudioPng = () => {
+      gl.render(scene, camera);
+      return gl.domElement.toDataURL('image/png');
+    };
+    return () => {
+      delete win.__captureStudioPng;
+    };
+  }, [gl, scene, camera]);
+  return null;
+}
+
 export function StudioScene() {
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const nightMode = useConfiguratorStore((s) => s.nightMode);
@@ -180,6 +335,19 @@ export function StudioScene() {
   const glbUrl = useConfiguratorStore((s) => s.glbUrl);
   const glbName = useConfiguratorStore((s) => s.glbName);
   const glbReport = useConfiguratorStore((s) => s.glbReport);
+
+  const activeCar = getCarById(activeCarId);
+  const resolvedTarget = useMemo(() => {
+    const primary = activeCar.modelCandidates[0];
+    return {
+      carId: activeCarId,
+      url: glbUrl ?? primary?.url ?? null,
+      fileName: glbName ?? primary?.name ?? 'bmw.glb',
+    };
+  }, [activeCarId, activeCar, glbUrl, glbName]);
+
+  // Keep the currently visible car rendered at 60 FPS while the newly selected GLB loads in background!
+  const deferredModel = useDeferredValue(resolvedTarget);
 
   const isUltra = qualityMode === 'ultra';
   const isWhiteStudio = venueId === 'studio';
@@ -219,15 +387,10 @@ export function StudioScene() {
   return (
     <Canvas
       shadows={isUltra}
-      dpr={isUltra ? [1, 2] : [1, 1.25]}
-      camera={{ position: [4.65, 1.62, 5.85], fov: 40, near: 0.04, far: 220 }}
-      gl={{
-        antialias: true,
-        powerPreference: 'high-performance',
-        toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: nightMode ? 1.05 : 1.02,
-      }}
-      style={{ width: '100%', height: '100%' }}
+      dpr={isUltra ? [1, 1.75] : [1, 1.25]}
+      camera={CANVAS_CAMERA_CONFIG}
+      gl={CANVAS_GL_CONFIG}
+      style={CANVAS_STYLE}
     >
       <color attach="background" args={[bgHex]} />
       <fog attach="fog" args={[bgHex, fogNear, fogFar]} />
@@ -254,72 +417,80 @@ export function StudioScene() {
         color={isWhiteStudio ? '#f4f8ff' : effectiveNight ? '#ffcf96' : '#d6e8ff'}
       />
 
-      {/* Warm Soft Cabin Dome Light When Seated Inside the Car */}
-      {seatedSeat !== 'none' && (
-        <pointLight
-          position={[0, 1.32, -0.25]}
-          intensity={nightMode ? 1.65 : 0.85}
-          distance={3.0}
-          color="#ffe9ce"
-        />
-      )}
+      {/* Warm Soft Cabin Dome Light — Permanently mounted (intensity=0 outside cabin -> zero shader stall!) */}
+      <pointLight
+        position={[0, 1.32, -0.25]}
+        intensity={seatedSeat !== 'none' ? (nightMode ? 1.65 : 0.85) : 0}
+        distance={3.0}
+        color="#ffe9ce"
+      />
 
-      {/* Procedural HDRI Outdoor Sky & Dealership Soft Reflections */}
+      {/* Procedural HDRI Outdoor Sky & Dealership Soft Reflections (stable props -> baked ONCE!) */}
       <Environment resolution={isUltra ? 256 : 128} frames={1}>
         <Lightformer
           form="rect"
-          intensity={nightMode ? 1.65 : 1.45}
+          intensity={1.55}
           position={[0, 7.5, 0]}
           rotation={[Math.PI / 2, 0, 0]}
           scale={[16, 7, 1]}
-          color={nightMode ? '#d8e8ff' : '#ffffff'}
+          color="#edf4ff"
         />
         <Lightformer
           form="rect"
-          intensity={nightMode ? 1.35 : 1.25}
+          intensity={1.3}
           position={[7, 3.2, 2.5]}
           rotation={[0, -Math.PI / 2, 0]}
           scale={[10, 2.4, 1]}
-          color={nightMode ? '#a4c8ff' : '#f4f7fb'}
+          color="#dcecff"
         />
         <Lightformer
           form="rect"
-          intensity={nightMode ? 1.15 : 1.1}
+          intensity={1.12}
           position={[-7, 3.2, -2.5]}
           rotation={[0, Math.PI / 2, 0]}
           scale={[10, 2.4, 1]}
-          color={nightMode ? '#ffdfbd' : '#ffffff'}
+          color="#fff1e2"
         />
       </Environment>
 
+      {/* Venues, Weather & Permanent Vehicle Lights live OUTSIDE car Suspense -> ZERO blank flash & ZERO shader recompile on car switch! */}
+      <StudioVenues
+        venueId={venueId}
+        weatherMode={weatherMode}
+        nightMode={effectiveNight}
+        qualityMode={qualityMode}
+        modelReady={Boolean(glbReport) || !deferredModel.url}
+        carKey={deferredModel.carId}
+      />
+      <WeatherEffects3D weatherMode={weatherMode} nightMode={effectiveNight} />
+      <VehicleLightRig />
+
+      {/* Isolated car Suspense paired with useDeferredValue keeps previous car live until next GLB is ready */}
       <Suspense fallback={null}>
-        {glbUrl ? (
-          <GlbE60Model key={glbUrl} url={glbUrl} fileName={glbName ?? 'bmw.glb'} />
+        {deferredModel.url ? (
+          <GlbE60Model
+            key={`${deferredModel.carId}|${deferredModel.url}`}
+            carId={deferredModel.carId}
+            url={deferredModel.url}
+            fileName={deferredModel.fileName}
+          />
         ) : (
-          <ProceduralBmwModel key={activeCarId} />
+          <ProceduralBmwModel key={deferredModel.carId} />
         )}
-        <StudioVenues
-          venueId={venueId}
-          weatherMode={weatherMode}
-          nightMode={effectiveNight}
-          qualityMode={qualityMode}
-          modelReady={Boolean(glbReport) || !glbUrl}
-          carKey={activeCarId}
-        />
-        <WeatherEffects3D weatherMode={weatherMode} nightMode={effectiveNight} />
       </Suspense>
 
       <CameraRig />
+      <PhotoCaptureBridge />
 
       {/* Lightweight Selective Bloom for Angel Eyes, Eyebrows & LED Tail Lights (0x MSAA FBO overhead!) */}
       <EffectComposer multisampling={0}>
         <Bloom
-          luminanceThreshold={1.15}
+          luminanceThreshold={1.85}
           mipmapBlur
-          levels={isUltra ? 6 : 4}
-          resolutionScale={isUltra ? 1 : 0.5}
-          intensity={nightMode ? 0.82 : 0.36}
-          radius={0.6}
+          levels={isUltra ? 5 : 3}
+          resolutionScale={isUltra ? 0.75 : 0.4}
+          intensity={nightMode ? 0.82 : 0.34}
+          radius={0.58}
         />
       </EffectComposer>
     </Canvas>

@@ -5,16 +5,26 @@ import { getCarById } from '../../config/bmwFleet';
 import { v10Audio } from '../../audio/v10EngineAudio';
 import { liveDriveMotion, useConfiguratorStore } from '../../store/useConfiguratorStore';
 import {
+  HIGHWAY_LANE_XS,
   TRAFFIC_ARCHETYPES,
   createInitialTrafficPool,
   stepHighwayTraffic,
+  yieldTrafficAhead,
   type TrafficArchetype,
   type TrafficCarState,
 } from './highwayTrafficMath';
 
+interface SharedTrafficGeos {
+  box: THREE.BoxGeometry;
+  plane: THREE.PlaneGeometry;
+  tire: THREE.CylinderGeometry;
+  rim: THREE.CylinderGeometry;
+}
+
 interface TrafficVehicleMeshProps {
   arch: TrafficArchetype;
   wheelRefs: (THREE.Mesh | null)[];
+  sharedGeos: SharedTrafficGeos;
   sharedMats: {
     glass: THREE.MeshStandardMaterial;
     tire: THREE.MeshStandardMaterial;
@@ -27,7 +37,7 @@ interface TrafficVehicleMeshProps {
   };
 }
 
-function TrafficVehicleVisual({ arch, wheelRefs, sharedMats }: TrafficVehicleMeshProps) {
+function TrafficVehicleVisual({ arch, wheelRefs, sharedGeos, sharedMats }: TrafficVehicleMeshProps) {
   const { width: w, length: l, bodyHeight: bh, cabinHeight: ch, kind } = arch;
   const wheelR = kind === 'truck' ? 0.42 : kind === 'suv' || kind === 'van' ? 0.37 : 0.33;
   const wheelW = kind === 'truck' ? 0.28 : 0.23;
@@ -42,7 +52,7 @@ function TrafficVehicleVisual({ arch, wheelRefs, sharedMats }: TrafficVehicleMes
 
   return (
     <group>
-      {/* 4 Spinning Tires + Alloy Hubs */}
+      {/* 4 Spinning Tires + Alloy Hubs (all share 2 unit cylinder geometries!) */}
       {[
         [trackX, wheelR, axleZ],
         [-trackX, wheelR, axleZ],
@@ -56,133 +66,118 @@ function TrafficVehicleVisual({ arch, wheelRefs, sharedMats }: TrafficVehicleMes
           }}
           position={[wx, wy, wz]}
           rotation={[0, 0, Math.PI / 2]}
+          scale={[wheelR, wheelW, wheelR]}
+          geometry={sharedGeos.tire}
           material={sharedMats.tire}
         >
-          <cylinderGeometry args={[wheelR, wheelR, wheelW, 14]} />
-          <mesh material={sharedMats.rim} position={[0, wx > 0 ? wheelW * 0.46 : -wheelW * 0.46, 0]}>
-            <cylinderGeometry args={[wheelR * 0.6, wheelR * 0.6, 0.03, 12]} />
-          </mesh>
+          <mesh
+            geometry={sharedGeos.rim}
+            material={sharedMats.rim}
+            position={[0, wx > 0 ? 0.46 : -0.46, 0]}
+            scale={[0.6, 0.03 / wheelW, 0.6]}
+          />
         </mesh>
       ))}
 
       {isTruck ? (
         <>
-          {/* Commercial Box Truck Cab (front +Z) */}
-          <mesh position={[0, wheelR * 0.72 + 0.85, l * 0.33]}>
-            <boxGeometry args={[w * 0.92, 1.62, l * 0.29]} />
+          <mesh position={[0, wheelR * 0.72 + 0.85, l * 0.33]} scale={[w * 0.92, 1.62, l * 0.29]} geometry={sharedGeos.box}>
             <meshStandardMaterial color={arch.bodyColor} roughness={0.36} metalness={0.22} />
           </mesh>
-          {/* Cab Windshield */}
-          <mesh position={[0, wheelR * 0.72 + 1.18, l * 0.476]} material={sharedMats.glass}>
-            <planeGeometry args={[w * 0.82, 0.68]} />
-          </mesh>
-          {/* Tall Cargo Box (rear -Z) */}
-          <mesh position={[0, wheelR * 0.8 + bh * 0.5, -l * 0.14]}>
-            <boxGeometry args={[w, bh, l * 0.68]} />
+          <mesh position={[0, wheelR * 0.72 + 1.18, l * 0.476]} scale={[w * 0.82, 0.68, 1]} geometry={sharedGeos.plane} material={sharedMats.glass} />
+          <mesh position={[0, wheelR * 0.8 + bh * 0.5, -l * 0.14]} scale={[w, bh, l * 0.68]} geometry={sharedGeos.box}>
             <meshStandardMaterial color="#edf1f7" roughness={0.48} metalness={0.14} />
           </mesh>
-          {/* Logistics Side Stripe */}
           {[-w * 0.504, w * 0.504].map((sx, sIdx) => (
             <mesh
               key={sIdx}
               position={[sx, wheelR * 0.8 + bh * 0.48, -l * 0.14]}
               rotation={[0, sx > 0 ? Math.PI / 2 : -Math.PI / 2, 0]}
+              scale={[l * 0.62, 0.24, 1]}
+              geometry={sharedGeos.plane}
             >
-              <planeGeometry args={[l * 0.62, 0.24]} />
               <meshStandardMaterial color={arch.accentColor} roughness={0.4} />
             </mesh>
           ))}
-          {/* Upper Amber Clearance Roof LEDs (rear & front) */}
           {[-w * 0.42, 0, w * 0.42].map((cx, cIdx) => (
             <mesh
               key={cIdx}
               position={[cx, wheelR * 0.8 + bh - 0.1, -l * 0.484]}
+              scale={[0.14, 0.06, 0.04]}
+              geometry={sharedGeos.box}
               material={sharedMats.amber}
-            >
-              <boxGeometry args={[0.14, 0.06, 0.04]} />
-            </mesh>
+            />
           ))}
-          {/* Rear Under-Run Bumper Bar */}
-          <mesh position={[0, 0.46, -l * 0.485]} material={sharedMats.trim}>
-            <boxGeometry args={[w * 0.94, 0.16, 0.12]} />
-          </mesh>
+          <mesh position={[0, 0.46, -l * 0.485]} scale={[w * 0.94, 0.16, 0.12]} geometry={sharedGeos.box} material={sharedMats.trim} />
         </>
       ) : (
         <>
-          {/* Sculpted Lower Car Body */}
-          <mesh position={[0, chassisY, 0]}>
-            <boxGeometry args={[w, bh, l]} />
+          <mesh position={[0, chassisY, 0]} scale={[w, bh, l]} geometry={sharedGeos.box}>
             <meshStandardMaterial
               color={arch.bodyColor}
               metalness={isVan ? 0.24 : 0.68}
               roughness={isVan ? 0.36 : 0.22}
             />
           </mesh>
-          {/* Front & Rear Lower Valances / Diffuser */}
-          <mesh position={[0, wheelR * 0.68, -l * 0.502]} material={sharedMats.trim}>
-            <boxGeometry args={[w * 0.92, 0.18, 0.06]} />
-          </mesh>
-          <mesh position={[0, wheelR * 0.86, l * 0.502]} material={sharedMats.trim}>
-            <boxGeometry args={[w * 0.62, 0.22, 0.05]} />
-          </mesh>
-          {/* Upper Greenhouse Cabin */}
+          <mesh position={[0, wheelR * 0.68, -l * 0.502]} scale={[w * 0.92, 0.18, 0.06]} geometry={sharedGeos.box} material={sharedMats.trim} />
+          <mesh position={[0, wheelR * 0.86, l * 0.502]} scale={[w * 0.62, 0.22, 0.05]} geometry={sharedGeos.box} material={sharedMats.trim} />
           <mesh
             position={[
               0,
               chassisY + bh * 0.5 + ch * 0.45,
               isVan ? -l * 0.06 : isSuv ? -l * 0.08 : -l * 0.05,
             ]}
+            scale={[
+              w * (isVan ? 0.94 : 0.84),
+              ch,
+              l * (isVan ? 0.72 : isSuv ? 0.6 : isCoupe ? 0.44 : 0.5),
+            ]}
+            geometry={sharedGeos.box}
           >
-            <boxGeometry
-              args={[
-                w * (isVan ? 0.94 : 0.84),
-                ch,
-                l * (isVan ? 0.72 : isSuv ? 0.6 : isCoupe ? 0.44 : 0.5),
-              ]}
-            />
             <meshStandardMaterial
               color={arch.bodyColor}
               metalness={isVan ? 0.22 : 0.64}
               roughness={0.26}
             />
           </mesh>
-          {/* Tinted Wrap-Around Cabin Glass Band */}
           <mesh
             position={[
               0,
               chassisY + bh * 0.5 + ch * 0.42,
               isVan ? -l * 0.06 : isSuv ? -l * 0.08 : -l * 0.05,
             ]}
+            scale={[
+              w * (isVan ? 0.955 : 0.858),
+              ch * 0.7,
+              l * (isVan ? 0.735 : isSuv ? 0.615 : isCoupe ? 0.455 : 0.515),
+            ]}
+            geometry={sharedGeos.box}
             material={sharedMats.glass}
-          >
-            <boxGeometry
-              args={[
-                w * (isVan ? 0.955 : 0.858),
-                ch * 0.7,
-                l * (isVan ? 0.735 : isSuv ? 0.615 : isCoupe ? 0.455 : 0.515),
-              ]}
-            />
-          </mesh>
-          {/* Side Mirrors */}
+          />
           {[-w * 0.53, w * 0.53].map((mx, mIdx) => (
-            <mesh key={mIdx} position={[mx, chassisY + bh * 0.46, l * 0.14]} material={sharedMats.trim}>
-              <boxGeometry args={[0.14, 0.09, 0.14]} />
-            </mesh>
+            <mesh
+              key={mIdx}
+              position={[mx, chassisY + bh * 0.46, l * 0.14]}
+              scale={[0.14, 0.09, 0.14]}
+              geometry={sharedGeos.box}
+              material={sharedMats.trim}
+            />
           ))}
-          {/* Taxi Illuminated Roof Sign */}
           {kind === 'taxi' && (
             <mesh
               position={[0, chassisY + bh * 0.5 + ch + 0.09, 0.06]}
+              scale={[0.46, 0.14, 0.18]}
+              geometry={sharedGeos.box}
               material={sharedMats.taxiSign}
-            >
-              <boxGeometry args={[0.46, 0.14, 0.18]} />
-            </mesh>
+            />
           )}
-          {/* Subtle Sport Coupe Rear Lip Spoiler */}
           {isCoupe && (
-            <mesh position={[0, chassisY + bh * 0.5 + 0.06, -l * 0.46]} material={sharedMats.trim}>
-              <boxGeometry args={[w * 0.84, 0.06, 0.16]} />
-            </mesh>
+            <mesh
+              position={[0, chassisY + bh * 0.5 + 0.06, -l * 0.46]}
+              scale={[w * 0.84, 0.06, 0.16]}
+              geometry={sharedGeos.box}
+              material={sharedMats.trim}
+            />
           )}
         </>
       )}
@@ -192,30 +187,29 @@ function TrafficVehicleVisual({ arch, wheelRefs, sharedMats }: TrafficVehicleMes
         <mesh
           key={`hl-${idx}`}
           position={[hx, isTruck ? wheelR * 0.72 + 0.36 : chassisY + 0.06, l * 0.505]}
+          scale={[0.34, 0.13, 0.04]}
+          geometry={sharedGeos.box}
           material={sharedMats.headlight}
-        >
-          <boxGeometry args={[0.34, 0.13, 0.04]} />
-        </mesh>
+        />
       ))}
 
-      {/* Glowing Crimson LED Taillights (Rear -Z) — super crisp night highway visibility! */}
+      {/* Glowing Crimson LED Taillights (Rear -Z) */}
       {[-w * 0.34, w * 0.34].map((tx, idx) => (
         <mesh
           key={`tl-${idx}`}
           position={[tx, isTruck ? 0.62 : chassisY + 0.08, -l * 0.505]}
+          scale={[isTruck ? 0.28 : 0.42, isTruck ? 0.16 : 0.13, 0.05]}
+          geometry={sharedGeos.box}
           material={sharedMats.taillight}
-        >
-          <boxGeometry args={[isTruck ? 0.28 : 0.42, isTruck ? 0.16 : 0.13, 0.05]} />
-        </mesh>
+        />
       ))}
-      {/* Center High-Mount 3rd LED Brake Strip */}
       {!isTruck && (
         <mesh
           position={[0, chassisY + bh * 0.5 + ch * 0.76, -l * (isSuv || isVan ? 0.39 : 0.31)]}
+          scale={[0.36, 0.04, 0.04]}
+          geometry={sharedGeos.box}
           material={sharedMats.taillight}
-        >
-          <boxGeometry args={[0.36, 0.04, 0.04]} />
-        </mesh>
+        />
       )}
     </group>
   );
@@ -228,8 +222,20 @@ export function HighwayTraffic3D() {
   const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
   const poolRef = useRef<TrafficCarState[]>(createInitialTrafficPool());
   const carGroupRefs = useRef<(THREE.Group | null)[]>([]);
+  const lastSelektorNonceRef = useRef(liveDriveMotion.selektorNonce);
+  const comboDecayTimerRef = useRef(0);
   const wheelMatrixRefs = useRef<(THREE.Mesh | null)[][]>(
     TRAFFIC_ARCHETYPES.map(() => [null, null, null, null]),
+  );
+
+  const sharedGeos = useMemo<SharedTrafficGeos>(
+    () => ({
+      box: new THREE.BoxGeometry(1, 1, 1),
+      plane: new THREE.PlaneGeometry(1, 1),
+      tire: new THREE.CylinderGeometry(1, 1, 1, 12),
+      rim: new THREE.CylinderGeometry(1, 1, 1, 10),
+    }),
+    [],
   );
 
   const sharedMats = useMemo(() => {
@@ -285,8 +291,9 @@ export function HighwayTraffic3D() {
   useEffect(() => {
     return () => {
       Object.values(sharedMats).forEach((m) => m.dispose());
+      Object.values(sharedGeos).forEach((g) => g.dispose());
     };
-  }, [sharedMats]);
+  }, [sharedMats, sharedGeos]);
 
   // Reset traffic cleanly ahead on Highway entry or "Yeniden Başlat"
   useEffect(() => {
@@ -309,12 +316,37 @@ export function HighwayTraffic3D() {
 
     const activeCar = getCarById(store.activeCarId);
     const pool = poolRef.current;
+
+    // Selektör (F key) prompts traffic car directly ahead in player's lane to politely yield!
+    if (liveDriveMotion.selektorNonce !== lastSelektorNonceRef.current) {
+      lastSelektorNonceRef.current = liveDriveMotion.selektorNonce;
+      yieldTrafficAhead(pool, liveDriveMotion.laneX);
+    }
+
+    // Decay Makas combo cleanly if 6.5s pass without weaving past another vehicle
+    if (store.makasCombo > 0) {
+      comboDecayTimerRef.current += dt;
+      if (comboDecayTimerRef.current >= 6.5) {
+        comboDecayTimerRef.current = 0;
+        store.resetMakasCombo();
+      }
+    }
+
     const hit = stepHighwayTraffic(
       pool,
       liveDriveMotion.laneX,
       store.speedKmh,
       activeCar.lengthMeters,
       dt,
+      Math.random,
+      (arch, gapMeters) => {
+        comboDecayTimerRef.current = 0;
+        const speedBonus = Math.max(1, store.speedKmh / 115);
+        const tightnessBonus = gapMeters < 0.7 ? 220 : 140;
+        const basePts = Math.round(tightnessBonus * speedBonus);
+        store.awardMakas(basePts, arch.label);
+        v10Audio.playNearMissChime(useConfiguratorStore.getState().makasCombo);
+      },
     );
 
     for (let i = 0; i < pool.length; i++) {
@@ -322,6 +354,10 @@ export function HighwayTraffic3D() {
       const grp = carGroupRefs.current[i];
       if (grp) {
         grp.position.set(tc.x, 0, tc.z);
+        // Subtle realistic steering yaw as traffic car glides into adjacent lane after Selektör
+        const dxLane = HIGHWAY_LANE_XS[tc.targetLaneIndex] - tc.x;
+        const desiredYaw = Math.abs(dxLane) > 0.08 ? Math.sign(dxLane) * 0.11 : 0;
+        grp.rotation.y = THREE.MathUtils.lerp(grp.rotation.y, desiredYaw, Math.min(1, dt * 8));
       }
       const wheels = wheelMatrixRefs.current[i];
       if (wheels) {
@@ -358,6 +394,7 @@ export function HighwayTraffic3D() {
           <TrafficVehicleVisual
             arch={arch}
             wheelRefs={wheelMatrixRefs.current[idx]}
+            sharedGeos={sharedGeos}
             sharedMats={sharedMats}
           />
         </group>

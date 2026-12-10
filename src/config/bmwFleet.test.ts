@@ -3,9 +3,9 @@ import { BMW_FLEET, getCarBrand, getCarById, getCarExhaustTips } from './bmwFlee
 import { computeEngineFiringFrequency } from '../audio/v10EngineAudio';
 import { useConfiguratorStore } from '../store/useConfiguratorStore';
 
-describe('37-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', () => {
-  it('contains all 37 cars across 8 series (BMW M3/M5/Coupe, Mercedes E-Class & AMG, Audi RS6, Porsche 911, JDM)', () => {
-    expect(BMW_FLEET).toHaveLength(37);
+describe('48-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', () => {
+  it('contains all 48 cars across 10 series (BMW, Mercedes, Audi, Porsche, JDM, TR Icons, Super & Muscle)', () => {
+    expect(BMW_FLEET).toHaveLength(48);
     const ids = BMW_FLEET.map((c) => c.id);
     expect(ids).toEqual([
       'e30-m3',
@@ -45,13 +45,24 @@ describe('37-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', (
       'gtr-r35',
       'supra-mk4',
       'rx7-fd',
+      'evo9-mr',
+      'civic-fl5',
+      'tofas-sahin',
+      'vw-t5',
+      'vw-golf7',
+      'clio-13tce',
+      'lambo-svj',
+      'ferrari-488',
+      'ferrari-f40',
+      'bugatti-chiron',
+      'mustang-gt500',
     ]);
     for (const car of BMW_FLEET) {
       expect(car.paints).toHaveLength(4);
       expect(car.modelCandidates.length).toBeGreaterThanOrEqual(1);
       expect(car.modelCandidates[0].url).toMatch(/^\.\/models\/.+\.glb$/);
-      expect(car.redlineRpm).toBeGreaterThanOrEqual(6000);
-      expect(car.lengthMeters).toBeGreaterThan(4.2);
+      expect(car.redlineRpm).toBeGreaterThanOrEqual(5000);
+      expect(car.lengthMeters).toBeGreaterThan(4.0);
       expect(getCarExhaustTips(car).length).toBeGreaterThanOrEqual(1);
     }
   });
@@ -62,6 +73,15 @@ describe('37-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', (
     expect(getCarBrand(getCarById('rs6-c8'))).toBe('audi');
     expect(getCarBrand(getCarById('porsche-992'))).toBe('porsche');
     expect(getCarBrand(getCarById('rx7-fd'))).toBe('jdm');
+    expect(getCarBrand(getCarById('tofas-sahin'))).toBe('tofas');
+    expect(getCarBrand(getCarById('vw-t5'))).toBe('vw');
+    expect(getCarBrand(getCarById('vw-golf7'))).toBe('vw');
+    expect(getCarBrand(getCarById('clio-13tce'))).toBe('renault');
+    expect(getCarBrand(getCarById('lambo-svj'))).toBe('lambo');
+    expect(getCarBrand(getCarById('ferrari-488'))).toBe('ferrari');
+    expect(getCarBrand(getCarById('ferrari-f40'))).toBe('ferrari');
+    expect(getCarBrand(getCarById('bugatti-chiron'))).toBe('bugatti');
+    expect(getCarBrand(getCarById('mustang-gt500'))).toBe('muscle');
 
     // G63 has side-exit dual exhausts on both flanks
     const g63Tips = getCarExhaustTips(getCarById('g63-amg'));
@@ -74,13 +94,16 @@ describe('37-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', (
     expect(Math.abs(gt3Tips[0].position[0])).toBeLessThan(0.2);
   });
 
-  it('computes distinct firing frequencies across I4, I6, Flat-6, V6 TT, V8, V10, and Rotary engines', () => {
+  it('computes distinct firing frequencies across I4, I4T, I6, Flat-6, V6 TT, V8, V10, V12, W16, and Rotary engines', () => {
     expect(computeEngineFiringFrequency(6000, 'i4', 7250)).toBeCloseTo(200, 1);
+    expect(computeEngineFiringFrequency(6000, 'i4_t', 7000)).toBeCloseTo(200, 1);
     expect(computeEngineFiringFrequency(6000, 'i6', 8000)).toBeCloseTo(300, 1);
     expect(computeEngineFiringFrequency(6000, 'flat6', 9000)).toBeCloseTo(300, 1);
     expect(computeEngineFiringFrequency(6000, 'v6_tt', 7100)).toBeCloseTo(300, 1);
     expect(computeEngineFiringFrequency(6000, 'v8_na', 8400)).toBeCloseTo(400, 1);
     expect(computeEngineFiringFrequency(6000, 'v10', 8250)).toBeCloseTo(500, 1);
+    expect(computeEngineFiringFrequency(6000, 'v12', 8500)).toBeCloseTo(600, 1);
+    expect(computeEngineFiringFrequency(6000, 'w16', 7100)).toBeCloseTo(800, 1);
     expect(computeEngineFiringFrequency(6000, 'rotary', 8500)).toBeCloseTo(200, 1);
   });
 

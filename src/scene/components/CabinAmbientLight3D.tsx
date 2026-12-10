@@ -6,7 +6,13 @@ import { useConfiguratorStore } from '../../store/useConfiguratorStore';
  * Interior Cabin Ambient Lighting (Dashboard strip, door-card strips, & footwells).
  * Strictly inside the passenger cabin — NO underglow ("alt ışık") per user instruction.
  */
-export function CabinAmbientLight3D({ lengthScale = 1 }: { lengthScale?: number }) {
+export function CabinAmbientLight3D({
+  lengthScale = 1,
+  heightScale = 1,
+}: {
+  lengthScale?: number;
+  heightScale?: number;
+}) {
   const ambientLightOn = useConfiguratorStore((s) => s.ambientLightOn);
   const ambientLightColor = useConfiguratorStore((s) => s.ambientLightColor);
   const nightMode = useConfiguratorStore((s) => s.nightMode);
@@ -27,7 +33,6 @@ export function CabinAmbientLight3D({ lengthScale = 1 }: { lengthScale?: number 
     stripMat.color.set(ambientLightColor);
     stripMat.emissive.set(ambientLightColor);
     stripMat.emissiveIntensity = nightMode ? 3.2 : 1.5;
-    stripMat.needsUpdate = true;
   }, [ambientLightColor, nightMode, stripMat]);
 
   useEffect(() => {
@@ -36,12 +41,11 @@ export function CabinAmbientLight3D({ lengthScale = 1 }: { lengthScale?: number 
     };
   }, [stripMat]);
 
-  if (!ambientLightOn) return null;
-
-  const s = Math.max(0.85, Math.min(1.12, lengthScale));
+  const s = Math.max(0.82, Math.min(1.12, lengthScale));
+  const ys = Math.max(0.62, Math.min(1.08, heightScale));
 
   return (
-    <group name="cabin_ambient_light_3d" scale={[s, 1, s]}>
+    <group name="cabin_ambient_light_3d" scale={[s, ys, s]} visible={ambientLightOn}>
       {/* Dashboard Horizontal Ambient Light Blade */}
       <mesh position={[0, 0.84, 0.56]} material={stripMat}>
         <boxGeometry args={[1.18, 0.011, 0.016]} />
@@ -60,18 +64,18 @@ export function CabinAmbientLight3D({ lengthScale = 1 }: { lengthScale?: number 
       <mesh position={[-0.13, 0.56, 0.14]} material={stripMat}>
         <boxGeometry args={[0.01, 0.008, 0.72]} />
       </mesh>
-      {/* Soft Cabin Interior Illumination (Visible through cabin windows & Seat POVs, zero floor spill) */}
+      {/* Soft Cabin Interior Illumination — permanently mounted (intensity=0 when off -> zero WebGL shader stall!) */}
       <pointLight
         position={[0, 0.82, 0.15]}
         color={ambientLightColor}
-        intensity={nightMode ? 1.55 : 0.6}
+        intensity={ambientLightOn ? (nightMode ? 1.55 : 0.6) : 0}
         distance={1.65}
         decay={2}
       />
       <pointLight
         position={[0, 0.42, 0.42]}
         color={ambientLightColor}
-        intensity={nightMode ? 0.95 : 0.35}
+        intensity={ambientLightOn ? (nightMode ? 0.95 : 0.35) : 0}
         distance={1.15}
         decay={2}
       />

@@ -37,9 +37,32 @@ export type BmwCarId =
   | 'gtr-r34'
   | 'gtr-r35'
   | 'supra-mk4'
-  | 'rx7-fd';
+  | 'rx7-fd'
+  | 'evo9-mr'
+  | 'civic-fl5'
+  | 'tofas-sahin'
+  | 'vw-t5'
+  | 'vw-golf7'
+  | 'clio-13tce'
+  | 'lambo-svj'
+  | 'ferrari-488'
+  | 'ferrari-f40'
+  | 'bugatti-chiron'
+  | 'mustang-gt500';
 
-export type BrandId = 'bmw' | 'mercedes' | 'audi' | 'porsche' | 'jdm';
+export type BrandId =
+  | 'bmw'
+  | 'mercedes'
+  | 'audi'
+  | 'porsche'
+  | 'jdm'
+  | 'tofas'
+  | 'vw'
+  | 'renault'
+  | 'lambo'
+  | 'ferrari'
+  | 'bugatti'
+  | 'muscle';
 export type BmwSeriesGroup =
   | '3_4'
   | '5'
@@ -48,10 +71,13 @@ export type BmwSeriesGroup =
   | 'mb_amg'
   | 'audi_rs6'
   | 'porsche_911'
-  | 'jdm';
+  | 'jdm'
+  | 'tr_icons'
+  | 'super_hyper';
 export type BodyStyle = 'coupe' | 'sedan';
 export type EngineLayout =
   | 'i4'
+  | 'i4_t'
   | 'i6'
   | 'i6_tt'
   | 'v6_tt'
@@ -59,7 +85,9 @@ export type EngineLayout =
   | 'rotary'
   | 'v8_na'
   | 'v8_tt'
-  | 'v10';
+  | 'v10'
+  | 'v12'
+  | 'w16';
 export type HeadlightStyle =
   | 'quad_round'
   | 'e36_box'
@@ -1384,9 +1412,367 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     ),
     defaultDrlHex: '#ffe6b0',
   },
+  {
+    id: 'evo9-mr',
+    seriesGroup: 'jdm',
+    chassisCode: 'EVO IX',
+    shortLabel: 'Lancer Evo IX',
+    fullName: 'Mitsubishi Lancer Evolution IX MR',
+    year: 2006,
+    bodyStyle: 'sedan',
+    engineCode: '4G63T',
+    engineLabel: '4G63T 2.0L Turbo I4',
+    engineLayout: 'i4_t',
+    horsepower: 286,
+    redlineRpm: 7500,
+    lengthMeters: 4.49,
+    proportions: { scaleX: 0.94, scaleY: 0.97, scaleZ: 0.92 },
+    headlightStyle: 'e36_box',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'dtm_tall',
+    exhaustStyle: 'jdm_single',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.035,
+    modelCandidates: [{ url: './models/mitsubishi_evo9_mr.glb', name: 'mitsubishi_evo9_mr.glb' }],
+    paints: makePalette(
+      { oemName: 'Graphite Gray Pearl', hex: '#2a303a' },
+      { name: 'Kırmızı', oemName: 'Rally Red', hex: '#b61620' },
+      { name: 'Sarı', oemName: 'Lightning Yellow', hex: '#d8ad14' },
+      { oemName: 'Wicked White', hex: '#eff3f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'civic-fl5',
+    seriesGroup: 'jdm',
+    chassisCode: 'FL5',
+    shortLabel: 'Civic Type R',
+    fullName: 'Honda Civic Type R (FL5)',
+    year: 2023,
+    bodyStyle: 'sedan',
+    engineCode: 'K20C1',
+    engineLabel: 'K20C1 2.0L VTEC Turbo I4',
+    engineLayout: 'i4_t',
+    horsepower: 329,
+    redlineRpm: 7000,
+    lengthMeters: 4.59,
+    proportions: { scaleX: 0.96, scaleY: 0.94, scaleZ: 0.94 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'center_dual',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.04,
+    modelCandidates: [
+      { url: './models/honda_civic_type_r_fl5.glb', name: 'honda_civic_type_r_fl5.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Crystal Black Pearl', hex: '#0d1016' },
+      { name: 'Kırmızı', oemName: 'Rallye Red', hex: '#ba141e' },
+      { name: 'Mavi', oemName: 'Boost Blue Pearl', hex: '#146ec8' },
+      { oemName: 'Championship White', hex: '#f2f1e8' },
+    ),
+    defaultDrlHex: '#f0f7ff',
+  },
+
+  // ==================== TÜRKİYE EFSANELERİ (TOFAŞ, TRANSPORTER T5 & GOLF GTI) ====================
+  {
+    id: 'tofas-sahin',
+    seriesGroup: 'tr_icons',
+    chassisCode: 'SLX',
+    shortLabel: 'Tofaş Doğan SLX',
+    fullName: 'Tofaş Doğan SLX 1.6 i.e.',
+    year: 1998,
+    bodyStyle: 'sedan',
+    engineCode: '1581 OHC',
+    engineLabel: '1.6L i.e. 8V I4',
+    engineLayout: 'i4',
+    horsepower: 83,
+    redlineRpm: 6200,
+    lengthMeters: 4.32,
+    proportions: { scaleX: 0.9, scaleY: 0.98, scaleZ: 0.9 },
+    headlightStyle: 'e36_box',
+    grilleStyle: 'classic_narrow',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'jdm_single',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.015,
+    modelCandidates: [{ url: './models/tofas_dogan_slx.glb', name: 'tofas_dogan_slx.glb' }],
+    paints: makePalette(
+      { oemName: 'Onyx Siyah', hex: '#0d1016' },
+      { name: 'Bordo', oemName: 'Şarap Bordo (Tofaş)', hex: '#6c1020' },
+      { name: 'Lacivert', oemName: 'Gece Laciverti', hex: '#102858' },
+      { oemName: 'Tofaş Beyazı', hex: '#f0f3f7' },
+    ),
+    defaultDrlHex: '#ffd89a',
+  },
+  {
+    id: 'vw-t5',
+    seriesGroup: 'tr_icons',
+    chassisCode: 'T5.1',
+    shortLabel: 'Transporter T5',
+    fullName: 'Volkswagen Transporter T5 2.0 BiTDI',
+    year: 2012,
+    bodyStyle: 'sedan',
+    engineCode: 'CFCA 2.0 BiTDI',
+    engineLabel: '2.0L BiTDI Turbo I4',
+    engineLayout: 'i4_t',
+    horsepower: 180,
+    redlineRpm: 5000,
+    lengthMeters: 4.89,
+    proportions: { scaleX: 1.04, scaleY: 1.28, scaleZ: 1.0 },
+    headlightStyle: 'e36_box',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'twin_left',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.02,
+    modelCandidates: [{ url: './models/vw_transporter_t5.glb', name: 'vw_transporter_t5.glb' }],
+    paints: makePalette(
+      { oemName: 'Deep Black Pearl', hex: '#0d1016' },
+      { name: 'Kırmızı', oemName: 'Tornado Red', hex: '#a8151d' },
+      { name: 'Gümüş', oemName: 'Reflex Silver Metallic', hex: '#949eab' },
+      { oemName: 'Candy White', hex: '#f1f4f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'vw-golf7',
+    seriesGroup: 'tr_icons',
+    chassisCode: 'MK7',
+    shortLabel: 'Golf GTI Mk7',
+    fullName: 'Volkswagen Golf GTI Mk7 Performance',
+    year: 2015,
+    bodyStyle: 'coupe',
+    engineCode: 'EA888 Gen3',
+    engineLabel: 'EA888 2.0L TSI Turbo I4',
+    engineLayout: 'i4_t',
+    horsepower: 230,
+    redlineRpm: 6800,
+    lengthMeters: 4.27,
+    proportions: { scaleX: 0.94, scaleY: 0.98, scaleZ: 0.88 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'dual_oval',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.02,
+    modelCandidates: [{ url: './models/vw_golf7_gti.glb', name: 'vw_golf7_gti.glb' }],
+    paints: makePalette(
+      { oemName: 'Deep Black Pearl', hex: '#0d1016' },
+      { name: 'Kırmızı', oemName: 'Tornado Red', hex: '#b6151e' },
+      { name: 'Mavi', oemName: 'Night Blue Metallic', hex: '#143266' },
+      { oemName: 'Pure White', hex: '#f1f4f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'clio-13tce',
+    seriesGroup: 'tr_icons',
+    chassisCode: 'CLIO 5',
+    shortLabel: 'Clio 1.3 TCe',
+    fullName: 'Renault Clio V 1.3 TCe Touch',
+    year: 2020,
+    bodyStyle: 'sedan',
+    engineCode: 'H5Ht 1.3 TCe',
+    engineLabel: '1.3L TCe Turbo I4',
+    engineLayout: 'i4_t',
+    horsepower: 130,
+    redlineRpm: 6200,
+    lengthMeters: 4.05,
+    proportions: { scaleX: 0.92, scaleY: 0.98, scaleZ: 0.84 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'jdm_single',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.02,
+    modelCandidates: [{ url: './models/renault_clio5_13tce.glb', name: 'renault_clio5_13tce.glb' }],
+    paints: makePalette(
+      { oemName: 'Yıldız Siyahı', hex: '#0c0f15' },
+      { name: 'Kırmızı', oemName: 'Alev Kırmızısı (NNP)', hex: '#b81422' },
+      { name: 'Mavi', oemName: 'Demir Mavi (Iron Blue RQH)', hex: '#0d42c4' },
+      { oemName: 'Buzul Beyazı (369)', hex: '#f1f4f8' },
+    ),
+    defaultDrlHex: '#eef7ff',
+  },
+
+  // ==================== SÜPER, HYPERCAR & MUSCLE EFSANELERİ ====================
+  {
+    id: 'lambo-svj',
+    seriesGroup: 'super_hyper',
+    chassisCode: 'SVJ',
+    shortLabel: 'Aventador SVJ',
+    fullName: 'Lamborghini Aventador SVJ LP770-4',
+    year: 2019,
+    bodyStyle: 'coupe',
+    engineCode: 'L539 V12',
+    engineLabel: '6.5L NA V12',
+    engineLayout: 'v12',
+    horsepower: 770,
+    redlineRpm: 8500,
+    lengthMeters: 4.94,
+    proportions: { scaleX: 1.08, scaleY: 0.78, scaleZ: 1.02 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'center_dual',
+    hoodPowerdome: false,
+    carbonRoof: true,
+    fenderFlareBoost: 0.06,
+    modelCandidates: [
+      { url: './models/lambo_aventador_svj.glb', name: 'lambo_aventador_svj.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Nero Nemesis', hex: '#0c0f15' },
+      { name: 'Yeşil', oemName: 'Verde Alceo', hex: '#28a428' },
+      { name: 'Mavi', oemName: 'Blu Cepheus', hex: '#1246a8' },
+      { oemName: 'Bianco Isis', hex: '#f0f3f7' },
+    ),
+    defaultDrlHex: '#f2f8ff',
+  },
+  {
+    id: 'ferrari-488',
+    seriesGroup: 'super_hyper',
+    chassisCode: '488',
+    shortLabel: 'Ferrari 488 Pista',
+    fullName: 'Ferrari 488 Pista',
+    year: 2019,
+    bodyStyle: 'coupe',
+    engineCode: 'F154CD',
+    engineLabel: '3.9L Twin-Turbo V8',
+    engineLayout: 'v8_tt',
+    horsepower: 720,
+    redlineRpm: 8000,
+    lengthMeters: 4.61,
+    proportions: { scaleX: 1.04, scaleY: 0.82, scaleZ: 0.95 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'dual_oval',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.04,
+    modelCandidates: [{ url: './models/ferrari_488_pista.glb', name: 'ferrari_488_pista.glb' }],
+    paints: makePalette(
+      { oemName: 'Nero Daytona', hex: '#0d1016' },
+      { name: 'Kırmızı', oemName: 'Rosso Corsa', hex: '#c8101c' },
+      { name: 'Sarı', oemName: 'Giallo Modena', hex: '#e2b810' },
+      { oemName: 'Bianco Avus', hex: '#f1f4f7' },
+    ),
+    defaultDrlHex: '#f4f9ff',
+  },
+  {
+    id: 'ferrari-f40',
+    seriesGroup: 'super_hyper',
+    chassisCode: 'F40',
+    shortLabel: 'Ferrari F40',
+    fullName: 'Ferrari F40',
+    year: 1987,
+    bodyStyle: 'coupe',
+    engineCode: 'F120A',
+    engineLabel: '2.9L Twin-Turbo V8',
+    engineLayout: 'v8_tt',
+    horsepower: 478,
+    redlineRpm: 7750,
+    lengthMeters: 4.36,
+    proportions: { scaleX: 1.04, scaleY: 0.78, scaleZ: 0.9 },
+    headlightStyle: 'quad_round',
+    grilleStyle: 'classic_wide',
+    rearWingStyle: 'dtm_tall',
+    exhaustStyle: 'center_dual',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.05,
+    modelCandidates: [{ url: './models/ferrari_f40.glb', name: 'ferrari_f40.glb' }],
+    paints: makePalette(
+      { oemName: 'Nero Stellato', hex: '#0d1016' },
+      { name: 'Kırmızı', oemName: 'Rosso Corsa (1987)', hex: '#cc1018' },
+      { name: 'Sarı', oemName: 'Giallo Fly', hex: '#e4b814' },
+      { oemName: 'Bianco Fuji', hex: '#f0f3f7' },
+    ),
+    defaultDrlHex: '#ffe2a6',
+  },
+  {
+    id: 'bugatti-chiron',
+    seriesGroup: 'super_hyper',
+    chassisCode: 'W16',
+    shortLabel: 'Chiron Super Sport',
+    fullName: 'Bugatti Chiron Super Sport',
+    year: 2022,
+    bodyStyle: 'coupe',
+    engineCode: '8.0 W16',
+    engineLabel: '8.0L Quad-Turbo W16',
+    engineLayout: 'w16',
+    horsepower: 1600,
+    redlineRpm: 7100,
+    lengthMeters: 4.8,
+    proportions: { scaleX: 1.08, scaleY: 0.84, scaleZ: 0.99 },
+    headlightStyle: 'hex_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: false,
+    carbonRoof: true,
+    fenderFlareBoost: 0.06,
+    modelCandidates: [{ url: './models/bugatti_chiron_ss.glb', name: 'bugatti_chiron_ss.glb' }],
+    paints: makePalette(
+      { oemName: 'Nocturne Black', hex: '#0b0e14' },
+      { name: 'Kırmızı', oemName: 'Italian Red Carbon', hex: '#a8121c' },
+      { name: 'Mavi', oemName: 'French Racing Blue', hex: '#1452c4' },
+      { oemName: 'Glacier White Pearl', hex: '#f1f4f9' },
+    ),
+    defaultDrlHex: '#f0f8ff',
+  },
+  {
+    id: 'mustang-gt500',
+    seriesGroup: 'super_hyper',
+    chassisCode: 'GT500',
+    shortLabel: 'Shelby GT500',
+    fullName: 'Ford Mustang Shelby GT500',
+    year: 2020,
+    bodyStyle: 'coupe',
+    engineCode: 'Predator 5.2',
+    engineLabel: '5.2L Supercharged V8',
+    engineLayout: 'v8_tt',
+    horsepower: 760,
+    redlineRpm: 7500,
+    lengthMeters: 4.81,
+    proportions: { scaleX: 1.0, scaleY: 0.92, scaleZ: 0.99 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'gt_mid',
+    exhaustStyle: 'quad_m',
+    hoodPowerdome: true,
+    carbonRoof: false,
+    fenderFlareBoost: 0.05,
+    modelCandidates: [
+      { url: './models/mustang_shelby_gt500.glb', name: 'mustang_shelby_gt500.glb' },
+    ],
+    paints: makePalette(
+      { oemName: 'Shadow Black', hex: '#0c0f15' },
+      { name: 'Kırmızı', oemName: 'Rapid Red Metallic', hex: '#a81220' },
+      { name: 'Mavi', oemName: 'Ford Performance Blue', hex: '#1246a6' },
+      { oemName: 'Oxford White', hex: '#f0f3f7' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
 ] as const;
 
 export function getCarBrand(car: BmwCarSpec): BrandId {
+  if (car.id === 'tofas-sahin') return 'tofas';
+  if (car.id === 'vw-t5' || car.id === 'vw-golf7') return 'vw';
+  if (car.id === 'clio-13tce') return 'renault';
+  if (car.id === 'lambo-svj') return 'lambo';
+  if (car.id === 'ferrari-488' || car.id === 'ferrari-f40') return 'ferrari';
+  if (car.id === 'bugatti-chiron') return 'bugatti';
+  if (car.id === 'mustang-gt500') return 'muscle';
   if (car.seriesGroup === 'mb_e' || car.seriesGroup === 'mb_amg') return 'mercedes';
   if (car.seriesGroup === 'audi_rs6') return 'audi';
   if (car.seriesGroup === 'porsche_911') return 'porsche';
@@ -1411,11 +1797,14 @@ export function getCarExhaustTips(car: BmwCarSpec): ExhaustTipSpec[] {
   const lowY = car.id === 'g63-amg' ? 0.34 : 0.28;
 
   switch (car.exhaustStyle) {
-    case 'center_dual':
+    case 'center_dual': {
+      const cy = car.id === 'lambo-svj' ? 0.56 : car.id === 'ferrari-f40' ? 0.34 : 0.28;
+      const sx = car.id === 'lambo-svj' ? 0.145 : 0.082;
       return [
-        { position: [-0.082, 0.28, -halfLen + 0.08], direction: [0, 0, -1], scale: 1.02 },
-        { position: [0.082, 0.28, -halfLen + 0.08], direction: [0, 0, -1], scale: 1.02 },
+        { position: [-sx, cy, -halfLen + 0.08], direction: [0, 0, -1], scale: 1.08 },
+        { position: [sx, cy, -halfLen + 0.08], direction: [0, 0, -1], scale: 1.08 },
       ];
+    }
     case 'center_gtr':
       return [
         { position: [0, 0.28, -halfLen + 0.12], direction: [0, 0, -1], scale: 1.32 },
@@ -1434,10 +1823,20 @@ export function getCarExhaustTips(car: BmwCarSpec): ExhaustTipSpec[] {
         { position: [0.55, 0.27, rearZ], direction: [0, 0, -1], scale: 1.12 },
       ];
     case 'jdm_single':
-      // 1998 Stock Toyota Supra RZ & Skyline R34 GT-R authentic left-rear exhaust exit!
+      // 1998 Stock Toyota Supra RZ, Skyline R34 GT-R, & Tofaş Doğan SLX authentic single rear exhaust exit!
       if (car.id === 'supra-mk4') {
         return [
           { position: [0.53, 0.29, -halfLen + 0.1], direction: [0.06, 0.02, -1], scale: 1.22 },
+        ];
+      }
+      if (car.id === 'tofas-sahin') {
+        return [
+          { position: [-0.46, 0.24, -halfLen + 0.1], direction: [0, 0, -1], scale: 0.96 },
+        ];
+      }
+      if (car.id === 'clio-13tce') {
+        return [
+          { position: [-0.44, 0.24, -halfLen + 0.1], direction: [0, 0, -1], scale: 0.95 },
         ];
       }
       return [

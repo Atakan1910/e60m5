@@ -3,7 +3,7 @@ import { BMW_FLEET } from './bmwFleet';
 import { CAR_DRIVETRAINS, getCarDrivetrain } from './carDrivetrains';
 import { stepDrivingPhysics } from '../audio/v10EngineAudio';
 
-describe('Car Drivetrains — Authentic Transmissions, Gear Ratios & Top Speeds (37 Cars)', () => {
+describe('Car Drivetrains — Authentic Transmissions, Gear Ratios & Top Speeds (48 Cars)', () => {
   it('defines valid factory gear curves, top speeds, and 0-100 benchmarks for every single car in BMW_FLEET', () => {
     expect(Object.keys(CAR_DRIVETRAINS)).toHaveLength(BMW_FLEET.length);
 
@@ -12,10 +12,10 @@ describe('Car Drivetrains — Authentic Transmissions, Gear Ratios & Top Speeds 
       expect(dt.transmissionLabel.length).toBeGreaterThan(3);
       expect(dt.gearTopSpeeds.length).toBeGreaterThanOrEqual(4);
       expect(dt.gearTopSpeeds.length).toBeLessThanOrEqual(9);
-      expect(dt.topSpeedKmh).toBeGreaterThanOrEqual(235);
-      expect(dt.topSpeedKmh).toBeLessThanOrEqual(335);
-      expect(dt.zeroToHundredSec).toBeGreaterThanOrEqual(2.5);
-      expect(dt.zeroToHundredSec).toBeLessThanOrEqual(7.2);
+      expect(dt.topSpeedKmh).toBeGreaterThanOrEqual(160);
+      expect(dt.topSpeedKmh).toBeLessThanOrEqual(450);
+      expect(dt.zeroToHundredSec).toBeGreaterThanOrEqual(2.2);
+      expect(dt.zeroToHundredSec).toBeLessThanOrEqual(13.5);
 
       // Every gear's top speed must strictly increase
       for (let i = 1; i < dt.gearTopSpeeds.length; i++) {
@@ -58,5 +58,25 @@ describe('Car Drivetrains — Authentic Transmissions, Gear Ratios & Top Speeds 
     const e30 = runFullPull('e30-m3');
     expect(e30.maxGearSeen).toBe(5);
     expect(e30.finalSpeed).toBe(235);
+
+    const tofas = runFullPull('tofas-sahin');
+    expect(tofas.maxGearSeen).toBe(5);
+    expect(tofas.finalSpeed).toBe(165);
+
+    const t5 = runFullPull('vw-t5');
+    expect(t5.maxGearSeen).toBe(6);
+    expect(t5.finalSpeed).toBe(191);
+
+    const clio = runFullPull('clio-13tce');
+    expect(clio.maxGearSeen).toBeGreaterThanOrEqual(6);
+    expect(clio.finalSpeed).toBe(200);
+
+    const svj = runFullPull('lambo-svj');
+    expect(svj.maxGearSeen).toBe(7);
+    expect(svj.finalSpeed).toBe(350);
+
+    const chiron = runFullPull('bugatti-chiron');
+    expect(chiron.maxGearSeen).toBe(7);
+    expect(chiron.finalSpeed).toBe(440);
   });
 });

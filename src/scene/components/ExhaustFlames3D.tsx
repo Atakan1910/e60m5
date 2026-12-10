@@ -114,25 +114,37 @@ export function ExhaustFlames3D({ car }: ExhaustFlames3DProps) {
       return;
     }
 
-    // Trigger juicy multi-pop overrun burst when lifting off throttle at high RPM!
-    if (prevRevRef.current && !store.revving && store.rpm > car.redlineRpm * 0.48) {
-      manualBurstRef.current = 1.0;
-      v10Audio.triggerBackfire(1.1);
+    const stageScale =
+      store.tuningStage === 'stage3'
+        ? 1.52
+        : store.tuningStage === 'stage2'
+          ? 1.32
+          : store.tuningStage === 'stage1'
+            ? 1.14
+            : 1.0;
+    const varexScale = store.varexOpen ? 1.34 : 1.0;
+    const flameBoost = stageScale * varexScale;
+
+    // Trigger juicy multi-pop overrun burst when lifting off throttle at high RPM (hotter on VAREX & Stage 2/3!)
+    const liftThreshold = store.varexOpen || store.tuningStage !== 'stock' ? 0.34 : 0.48;
+    if (prevRevRef.current && !store.revving && store.rpm > car.redlineRpm * liftThreshold) {
+      manualBurstRef.current = Math.min(1.35, 1.0 * Math.sqrt(flameBoost));
+      v10Audio.triggerBackfire(1.1 * Math.sqrt(flameBoost));
     }
     prevRevRef.current = store.revving;
 
     // Also fire crackling bursts near rev limiter while holding Gaz Ver
     const rpmRatio = store.rpm / Math.max(car.redlineRpm, 1);
-    if (store.revving && rpmRatio > 0.87) {
+    if (store.revving && rpmRatio > (store.varexOpen ? 0.8 : 0.87)) {
       const limFlicker = Math.sin(state.clock.elapsedTime * 54) * 0.5 + 0.5;
-      if (limFlicker > 0.65) {
-        manualBurstRef.current = Math.max(manualBurstRef.current, 0.92);
+      if (limFlicker > 0.58) {
+        manualBurstRef.current = Math.max(manualBurstRef.current, 0.96 * Math.sqrt(flameBoost));
       }
     }
 
-    manualBurstRef.current = Math.max(0, manualBurstRef.current - dt * 3.8);
-    const audioFlame = v10Audio.getFlameIntensity();
-    const targetFlame = Math.min(1.15, Math.max(audioFlame, manualBurstRef.current));
+    manualBurstRef.current = Math.max(0, manualBurstRef.current - dt * 3.6);
+    const audioFlame = v10Audio.getFlameIntensity() * Math.sqrt(flameBoost);
+    const targetFlame = Math.min(1.45, Math.max(audioFlame, manualBurstRef.current));
     smoothedIntensityRef.current = THREE.MathUtils.lerp(
       smoothedIntensityRef.current,
       targetFlame,
@@ -143,8 +155,8 @@ export function ExhaustFlames3D({ car }: ExhaustFlames3DProps) {
     const t = state.clock.elapsedTime;
     const visible = flame > 0.04;
 
-    resources.outerMat.opacity = Math.min(0.92, flame * 0.9);
-    resources.innerMat.opacity = Math.min(0.95, flame * 1.05);
+    resources.outerMat.opacity = Math.min(0.95, flame * 0.88);
+    resources.innerMat.opacity = Math.min(0.98, flame * 1.02);
     resources.coreMat.opacity = Math.min(1.0, flame * 1.1);
 
     for (let i = 0; i < tipTransforms.length; i++) {
@@ -155,8 +167,12 @@ export function ExhaustFlames3D({ car }: ExhaustFlames3DProps) {
 
       const phase = t * 48 + i * 2.13;
       const flutter = 0.78 + 0.34 * Math.sin(phase) + 0.14 * Math.cos(phase * 1.7);
-      const lenScale = (0.45 + flame * 1.15) * flutter * tipTransforms[i].scale;
-      const radScale = (0.65 + flame * 0.55) * tipTransforms[i].scale;
+      const lenScale =
+        (0.45 + flame * 1.12) *
+        flutter *
+        tipTransforms[i].scale *
+        Math.min(1.45, Math.sqrt(flameBoost));
+      const radScale = (0.65 + flame * 0.5) * tipTransforms[i].scale;
 
       const outer = outerRefs.current[i];
       const inner = innerRefs.current[i];
@@ -179,15 +195,13 @@ export function ExhaustFlames3D({ car }: ExhaustFlames3DProps) {
     }
   });
 
-  if (!exhaustFlamesOn) return null;
-
   const isSideExit = car.exhaustStyle === 'side_dual';
   const lightPos: [number, number, number] = isSideExit
     ? [0, 0.34, -0.64]
     : [0, 0.32, -(car.lengthMeters * 0.5) - 0.35];
 
   return (
-    <group name="exhaust_flames_3d">
+    <group name="exhaust_flames_3d" visible={exhaustFlamesOn}>
       {tipTransforms.map((tip, idx) => (
         <group
           key={idx}

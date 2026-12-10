@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useGLTF } from '@react-three/drei';
 import {
   Activity,
   Armchair,
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
+  Bell,
   Building2,
   Camera,
   CarFront,
@@ -13,6 +15,7 @@ import {
   CloudRain,
   Disc,
   DoorOpen,
+  Download,
   Flame,
   Gauge,
   Lamp,
@@ -27,10 +30,13 @@ import {
   Sparkles,
   Sun,
   TriangleAlert,
+  Trophy,
   Upload,
   Volume2,
   Warehouse,
+  Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BMW_FLEET,
@@ -40,6 +46,12 @@ import {
   type BmwSeriesGroup,
 } from '../config/bmwFleet';
 import { getCarDrivetrain } from '../config/carDrivetrains';
+import {
+  PAINT_FINISH_OPTIONS,
+  TUNING_STAGES,
+  WINDOW_TINT_OPTIONS,
+  computeTunedPerformance,
+} from '../config/tuningConfig';
 import {
   ANGEL_EYE_PRESETS,
   CAMERA_PRESETS,
@@ -60,9 +72,306 @@ import {
   getAngelEyesEffectLabel,
 } from '../scene/angelEyesEffects';
 import { v10Audio } from '../audio/v10EngineAudio';
+import { requestGlbPreload } from '../scene/carResourceCache';
 import { BrandGaugeCluster } from './BrandGaugeCluster';
 
-const SERIES_TABS: { id: BmwSeriesGroup; label: string }[] = [
+/** Isolated 20-Hz telemetry badge so StudioOverlay (1,500+ lines) NEVER re-renders on RPM/speed ticks! */
+const LiveDriveStatusPill = memo(function LiveDriveStatusPill() {
+  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const speedKmh = useConfiguratorStore((s) => s.speedKmh);
+  const gear = useConfiguratorStore((s) => s.gear);
+  if (drivingMode === 'static') return null;
+  return (
+    <span className="status-mini-pill live-drive">
+      {drivingMode === 'dyno' ? 'DYNO' : 'OTOYOL'} · {speedKmh} KM/H · {gear > 0 ? `V${gear}` : 'N'}
+    </span>
+  );
+});
+
+/** Isolated Highway MAKAS Combo Score, Record & Floating Near-Miss Toast */
+const MakasHudOverlay = memo(function MakasHudOverlay() {
+  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const crashed = useConfiguratorStore((s) => s.crashed);
+  const photoMode = useConfiguratorStore((s) => s.photoMode);
+  const makasScore = useConfiguratorStore((s) => s.makasScore);
+  const makasCombo = useConfiguratorStore((s) => s.makasCombo);
+  const bestMakasScore = useConfiguratorStore((s) => s.bestMakasScore);
+  const makasToast = useConfiguratorStore((s) => s.makasToast);
+  const [visibleToastId, setVisibleToastId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!makasToast) return;
+    setVisibleToastId(makasToast.id);
+    const timer = window.setTimeout(() => {
+      setVisibleToastId((cur) => (cur === makasToast.id ? null : cur));
+    }, 1750);
+    return () => window.clearTimeout(timer);
+  }, [makasToast]);
+
+  if (drivingMode !== 'highway' || crashed || photoMode) return null;
+
+  return (
+    <div className="makas-hud-dock" aria-live="polite">
+      <div className="makas-score-bar">
+        <div className="makas-stat">
+          <span className="makas-stat-label">MAKAS SKOR</span>
+          <span className="makas-stat-val">{TR_INT_FMT.format(makasScore)}</span>
+        </div>
+        {makasCombo > 0 && (
+          <span className="makas-combo-pill">x{makasCombo} KOMBO</span>
+        )}
+        <div className="makas-stat">
+          <span className="makas-stat-label">
+            <Trophy size={10} style={{ marginRight: 3, verticalAlign: 'middle' }} />
+            REKOR
+          </span>
+          <span className="makas-stat-val record">{TR_INT_FMT.format(bestMakasScore)}</span>
+        </div>
+      </div>
+
+      {makasToast && visibleToastId === makasToast.id && (
+        <div key={makasToast.id} className="makas-toast">
+          <span className="makas-toast-title">MAKAS x{makasToast.combo}!</span>
+          <span className="makas-toast-pts">+{makasToast.points}</span>
+          <span className="makas-toast-sub">{makasToast.label}</span>
+        </div>
+      )}
+    </div>
+  );
+});
+
+const TR_INT_FMT = new Intl.NumberFormat('tr-TR');
+
+/** Isolated 20-Hz RPM readout & progress bar inside the engine audio card */
+const EngineRpmBar = memo(function EngineRpmBar({ redlineRpm }: { redlineRpm: number }) {
+  const rpm = useConfiguratorStore((s) => s.rpm);
+  const rpmPercent = Math.min(100, (rpm / Math.max(redlineRpm, 1)) * 100);
+  return (
+    <>
+      <div className="rpm-readout">
+        <span className="rpm-value">{TR_INT_FMT.format(rpm)} RPM</span>
+        <span className="rpm-max">MAX {TR_INT_FMT.format(redlineRpm)}</span>
+      </div>
+      <div className="rpm-bar-track" aria-hidden="true">
+        <div className="rpm-bar-fill" style={{ width: `${rpmPercent}%` }} />
+      </div>
+    </>
+  );
+});
+
+/** Isolated engine Start / Gas / Brake buttons so pressing W or S never re-renders the entire panel! */
+const EnginePedalControls = memo(function EnginePedalControls({
+  engineCode,
+  onEngineToggle,
+}: {
+  engineCode: string;
+  onEngineToggle: () => void;
+}) {
+  const engineRunning = useConfiguratorStore((s) => s.engineRunning);
+  const revving = useConfiguratorStore((s) => s.revving);
+  const braking = useConfiguratorStore((s) => s.braking);
+  const setRevving = useConfiguratorStore((s) => s.setRevving);
+  const setBraking = useConfiguratorStore((s) => s.setBraking);
+
+  return (
+    <>
+      <div className="engine-btn-row">
+        <button
+          type="button"
+          className={`btn-start ${engineRunning ? 'running' : ''}`}
+          onClick={onEngineToggle}
+        >
+          <Power size={15} />
+          <span>{engineRunning ? 'Stop' : `Start ${engineCode}`}</span>
+        </button>
+        <button
+          type="button"
+          className={`btn-rev ${revving ? 'revving' : ''}`}
+          disabled={!engineRunning}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            setRevving(true);
+          }}
+          onPointerUp={(e) => {
+            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            setRevving(false);
+          }}
+          onLostPointerCapture={() => setRevving(false)}
+          onPointerCancel={() => setRevving(false)}
+          title="Basılı tut veya W / Space tuşuna bas"
+        >
+          <Flame size={15} />
+          <span>Gaz Ver</span>
+        </button>
+      </div>
+
+      <button
+        type="button"
+        className={`btn-brake ${braking ? 'braking' : ''}`}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setBraking(true);
+        }}
+        onPointerUp={(e) => {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+          setBraking(false);
+        }}
+        onLostPointerCapture={() => setBraking(false)}
+        onPointerCancel={() => setBraking(false)}
+        title="Basılı tut veya S / Aşağı Ok tuşuna bas (tüm araçlarda fren & stop lambaları)"
+      >
+        <Disc size={15} />
+        <span>Fren (S)</span>
+      </button>
+    </>
+  );
+});
+
+/** Isolated Highway & Dyno floating controls dock so rapid A/D/W/S inputs never re-render StudioOverlay! */
+const HighwayDriveDock = memo(function HighwayDriveDock({
+  onSelektor,
+  onHorn,
+}: {
+  onSelektor: () => void;
+  onHorn: () => void;
+}) {
+  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const crashed = useConfiguratorStore((s) => s.crashed);
+  const engineRunning = useConfiguratorStore((s) => s.engineRunning);
+  const revving = useConfiguratorStore((s) => s.revving);
+  const braking = useConfiguratorStore((s) => s.braking);
+  const steerDir = useConfiguratorStore((s) => s.steerDir);
+  const setRevving = useConfiguratorStore((s) => s.setRevving);
+  const setBraking = useConfiguratorStore((s) => s.setBraking);
+  const setSteerDir = useConfiguratorStore((s) => s.setSteerDir);
+
+  if (drivingMode === 'static' || crashed) return null;
+
+  return (
+    <div
+      className="drive-controls-dock"
+      role="group"
+      aria-label="Sürüş kontrolleri: direksiyon, fren ve gaz"
+    >
+      {drivingMode === 'highway' && (
+        <button
+          type="button"
+          className={`drive-ctrl-btn ${steerDir === 1 ? 'active' : ''}`}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            setSteerDir(1);
+          }}
+          onPointerUp={(e) => {
+            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            setSteerDir(0);
+          }}
+          onLostPointerCapture={() => setSteerDir(0)}
+          onPointerCancel={() => setSteerDir(0)}
+          title="Sola Dön (A veya Sol Ok)"
+        >
+          <ArrowLeft size={15} />
+          <span>Sol</span>
+          <kbd>A</kbd>
+        </button>
+      )}
+      <button
+        type="button"
+        className={`drive-ctrl-btn drive-brake-btn ${braking ? 'active' : ''}`}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setBraking(true);
+        }}
+        onPointerUp={(e) => {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+          setBraking(false);
+        }}
+        onLostPointerCapture={() => setBraking(false)}
+        onPointerCancel={() => setBraking(false)}
+        title="Fren (S veya Aşağı Ok)"
+      >
+        <Disc size={15} />
+        <span>Fren</span>
+        <kbd>S</kbd>
+      </button>
+      <button
+        type="button"
+        className={`drive-ctrl-btn drive-gas-btn ${revving && !braking ? 'active' : ''}`}
+        disabled={!engineRunning}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setRevving(true);
+        }}
+        onPointerUp={(e) => {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+          setRevving(false);
+        }}
+        onLostPointerCapture={() => setRevving(false)}
+        onPointerCancel={() => setRevving(false)}
+        title="Gaz Ver (W, Yukarı Ok veya Space)"
+      >
+        <Flame size={15} />
+        <span>Gaz</span>
+        <kbd>W</kbd>
+      </button>
+      {drivingMode === 'highway' && (
+        <>
+          <button
+            type="button"
+            className="drive-ctrl-btn drive-selektor-btn"
+            onClick={onSelektor}
+            title="Selektör Çak (F) — Öndeki araca yol verdir!"
+          >
+            <Sparkles size={14} />
+            <span>Selektör</span>
+            <kbd>F</kbd>
+          </button>
+          <button
+            type="button"
+            className="drive-ctrl-btn"
+            onClick={onHorn}
+            title="Korna Çal (H)"
+          >
+            <Bell size={14} />
+            <kbd>H</kbd>
+          </button>
+          <button
+            type="button"
+            className={`drive-ctrl-btn ${steerDir === -1 ? 'active' : ''}`}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              setSteerDir(-1);
+            }}
+            onPointerUp={(e) => {
+              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+              setSteerDir(0);
+            }}
+            onLostPointerCapture={() => setSteerDir(0)}
+            onPointerCancel={() => setSteerDir(0)}
+            title="Sağa Dön (D veya Sağ Ok)"
+          >
+            <span>Sağ</span>
+            <kbd>D</kbd>
+            <ArrowRight size={15} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+});
+
+const SERIES_TABS: { id: BmwSeriesGroup; label: string; wide?: boolean }[] = [
   { id: '3_4', label: 'M3 (6)' },
   { id: '5', label: 'M5 (4)' },
   { id: 'bmw_csl', label: 'M Coupe (4)' },
@@ -70,7 +379,9 @@ const SERIES_TABS: { id: BmwSeriesGroup; label: string }[] = [
   { id: 'mb_amg', label: 'AMG (4)' },
   { id: 'audi_rs6', label: 'RS6 (4)' },
   { id: 'porsche_911', label: '911 (5)' },
-  { id: 'jdm', label: 'JDM (4)' },
+  { id: 'jdm', label: 'JDM (6)' },
+  { id: 'tr_icons', label: 'TR Efsane (4)' },
+  { id: 'super_hyper', label: 'Süper & Muscle (5)', wide: true },
 ];
 
 const VENUE_OPTIONS: { id: VenueId; label: string }[] = [
@@ -95,7 +406,13 @@ export function StudioOverlay() {
 
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const paintId = useConfiguratorStore((s) => s.paintId);
+  const paintFinish = useConfiguratorStore((s) => s.paintFinish);
+  const customPaintHex = useConfiguratorStore((s) => s.customPaintHex);
+  const windowTint = useConfiguratorStore((s) => s.windowTint);
   const wheelId = useConfiguratorStore((s) => s.wheelId);
+  const tuningStage = useConfiguratorStore((s) => s.tuningStage);
+  const varexOpen = useConfiguratorStore((s) => s.varexOpen);
+  const photoMode = useConfiguratorStore((s) => s.photoMode);
   const nightMode = useConfiguratorStore((s) => s.nightMode);
   const qualityMode = useConfiguratorStore((s) => s.qualityMode);
   const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
@@ -109,8 +426,6 @@ export function StudioOverlay() {
   const venueId = useConfiguratorStore((s) => s.venueId);
   const weatherMode = useConfiguratorStore((s) => s.weatherMode);
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
-  const speedKmh = useConfiguratorStore((s) => s.speedKmh);
-  const gear = useConfiguratorStore((s) => s.gear);
   const crashed = useConfiguratorStore((s) => s.crashed);
   const crashInfo = useConfiguratorStore((s) => s.crashInfo);
   const exhaustFlamesOn = useConfiguratorStore((s) => s.exhaustFlamesOn);
@@ -122,10 +437,6 @@ export function StudioOverlay() {
   const seatedSeat = useConfiguratorStore((s) => s.seatedSeat);
   const showroomTour = useConfiguratorStore((s) => s.showroomTour);
   const engineRunning = useConfiguratorStore((s) => s.engineRunning);
-  const revving = useConfiguratorStore((s) => s.revving);
-  const braking = useConfiguratorStore((s) => s.braking);
-  const steerDir = useConfiguratorStore((s) => s.steerDir);
-  const rpm = useConfiguratorStore((s) => s.rpm);
   const volume = useConfiguratorStore((s) => s.volume);
   const customAudioName = useConfiguratorStore((s) => s.customAudioName);
   const glbName = useConfiguratorStore((s) => s.glbName);
@@ -134,7 +445,15 @@ export function StudioOverlay() {
 
   const selectCar = useConfiguratorStore((s) => s.selectCar);
   const setPaintId = useConfiguratorStore((s) => s.setPaintId);
+  const setPaintFinish = useConfiguratorStore((s) => s.setPaintFinish);
+  const setCustomPaintHex = useConfiguratorStore((s) => s.setCustomPaintHex);
+  const setWindowTint = useConfiguratorStore((s) => s.setWindowTint);
   const setWheelId = useConfiguratorStore((s) => s.setWheelId);
+  const setTuningStage = useConfiguratorStore((s) => s.setTuningStage);
+  const toggleVarex = useConfiguratorStore((s) => s.toggleVarex);
+  const triggerSelektorFlash = useConfiguratorStore((s) => s.triggerSelektorFlash);
+  const togglePhotoMode = useConfiguratorStore((s) => s.togglePhotoMode);
+  const setPhotoMode = useConfiguratorStore((s) => s.setPhotoMode);
   const toggleNightMode = useConfiguratorStore((s) => s.toggleNightMode);
   const setQualityMode = useConfiguratorStore((s) => s.setQualityMode);
   const setRideHeightMm = useConfiguratorStore((s) => s.setRideHeightMm);
@@ -204,13 +523,20 @@ export function StudioOverlay() {
 
   const activeCar = getCarById(activeCarId);
   const activeDrivetrain = getCarDrivetrain(activeCar.id);
+  const tunedPerf = useMemo(
+    () => computeTunedPerformance(activeCar, activeDrivetrain, tuningStage),
+    [activeCar, activeDrivetrain, tuningStage],
+  );
   const activeBrand = getCarBrand(activeCar);
   const [seriesTab, setSeriesTab] = useState<BmwSeriesGroup>(activeCar.seriesGroup);
   const activePaint = getCarPaintById(activeCar, paintId);
   const anyDoorOpen = areAnyDoorsOpen(doors);
-  const rpmPercent = Math.min(100, (rpm / activeCar.redlineRpm) * 100);
   const isCoupe = activeCar.bodyStyle === 'coupe';
   const fleetInSeries = BMW_FLEET.filter((c) => c.seriesGroup === seriesTab);
+
+  const preloadByUrl = (url: string | undefined) => {
+    if (url) requestGlbPreload(url, (u) => useGLTF.preload(u));
+  };
 
   // Keep series tab aligned when cycling cars via arrows
   useEffect(() => {
@@ -269,6 +595,18 @@ export function StudioOverlay() {
       if (document.activeElement?.tagName === 'INPUT') return;
       const st = useConfiguratorStore.getState();
 
+      // Photo Mode (P to toggle, Escape to exit)
+      if (e.code === 'KeyP' && !e.repeat) {
+        e.preventDefault();
+        st.togglePhotoMode();
+        return;
+      }
+      if (e.code === 'Escape' && st.photoMode) {
+        e.preventDefault();
+        st.setPhotoMode(false);
+        return;
+      }
+
       // Quick restart shortcut (R or Enter) on highway crash screen
       if (st.crashed && st.drivingMode === 'highway') {
         if (e.code === 'KeyR' || e.code === 'Enter') {
@@ -279,6 +617,28 @@ export function StudioOverlay() {
           v10Audio.start();
         }
         return;
+      }
+
+      // VAREX Exhaust Valve Toggle (V), Selektör High-Beam Flash (F), Car Horn (H)
+      if (!e.repeat) {
+        if (e.code === 'KeyV') {
+          e.preventDefault();
+          const nextVarex = !st.varexOpen;
+          st.toggleVarex();
+          v10Audio.setVarexOpen(nextVarex, true);
+          return;
+        }
+        if (e.code === 'KeyF') {
+          e.preventDefault();
+          st.triggerSelektorFlash();
+          return;
+        }
+        if (e.code === 'KeyH') {
+          e.preventDefault();
+          v10Audio.setVolume(st.volume);
+          v10Audio.playHorn(getCarBrand(getCarById(st.activeCarId)));
+          return;
+        }
       }
 
       if (!isDrivingKey(e.code)) return;
@@ -367,6 +727,29 @@ export function StudioOverlay() {
     v10Audio.start();
   };
 
+  const handleVarexToggle = () => {
+    const next = !varexOpen;
+    toggleVarex();
+    v10Audio.setVarexOpen(next, true);
+  };
+
+  const handleHornPress = () => {
+    v10Audio.setVolume(volume);
+    v10Audio.playHorn(activeBrand);
+  };
+
+  const handlePhotoDownload = () => {
+    const capture = (window as unknown as { __captureStudioPng?: () => string }).__captureStudioPng;
+    if (!capture) return;
+    const dataUrl = capture();
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `performans-garaji-${activeCar.id}-${tuningStage}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   const handleExhaustPopBurst = () => {
     if (!exhaustFlamesOn) {
       toggleExhaustFlames();
@@ -376,11 +759,14 @@ export function StudioOverlay() {
       v10Audio.start();
       setEngineRunning(true);
     }
-    v10Audio.triggerBackfire(1.0);
+    v10Audio.triggerBackfire(varexOpen ? 1.35 : 1.0);
     setRevving(true);
     window.setTimeout(() => {
       setRevving(false);
-      v10Audio.triggerBackfire(0.95);
+      v10Audio.triggerBackfire(varexOpen ? 1.3 : 0.95);
+      if (tunedPerf.hasTurboBov) {
+        v10Audio.triggerTurboFlutter(tuningStage === 'stage3' ? 1.3 : 1.0);
+      }
     }, 340);
   };
 
@@ -401,6 +787,37 @@ export function StudioOverlay() {
         return <Camera size={12} />;
     }
   };
+
+  if (photoMode) {
+    return (
+      <div className="photo-mode-toolbar" role="toolbar" aria-label="Fotoğraf Modu Kontrolleri">
+        <span className="photo-mode-badge">
+          <Camera size={14} />
+          <span>{activeCar.shortLabel}</span>
+          {tuningStage !== 'stock' && <strong className="photo-stage-tag">{tunedPerf.stageTag}</strong>}
+        </span>
+        <button
+          type="button"
+          className="photo-action-btn primary"
+          onClick={handlePhotoDownload}
+          title="3D sahneyi yüksek çözünürlüklü PNG olarak indir"
+        >
+          <Download size={14} />
+          <span>PNG İndir</span>
+        </button>
+        <button
+          type="button"
+          className="photo-action-btn"
+          onClick={() => setPhotoMode(false)}
+          title="Fotoğraf modundan çık (P veya ESC)"
+        >
+          <X size={14} />
+          <span>Çık</span>
+          <kbd>P</kbd>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -439,18 +856,30 @@ export function StudioOverlay() {
           </div>
         </div>
         <div className="studio-spec-line">
-          {activeCar.year} · {activeCar.engineLabel} · {activeCar.horsepower} HP ·{' '}
-          {activeDrivetrain.transmissionLabel} · {activeDrivetrain.topSpeedKmh} km/h
+          {activeCar.year} · {activeCar.engineLabel} · {tunedPerf.horsepower} HP ({tunedPerf.torqueNm} Nm) ·{' '}
+          {tunedPerf.drivetrain.transmissionLabel} · {tunedPerf.drivetrain.topSpeedKmh} km/h
         </div>
         <div className="studio-status-pills">
           <span className="status-mini-pill">{venueLabel}</span>
-          {drivingMode !== 'static' && (
-            <span className="status-mini-pill live-drive">
-              {drivingMode === 'dyno' ? 'DYNO' : 'OTOYOL'} · {speedKmh} KM/H · {gear > 0 ? `V${gear}` : 'N'}
-            </span>
+          {tuningStage !== 'stock' && (
+            <span className="status-mini-pill stage-pill">{tunedPerf.stageTag}</span>
           )}
+          {varexOpen && <span className="status-mini-pill varex-pill">VAREX AÇIK</span>}
+          <LiveDriveStatusPill />
+          <button
+            type="button"
+            className="status-mini-pill photo-pill-btn"
+            onClick={togglePhotoMode}
+            title="Fotoğraf Modu (P) — Arayüzü gizle ve PNG indir"
+          >
+            <Camera size={11} style={{ marginRight: 4 }} />
+            <span>Fotoğraf (P)</span>
+          </button>
         </div>
       </header>
+
+      {/* Highway MAKAS Near-Miss Score, Record & Combo Toast */}
+      <MakasHudOverlay />
 
       {/* Mobile Panel Toggle */}
       <button
@@ -474,7 +903,7 @@ export function StudioOverlay() {
           <div className="section-header">
             <span className="section-title">
               <CarFront size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-              Performans Garajı (37)
+              Performans Garajı ({BMW_FLEET.length})
             </span>
             <span className="section-meta">{activeCar.fullName}</span>
           </div>
@@ -485,7 +914,9 @@ export function StudioOverlay() {
                 type="button"
                 role="tab"
                 aria-selected={seriesTab === tab.id}
-                className={`studio-chip series-tab-btn ${seriesTab === tab.id ? 'active' : ''}`}
+                className={`studio-chip series-tab-btn ${tab.wide ? 'series-tab-wide' : ''} ${
+                  seriesTab === tab.id ? 'active' : ''
+                }`}
                 onClick={() => setSeriesTab(tab.id)}
               >
                 {tab.label}
@@ -502,6 +933,8 @@ export function StudioOverlay() {
                   role="option"
                   aria-selected={selected}
                   className={`garage-car-btn ${selected ? 'active' : ''}`}
+                  onPointerEnter={() => preloadByUrl(car.modelCandidates[0]?.url)}
+                  onFocus={() => preloadByUrl(car.modelCandidates[0]?.url)}
                   onClick={() => selectCar(car.id)}
                   title={`${car.year} ${car.fullName} — ${car.engineLabel} (${car.horsepower} HP)`}
                 >
@@ -590,15 +1023,71 @@ export function StudioOverlay() {
           </div>
         </section>
 
-        {/* 1. Paint Selection (Car-Specific OEM Factory Palette) */}
+        {/* 0C. Stage 1/2/3 Chip Tuning & VAREX Valved Exhaust */}
         <section className="panel-section">
           <div className="section-header">
-            <span className="section-title">Boya Rengi</span>
-            <span className="section-meta">{activePaint.name}</span>
+            <span className="section-title">
+              <Zap size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+              Stage Yazılım &amp; VAREX
+            </span>
+            <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
+              {tunedPerf.horsepower} HP · {tunedPerf.drivetrain.topSpeedKmh} km/h
+            </span>
+          </div>
+          <div className="chip-grid-4" role="radiogroup" aria-label="Motor Stage Tuning Yazılımı">
+            {TUNING_STAGES.map((stg) => (
+              <button
+                key={stg.id}
+                type="button"
+                role="radio"
+                aria-checked={tuningStage === stg.id}
+                className={`studio-chip stage-chip ${tuningStage === stg.id ? 'active' : ''} stage-${stg.id}`}
+                onClick={() => setTuningStage(stg.id)}
+                title={stg.description}
+              >
+                {stg.shortLabel}
+              </button>
+            ))}
+          </div>
+          <div className="tuning-stats-strip">
+            <span>
+              <strong>{tunedPerf.horsepower}</strong> HP
+              {tunedPerf.horsepower > activeCar.horsepower && (
+                <em className="tuning-delta">+{tunedPerf.horsepower - activeCar.horsepower}</em>
+              )}
+            </span>
+            <span>
+              <strong>{tunedPerf.torqueNm}</strong> Nm
+            </span>
+            <span>
+              0-100: <strong>{tunedPerf.drivetrain.zeroToHundredSec}s</strong>
+            </span>
+            {tunedPerf.hasTurboBov && <span className="bov-badge">BOV ÇUF</span>}
+          </div>
+          <button
+            type="button"
+            className={`varex-toggle-btn ${varexOpen ? 'open' : ''}`}
+            onClick={handleVarexToggle}
+            aria-pressed={varexOpen}
+            title="VAREX Vanalı Egzoz (V tuşu) — Açıkken düz boru sesi ve sert alev patlamaları!"
+          >
+            <Wind size={15} />
+            <span>{varexOpen ? 'VAREX EGZOZ AÇIK (DÜZ BORU)' : 'VAREX Egzoz Kapalı (V)'}</span>
+            <kbd>V</kbd>
+          </button>
+        </section>
+
+        {/* 1. Paint Selection (OEM Palette + Finish + Custom Color Picker + Window Tint) */}
+        <section className="panel-section">
+          <div className="section-header">
+            <span className="section-title">Boya, Kaplama &amp; Cam Filmi</span>
+            <span className="section-meta">
+              {customPaintHex ? customPaintHex.toUpperCase() : activePaint.name}
+            </span>
           </div>
           <div className="paint-grid" role="radiogroup" aria-label="Araç boya rengi">
             {activeCar.paints.map((p) => {
-              const isSelected = p.id === paintId;
+              const isSelected = !customPaintHex && p.id === paintId;
               return (
                 <button
                   key={p.id}
@@ -617,6 +1106,49 @@ export function StudioOverlay() {
                 </button>
               );
             })}
+          </div>
+          <div className="paint-custom-row">
+            <span className="paint-sub-label">Boya Kaplama</span>
+            <label className="paint-color-pill" title="Serbest özel boya rengi seç">
+              <input
+                type="color"
+                value={customPaintHex ?? activePaint.hex}
+                aria-label="Serbest araç boya rengi seç"
+                onChange={(e) => setCustomPaintHex(e.target.value)}
+              />
+              <span>Özel Renk</span>
+            </label>
+          </div>
+          <div className="chip-grid-4" role="radiogroup" aria-label="Boya yüzey kaplaması">
+            {PAINT_FINISH_OPTIONS.map((fin) => (
+              <button
+                key={fin.id}
+                type="button"
+                role="radio"
+                aria-checked={paintFinish === fin.id}
+                className={`studio-chip ${paintFinish === fin.id ? 'active' : ''}`}
+                onClick={() => setPaintFinish(fin.id)}
+              >
+                {fin.label}
+              </button>
+            ))}
+          </div>
+          <div className="paint-custom-row" style={{ marginTop: 4 }}>
+            <span className="paint-sub-label">Cam Filmi</span>
+          </div>
+          <div className="chip-grid-4" role="radiogroup" aria-label="Cam filmi koyuluğu">
+            {WINDOW_TINT_OPTIONS.map((tint) => (
+              <button
+                key={tint.id}
+                type="button"
+                role="radio"
+                aria-checked={windowTint === tint.id}
+                className={`studio-chip ${windowTint === tint.id ? 'active' : ''}`}
+                onClick={() => setWindowTint(tint.id)}
+              >
+                {tint.label}
+              </button>
+            ))}
           </div>
         </section>
 
@@ -976,66 +1508,33 @@ export function StudioOverlay() {
           </div>
 
           <div className="engine-card">
-            <div className="rpm-readout">
-              <span className="rpm-value">{rpm.toLocaleString('tr-TR')} RPM</span>
-              <span className="rpm-max">MAX {activeCar.redlineRpm.toLocaleString('tr-TR')}</span>
-            </div>
-            <div className="rpm-bar-track" aria-hidden="true">
-              <div className="rpm-bar-fill" style={{ width: `${rpmPercent}%` }} />
-            </div>
+            <EngineRpmBar redlineRpm={activeCar.redlineRpm} />
 
-            <div className="engine-btn-row">
+            <EnginePedalControls
+              engineCode={activeCar.engineCode}
+              onEngineToggle={handleEngineToggle}
+            />
+
+            <div className="chip-grid-2">
               <button
                 type="button"
-                className={`btn-start ${engineRunning ? 'running' : ''}`}
-                onClick={handleEngineToggle}
+                className="studio-chip"
+                onClick={triggerSelektorFlash}
+                title="Selektör çak (F tuşu — otoyolda öndeki araç yol verir!)"
               >
-                <Power size={15} />
-                <span>{engineRunning ? 'Stop' : `Start ${activeCar.engineCode}`}</span>
+                <Sparkles size={13} />
+                <span>Selektör (F)</span>
               </button>
               <button
                 type="button"
-                className={`btn-rev ${revving ? 'revving' : ''}`}
-                disabled={!engineRunning}
-                onPointerDown={(e) => {
-                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                  setRevving(true);
-                }}
-                onPointerUp={(e) => {
-                  if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  }
-                  setRevving(false);
-                }}
-                onLostPointerCapture={() => setRevving(false)}
-                onPointerCancel={() => setRevving(false)}
-                title="Basılı tut veya W / Space tuşuna bas"
+                className="studio-chip"
+                onClick={handleHornPress}
+                title="Korna çal (H tuşu)"
               >
-                <Flame size={15} />
-                <span>Gaz Ver</span>
+                <Bell size={13} />
+                <span>Korna (H)</span>
               </button>
             </div>
-
-            <button
-              type="button"
-              className={`btn-brake ${braking ? 'braking' : ''}`}
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                setBraking(true);
-              }}
-              onPointerUp={(e) => {
-                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-                setBraking(false);
-              }}
-              onLostPointerCapture={() => setBraking(false)}
-              onPointerCancel={() => setBraking(false)}
-              title="Basılı tut veya S / Aşağı Ok tuşuna bas (tüm araçlarda fren & stop lambaları)"
-            >
-              <Disc size={15} />
-              <span>Fren (S)</span>
-            </button>
 
             <div className="toggle-row" style={{ fontSize: '0.76rem' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1110,7 +1609,7 @@ export function StudioOverlay() {
             </label>
           </div>
 
-          {!glbName && (
+          {!glbName && !glbReport && (
             <div className="rig-status-box">
               <span className="section-meta">
                 Otomatik yükleme için <strong>public/models/{activeCar.modelCandidates[0].name}</strong> ekle
@@ -1206,104 +1705,11 @@ export function StudioOverlay() {
         </section>
       </aside>
 
-      {/* Live Highway & Dyno Driving Controls Bar (Steer Left/Right + Brake + Gas) */}
-      {drivingMode !== 'static' && !crashed && (
-        <div
-          className="drive-controls-dock"
-          role="group"
-          aria-label="Sürüş kontrolleri: direksiyon, fren ve gaz"
-        >
-          {drivingMode === 'highway' && (
-            <button
-              type="button"
-              className={`drive-ctrl-btn ${steerDir === 1 ? 'active' : ''}`}
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                setSteerDir(1);
-              }}
-              onPointerUp={(e) => {
-                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-                setSteerDir(0);
-              }}
-              onLostPointerCapture={() => setSteerDir(0)}
-              onPointerCancel={() => setSteerDir(0)}
-              title="Sola Dön (A veya Sol Ok)"
-            >
-              <ArrowLeft size={15} />
-              <span>Sol</span>
-              <kbd>A</kbd>
-            </button>
-          )}
-          <button
-            type="button"
-            className={`drive-ctrl-btn drive-brake-btn ${braking ? 'active' : ''}`}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture?.(e.pointerId);
-              setBraking(true);
-            }}
-            onPointerUp={(e) => {
-              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
-              }
-              setBraking(false);
-            }}
-            onLostPointerCapture={() => setBraking(false)}
-            onPointerCancel={() => setBraking(false)}
-            title="Fren (S veya Aşağı Ok)"
-          >
-            <Disc size={15} />
-            <span>Fren</span>
-            <kbd>S</kbd>
-          </button>
-          <button
-            type="button"
-            className={`drive-ctrl-btn drive-gas-btn ${revving && !braking ? 'active' : ''}`}
-            disabled={!engineRunning}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture?.(e.pointerId);
-              setRevving(true);
-            }}
-            onPointerUp={(e) => {
-              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
-              }
-              setRevving(false);
-            }}
-            onLostPointerCapture={() => setRevving(false)}
-            onPointerCancel={() => setRevving(false)}
-            title="Gaz Ver (W, Yukarı Ok veya Space)"
-          >
-            <Flame size={15} />
-            <span>Gaz</span>
-            <kbd>W</kbd>
-          </button>
-          {drivingMode === 'highway' && (
-            <button
-              type="button"
-              className={`drive-ctrl-btn ${steerDir === -1 ? 'active' : ''}`}
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                setSteerDir(-1);
-              }}
-              onPointerUp={(e) => {
-                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-                setSteerDir(0);
-              }}
-              onLostPointerCapture={() => setSteerDir(0)}
-              onPointerCancel={() => setSteerDir(0)}
-              title="Sağa Dön (D veya Sağ Ok)"
-            >
-              <span>Sağ</span>
-              <kbd>D</kbd>
-              <ArrowRight size={15} />
-            </button>
-          )}
-        </div>
-      )}
+      {/* Live Highway & Dyno Driving Controls Bar (isolated memo leaf -> 0 StudioOverlay re-renders on W/A/S/D!) */}
+      <HighwayDriveDock
+        onSelektor={triggerSelektorFlash}
+        onHorn={handleHornPress}
+      />
 
       {/* Bottom Camera Presets & Showroom Tour Bar */}
       <nav className="studio-bottom-bar" aria-label="Kamera açıları ve showroom turu">
@@ -1377,6 +1783,15 @@ export function StudioOverlay() {
                 <span className="crash-stat-value">{crashInfo.distanceKm.toFixed(2)} km</span>
               </div>
             </div>
+            {(crashInfo.makasScore ?? 0) > 0 && (
+              <div className="crash-makas-banner">
+                <Trophy size={14} />
+                <span>
+                  Makas Skoru: <strong>{(crashInfo.makasScore ?? 0).toLocaleString('tr-TR')}</strong>
+                  {(crashInfo.bestCombo ?? 0) > 1 ? ` · En İyi Kombo x${crashInfo.bestCombo}` : ''}
+                </span>
+              </div>
+            )}
             <div className="crash-actions">
               <button
                 type="button"

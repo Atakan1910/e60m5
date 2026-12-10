@@ -13,7 +13,7 @@ export interface CarDrivetrainSpec {
 
 /**
  * Factory-verified transmissions, per-gear speed curves, top speeds, and 0-100 km/h benchmarks
- * for all 37 cars in the garage.
+ * for all 47 cars in the garage.
  */
 export const CAR_DRIVETRAINS: Record<BmwCarId, CarDrivetrainSpec> = {
   // ==================== BMW M3 / M4 ====================
@@ -252,6 +252,77 @@ export const CAR_DRIVETRAINS: Record<BmwCarId, CarDrivetrainSpec> = {
     gearTopSpeeds: [66, 110, 160, 218, 262],
     topSpeedKmh: 255,
     zeroToHundredSec: 5.0,
+  },
+  'evo9-mr': {
+    transmissionLabel: '6-İleri Manuel',
+    gearTopSpeeds: [56, 92, 134, 178, 224, 262],
+    topSpeedKmh: 255,
+    zeroToHundredSec: 4.8,
+  },
+  'civic-fl5': {
+    transmissionLabel: '6-İleri Manuel',
+    gearTopSpeeds: [58, 98, 144, 192, 240, 282],
+    topSpeedKmh: 275,
+    zeroToHundredSec: 5.4,
+  },
+
+  // ==================== TÜRKİYE EFSANELERİ ====================
+  'tofas-sahin': {
+    transmissionLabel: '5-İleri Manuel',
+    gearTopSpeeds: [42, 74, 112, 148, 170],
+    topSpeedKmh: 165,
+    zeroToHundredSec: 12.6,
+  },
+  'vw-t5': {
+    transmissionLabel: '6-İleri Manuel',
+    gearTopSpeeds: [46, 84, 124, 158, 182, 195],
+    topSpeedKmh: 191,
+    zeroToHundredSec: 10.2,
+  },
+  'vw-golf7': {
+    transmissionLabel: '6-İleri DSG',
+    gearTopSpeeds: [58, 98, 146, 194, 232, 258],
+    topSpeedKmh: 250,
+    zeroToHundredSec: 6.4,
+  },
+  'clio-13tce': {
+    // 2020 Renault Clio V 1.3 TCe 130 Touch: Getrag 7DCT300 7-speed wet EDC, 240 Nm, 200 km/h, 0-100 in 9.0s
+    transmissionLabel: '7-İleri EDC',
+    gearTopSpeeds: [46, 78, 114, 150, 184, 204, 222],
+    topSpeedKmh: 200,
+    zeroToHundredSec: 9.0,
+  },
+
+  // ==================== SÜPER, HYPERCAR & MUSCLE ====================
+  'lambo-svj': {
+    transmissionLabel: '7-İleri ISR',
+    gearTopSpeeds: [84, 136, 188, 240, 286, 326, 358],
+    topSpeedKmh: 350,
+    zeroToHundredSec: 2.8,
+  },
+  'ferrari-488': {
+    transmissionLabel: '7-İleri F1 DCT',
+    gearTopSpeeds: [78, 124, 174, 224, 272, 314, 348],
+    topSpeedKmh: 340,
+    zeroToHundredSec: 2.85,
+  },
+  'ferrari-f40': {
+    transmissionLabel: '5-İleri Manuel',
+    gearTopSpeeds: [86, 142, 206, 268, 330],
+    topSpeedKmh: 324,
+    zeroToHundredSec: 4.1,
+  },
+  'bugatti-chiron': {
+    transmissionLabel: '7-İleri DSG',
+    gearTopSpeeds: [108, 168, 234, 302, 364, 416, 448],
+    topSpeedKmh: 440,
+    zeroToHundredSec: 2.4,
+  },
+  'mustang-gt500': {
+    transmissionLabel: '7-İleri Tremec DCT',
+    gearTopSpeeds: [76, 118, 164, 212, 254, 282, 302],
+    topSpeedKmh: 290,
+    zeroToHundredSec: 3.5,
   },
 };
 

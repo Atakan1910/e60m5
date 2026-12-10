@@ -2,15 +2,24 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { getCarById, getCarPaintById } from '../config/bmwFleet';
+import { getCarById, getCarPaintById, type BmwCarId } from '../config/bmwFleet';
 import { getCarDrivetrain } from '../config/carDrivetrains';
 import { getWheelById } from '../config/e60Config';
-import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
+import {
+  computeTunedPerformance,
+  getWindowTintSpec,
+  resolvePaintMaterialParams,
+} from '../config/tuningConfig';
+import {
+  liveDriveMotion,
+  useConfiguratorStore,
+  type GlbRigReport,
+} from '../store/useConfiguratorStore';
 import { stepDrivingPhysics, stepEngineRpm, v10Audio } from '../audio/v10EngineAudio';
 import { evaluateAngelEyesEffect } from './angelEyesEffects';
 import { BmwEngineBay } from './components/BmwEngineBay';
-import { ExhaustFlames3D } from './components/ExhaustFlames3D';
-import { CabinAmbientLight3D } from './components/CabinAmbientLight3D';
+import { batchRigidGroupByMaterial } from './meshBatcher';
+import { forgetPreloadedUrl, LruCarCache } from './carResourceCache';
 import {
   buildSignatureFrontOptics,
   needsSignatureFrontOptics,
@@ -48,20 +57,20 @@ export type MeshRole =
   | 'other';
 
 const EXACT_PAINT_MAT_RE =
-  /^(body|body_2|body2|body3|body_color|paint|paint2|car_?paint|carpaint|body_paint|exterior_paint|chassis_paint|paint_main|primary|wigeon|m3phong5SG1|mat_237_41|Vehicle_Exterior_mm_ext|e50MI_1241010001_002|M_2022_Mercedes_Benz_E_Class_AMG_Line_Diamond_White_Metallic|tMAT_Porsche_964_Turbo_Base1|PPorsche_911GT2_1993Paint_Material1|991_2phong2SG1|Porsche_911GT3RS992Tribute_2023Paint_Material|NNissan_GTRNismoNRewardRecycled_2017Paint_Material1|mazdaM_CarPaint_Max_018|mazdaM_CarPaintNormal_Max1|c63MAT_AMG_C63_Base_004|untitledMercedesAMG_GTRRewardHalloween_2017Paint_Material1|MMercedesAMG_G63SUVRewardRecycled_2020Paint_Material1|bM_CarPaint_Max1|BMW_M4CSLRewardRecycled_2022Paint_Material|m8f92_CarPaint|m8f92_CarPaint2)$/i;
+  /^(body|body_2|body2|body3|body_color|paint|paint2|car_?paint|carpaint|body_paint|exterior_paint|chassis_paint|paint_main|primary|wigeon|m3phong5SG1|mat_237_41|Vehicle_Exterior_mm_ext|e50MI_1241010001_002|M_2022_Mercedes_Benz_E_Class_AMG_Line_Diamond_White_Metallic|tMAT_Porsche_964_Turbo_Base1|PPorsche_911GT2_1993Paint_Material1|991_2phong2SG1|Porsche_911GT3RS992Tribute_2023Paint_Material|NNissan_GTRNismoNRewardRecycled_2017Paint_Material1|mazdaM_CarPaint_Max_018|mazdaM_CarPaintNormal_Max1|c63MAT_AMG_C63_Base_004|untitledMercedesAMG_GTRRewardHalloween_2017Paint_Material1|MMercedesAMG_G63SUVRewardRecycled_2020Paint_Material1|bM_CarPaint_Max1|BMW_M4CSLRewardRecycled_2022Paint_Material|m8f92_CarPaint|m8f92_CarPaint2|RED_PAINT|Ferrari_488Pista_2019_Modified__CSB_Paint1|FFerrari_F40RewardRecycled_1987Paint_Material1|csBugatti_ChironSuperSport_2022Paint_Material1|fFord_MustangShelbyGT500RewardRecycled_2019Paint_Material1|GTIVolkswagen_GolfGTI_2014Paint_Material1|mM_CarPaint_Max_002|mM_CarPaintNormal_Max1|Honda_CivicTypeRRewardRecycled_2023Paint_Material)$/i;
 const XENON_MAT_RE = /(head_?light|projector|xenon|m8f92_(low|high)beam)/i;
 const TAIL_MAT_RE =
-  /(tail_?light|detail_glass_red|brake_?light|lights_brakes|reartail|rearred|rearligh|REAR_TAIL_LIGHT|BrakeLightsMain|svetzad|REARLIGHT|rearled2|rear22|Red_glass|GlassRed|RED_GLASS|PRed_glass|M_LightGlassNormal_Red|M_LGlass_OuterRed|M_LightGlass_Red|m8f92_glass_red|m8f92_taillight|991_2phong12SG1|M_0021_DarkRed|_Red[12]$)/i;
+  /(tail_?light|detail_glass_red|brake_?light|lights_brakes|reartail|rearred|rearligh|REAR_TAIL_LIGHT|BrakeLightsMain|svetzad|REARLIGHT|rearled2|rear22|Red_glass|GlassRed|GlassRedMtl|red_glas|RED_GLASS|PRed_glass|M_LightGlassNormal_Red|M_LGlass_OuterRed|M_LightGlass_Red|m8f92_glass_red|m8f92_taillight|991_2phong12SG1|M_0021_DarkRed|_Red[12]$|^r_lights$|^r_glass$|^d_red$)/i;
 const AMBER_REFLECTOR_RE = /(detail_glass_amber)/i;
 const WHEEL_MAT_RE =
-  /(outer_rim|inner_rim|m_rim_main|rim_blurred_0|rim|alloy|spoke|felge|jant|m3phong8SG1|mat_237_71|Vehicle_Exterior_mm_wheel|amg63rim|e50MI_ChangeA_Rim1|RIM_MAT|M_0131_Silver|RIM\.00[13]|Rims[12]|rim2|Rim_Blurred|rimsiulver|991_2phong21SG1|m8f92_Rim2A|mazdaM_Rim_Main|bM_Rim_NoTint|bM_Rim_Main|Wheel2A|DISK1|tMAT_Hub1|3DWheel1[AG]_Material|^wheel\.1$)/i;
+  /(outer_rim|inner_rim|m_rim_main|rim_blurred_0|(?<![a-z])rim(?!_holes|badge|logo|_notint)|alloy|spoke|felge|jant|m3phong8SG1|mat_237_71|Vehicle_Exterior_mm_wheel|amg63rim|e50MI_ChangeA_Rim1|RIM_MAT|M_0131_Silver|RIM\.00[13]|(?<![a-z])Rims[12]|(?<![a-z])rim2|rimsiulver|991_2phong21SG1|m8f92_Rim2A|mazdaM_Rim_Main|bM_Rim_Main|mM_Rim_Main|Wheel1A|Wheel2A|DISK1|tMAT_Hub1|3DWheel[12][ABG]_Material|^wheel\.1$)/i;
 const GAUGE_MAT_RE = /(gauge_emissive|digital_gauge|dash_light|DASHLED)/i;
 const GLASS_MAT_RE =
   /(glass|window|windshield|windscreen|lens|transparent|lighhglass|Translucent_Glass_Gray|blackGlass|navglass|glass_blue|m3phong4SG1|m3phong6SG1|m3phong14SG1|Vehicle_Exterior_mm_windows|GlassMtl|wigeon_glass|991_2phong13SG1|991_2phong18SG1|m8f92_glass|WindowDark|M_LGlass_OuterClear|M_LightGlassNormal_Clear)/i;
 const TIRE_MAT_RE =
-  /(tire|tyre|rubber|tread|lastik|m3phong11SG1|Vehicle_Exterior_mm_tyre|TIREEES|Material_152|^gum(\.\d+)?$|Gar_gum1|m8f92_Tire1A|TireBlur|^wheel\.0$)/i;
+  /(tire(?!_?(brake|hub|disk))|tyre|(?<!engine_)rubber(?!_?trim)|tread|lastik|m3phong11SG1|Vehicle_Exterior_mm_tyre|TIREEES|Material_152|^gum(\.\d+)?$|Gar_gum1|m8f92_Tire1A|TireBlur|^wheel\.0$)/i;
 const CLEAR_HEADLIGHT_GLASS_RE =
-  /(glass_hl|glass_lights|glass_ridges|glass_squares|glass_lens|lighhglass|Glass_Thin_wall|glass_clear|HeadLightsGlass|Taillight_Glass|BrakeLightsGlass|MI_Glass_Light|glass_blue|light_glass|M_LGlass_OuterClear|M_LightGlassNormal_Clear|991_2phong13SG1)/i;
+  /(glass_hl|glass_lights|glass_ridges|glass_squares|glass_lens|lighhglass|Glass_Thin_wall|glass_clear|HeadLightsGlass|Taillight_Glass|BrakeLightsGlass|MI_Glass_Light|glass_blue|light_glass|M_LGlass_OuterClear|M_LightGlassNormal_Clear|991_2phong13SG1|^d_glass$)/i;
 const DARK_TRIM_MAT_RE =
   /(black|plasticblack|extblack|grille|grills|carbon|undercar|charcoal|carpet|leather|alcantara|int_alc|puzo|sery|salon|torpeda|reflectDark|interiorbase|hoodliner|wiper|rubbertrim|frame_ext|plastic_smooth|plastic_gloss|Base$)/i;
 
@@ -71,7 +80,7 @@ const HOOD_NODE_RE =
 const TRUNK_NODE_RE =
   /^(?!.*(trunk_seat|Trunk_Badge|AlcantaraMainRearTrunk|MetalBodyRearTrunk|PlasticRearTrunkInt|GrillsNetsTrunk|LeatherThirdTrunk|int_carpet_trunk)).*(trunk|winga|detach_trunk|LOD_A_BOOT|SK_Trunk|boot_ok1|Boot6_|Boot_Glass4_|etk800_tailgate|stiv_r34_tailgate|stiv_r34_hood_Toyota_Supra_Badge|Trunk_Paint|Trunk_Coloured|TRUNK_C|TRUNK_CARBON|TrunkGlass|TrunkLight|TrunkDuckTail|m8f92_trunk|lokiu_01_292|lights_016_283|Object1134_317|Object1459_385|Object18269_457|Object18270_458|boot|bagaj|tailgate)/i;
 const UNSPRUNG_NODE_RE =
-  /^(?!.*steering_wheel).*(wheel_wheel|(^|\/)wheel\.?(00[1-3])?(\/|$)|lod0_wheel_rim|wheel(FL|FR|BL|BR)_pivot|LOD_A_BRAKE_CALIPER|LOD_A_TYRE_|TYRE_(LF|LR|RF|RR)|RIM_(LF|LR|RF|RR)|Ani_Wheel_|Ani_Disc_|SK_Brake_101|(^|\/)wheel[1-4](\/|$)|Wheel[1-4]|3DWheel|Calliper|SM_Disk_|SM_Hub_|SM_Brake_|WHEEL_(FL|FR|RL|RR)|CALIPER_(FL|FR|RL|RR)|Wheel(FL|FR|RL|RR)|m8f92_Wheel_|M_Rim_Main_SetRS|M_RimBadge_SetRS|Brembo[1-4]|KPZ_inx|KLZ_inx|(^|\/)gum\.?\d+|competition_wheel|rs6c7_wheel_|g_Tyre_|Desirefx\.?me_|g_Rim_Blurred_|geo_disc_|GEO_DISC_|g_wheel_hub_|Circle0(06|10|11|12)|Plane00[5-8]|(^|\/)Object(1126|18290|18296|18298|18300)_|caliper|rotor|brake_?disk)/i;
+  /^(?!.*steering_wheel).*(wheel_wheel|(^|\/)wheel\.?(00[1-3])?(\/|$)|lod0_wheel_rim|mer_c63amg_12_wheel_inner_rim_|wheel(FL|FR|BL|BR)_pivot|LOD_A_BRAKE_CALIPER|LOD_A_TYRE_|TYRE_(LF|LR|RF|RR)|RIM_(LF|LR|RF|RR)|Ani_Wheel_|Ani_Disc_|SK_Brake_101|(^|\/)wheel[1-4](\/|$)|Wheel[1-4]|3DWheel|Calliper|SM_Disk_|SM_Hub_|SM_Brake_|WHEEL_(FL|FR|RL|RR|LF|LR|RF|RR)|CALIPER_(FL|FR|RL|RR)|Etrier(Fata|Spate)|Wheel(FL|FR|RL|RR)|m8f92_Wheel_|M_Rim_Main_SetRS|M_RimBadge_SetRS|Brembo[1-4]|KPZ_inx|KLZ_inx|(^|\/)gum\.?\d+|competition_wheel|rs6c7_wheel_|g_Tyre_|Desirefx\.?me_|geo_disc_|GEO_DISC_|g_wheel_hub_|Circle0(06|10|11|12)|Plane00[5-8]|(^|\/)Object(1126|18296|18298|18300)_|caliper|rotor|brake_?dis[ck])/i;
 
 const F90_SOUP_WHEEL_RE =
   /^(?!.*INT_TOPLEATHER).*(EXT_Tyre|M_Rim_Main_Max|M_Rim_Secondary|M_RimBadge|M_Rim_NoTint|rimsiulver|Rim_Blurred_0|Brake_Disk|Brake_Caliper)/i;
@@ -109,6 +118,40 @@ export function classifyMeshRole(meshName: string, materialName: string): MeshRo
   return 'other';
 }
 
+const STATIONARY_CALIPER_OWN_RE =
+  /(caliper|calliper|calip_|brakelogop|Vehicle_Exterior_mm_misc|MAT_Tire_Brake|SK_Brake_101|KPZ_inx|KLZ_inx|Plane00[5-8]|brembo|Etrier)/i;
+const ROTATING_WHEEL_OWN_RE =
+  /(tire|tyre|(?<![a-z])rim|wheel|rotor|disc|disk|gum|hub|spoke|alu|pne|kryshka|puzo|Vehicle_Exterior_mm_(tyre|wheel|rotor)|M_Rim|3DWheel|TNRRims|991_2phong2[01]SG1|^wheel\.|Material\.01[02]|carbon_disk_brake|BrakeRotors)/i;
+const STATIONARY_CALIPER_NODE_RE =
+  /(^|\/)(Calliper(Exotic\d*|Body|Zone)?\s+(Front|Rear)|Caliper\d|caliper(lf|lr|rf|rr)|CALIPER_(FL|FR|RL|RR)|SM_Brake_(FL|FR|RL|RR)|bone_caliper_|Etrier(Fata|Spate)|[^/]*Brembo[1-4]|[^/]*brakecaliper|Plane00[5-8])/i;
+
+export function isStationaryWheelCaliper(
+  meshName: string,
+  materialName: string,
+  ancestorPath: string,
+): boolean {
+  // Strip runtime corner-splitter suffix (_wheel_fl/fr/rl/rr) before testing meshName so split calipers never spin!
+  const cleanMeshName = meshName.replace(/_wheel_(fl|fr|rl|rr)$/i, '');
+  // 1. Explicit caliper MATERIAL always stays stationary even if prefixed with "wheels..." (RX-7)
+  if (STATIONARY_CALIPER_OWN_RE.test(materialName)) return true;
+  // 2. Explicit rotating tire/rim/rotor MATERIAL ALWAYS spins even under "Calliper Front L_01_batched" (GT500 / RX-7 / F90 / F87)
+  if (ROTATING_WHEEL_OWN_RE.test(materialName)) return false;
+  // 2b. Shelby GT500 Carbon Track Pack wheel spokes/barrel live directly under Calliper Front/Rear (outside CalliperBody/Parking/Badge)
+  if (
+    /Ford_MustangShelbyGT500.*Carbon1_Material1/i.test(materialName) &&
+    !/Calliper(Body|Parking|Badge)/i.test(`${ancestorPath}/${cleanMeshName}`)
+  ) {
+    return false;
+  }
+  // 3. Explicit caliper identity on mesh name stays stationary unless mesh explicitly names wheel/tire/rim
+  if (STATIONARY_CALIPER_OWN_RE.test(cleanMeshName) && !ROTATING_WHEEL_OWN_RE.test(cleanMeshName)) {
+    return true;
+  }
+  if (ROTATING_WHEEL_OWN_RE.test(cleanMeshName)) return false;
+  // 4. Generic hardware (phong3/phong5/METAL/Base) inside explicit caliper container nodes stays stationary
+  return STATIONARY_CALIPER_NODE_RE.test(`${ancestorPath}/${cleanMeshName}`);
+}
+
 function getAncestorPath(obj: THREE.Object3D): string {
   const parts: string[] = [];
   let cur: THREE.Object3D | null = obj;
@@ -133,23 +176,138 @@ function TrunkCompartment({ trunkOpen, scale = 1 }: { trunkOpen: boolean; scale?
         <boxGeometry args={[0.13, 0.008, 0.036]} />
         <meshStandardMaterial color="#252b35" roughness={0.7} metalness={0.2} />
       </mesh>
-      {/* Subtle Warm Trunk Courtesy Lamp */}
-      <pointLight position={[0, 0.24, 0.02]} intensity={0.42} distance={1.5} color="#ffe8cc" />
     </group>
   );
 }
 
+interface OpticMaterialsBundle {
+  angelRing: THREE.MeshStandardMaterial;
+  eyebrow: THREE.MeshStandardMaterial;
+  leftSignal: THREE.MeshStandardMaterial;
+  rightSignal: THREE.MeshStandardMaterial;
+  whiteEyebrow: THREE.MeshStandardMaterial;
+}
+
+interface WheelCornerPivot {
+  pivot: THREE.Group;
+  spinPivot: THREE.Group;
+  side: 1 | -1;
+  isFront: boolean;
+  baseY: number;
+  halfWidth: number;
+  radius: number;
+}
+
+interface RiggedCarAsset {
+  url: string;
+  sprungWrapper: THREE.Group;
+  unsprungWrapper: THREE.Group;
+  wheelCornerPivots: WheelCornerPivot[];
+  paintMats: THREE.MeshPhysicalMaterial[];
+  glassMats: THREE.MeshStandardMaterial[];
+  xenonMats: THREE.MeshStandardMaterial[];
+  texturedAngelMats: THREE.MeshStandardMaterial[];
+  tailMats: THREE.MeshStandardMaterial[];
+  wheelMats: THREE.MeshStandardMaterial[];
+  gaugeMats: THREE.MeshStandardMaterial[];
+  opticMaterials: OpticMaterialsBundle;
+  pivots: {
+    hoodPivot: THREE.Group | null;
+    trunkPivot: THREE.Group | null;
+    flPivot: THREE.Group | null;
+    frPivot: THREE.Group | null;
+    rlPivot: THREE.Group | null;
+    rrPivot: THREE.Group | null;
+  };
+  clonedMaterials: Set<THREE.Material>;
+  splitGeometries: THREE.BufferGeometry[];
+  report: GlbRigReport;
+}
+
+function disposeRiggedCarAsset(entry: RiggedCarAsset, clearGltf: boolean): void {
+  entry.clonedMaterials.forEach((m) => m.dispose());
+  entry.splitGeometries.forEach((g) => g.dispose());
+  entry.opticMaterials.angelRing.dispose();
+  entry.opticMaterials.eyebrow.dispose();
+  entry.opticMaterials.leftSignal.dispose();
+  entry.opticMaterials.rightSignal.dispose();
+  entry.opticMaterials.whiteEyebrow.dispose();
+  if (clearGltf && !entry.url.startsWith('blob:')) {
+    forgetPreloadedUrl(entry.url);
+    useGLTF.clear(entry.url);
+  }
+}
+
+// Keep 10 most recently visited rigged cars GPU-ready for <8ms revisits while bounding VRAM across the 48-car fleet!
+const riggedCarCache = new LruCarCache<RiggedCarAsset>(10, (_key, evicted) => {
+  disposeRiggedCarAsset(evicted, true);
+});
+
+function createOpticMaterials(): OpticMaterialsBundle {
+  const angelRing = new THREE.MeshStandardMaterial({
+    color: '#e8f4ff',
+    emissive: '#e8f4ff',
+    emissiveIntensity: 4.5,
+    roughness: 0.12,
+    metalness: 0.1,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const eyebrow = new THREE.MeshStandardMaterial({
+    color: '#ff8a18',
+    emissive: '#ff7300',
+    emissiveIntensity: 2.2,
+    roughness: 0.2,
+    metalness: 0.1,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const leftSignal = new THREE.MeshStandardMaterial({
+    color: '#2c1e12',
+    emissive: '#ff7b00',
+    emissiveIntensity: 0,
+    roughness: 0.18,
+    metalness: 0.15,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const rightSignal = new THREE.MeshStandardMaterial({
+    color: '#2c1e12',
+    emissive: '#ff7b00',
+    emissiveIntensity: 0,
+    roughness: 0.18,
+    metalness: 0.15,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  const whiteEyebrow = new THREE.MeshStandardMaterial({
+    color: '#eef6ff',
+    emissive: '#e6f2ff',
+    emissiveIntensity: 3.0,
+    roughness: 0.16,
+    metalness: 0.1,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  return { angelRing, eyebrow, leftSignal, rightSignal, whiteEyebrow };
+}
+
 interface GlbE60ModelProps {
+  carId: BmwCarId;
   url: string;
   fileName: string;
 }
 
-export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
+export function GlbE60Model({ carId, url, fileName }: GlbE60ModelProps) {
   const gltf = useGLTF(url);
 
-  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const paintId = useConfiguratorStore((s) => s.paintId);
+  const paintFinish = useConfiguratorStore((s) => s.paintFinish);
+  const customPaintHex = useConfiguratorStore((s) => s.customPaintHex);
+  const windowTint = useConfiguratorStore((s) => s.windowTint);
   const wheelId = useConfiguratorStore((s) => s.wheelId);
+  const tuningStage = useConfiguratorStore((s) => s.tuningStage);
+  const varexOpen = useConfiguratorStore((s) => s.varexOpen);
   const nightMode = useConfiguratorStore((s) => s.nightMode);
   const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
   const angelEyesOn = useConfiguratorStore((s) => s.angelEyesOn);
@@ -162,16 +320,17 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
   const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
   const doors = useConfiguratorStore((s) => s.doors);
   const engineRunning = useConfiguratorStore((s) => s.engineRunning);
-  const revving = useConfiguratorStore((s) => s.revving);
-  const braking = useConfiguratorStore((s) => s.braking);
-  const steerDir = useConfiguratorStore((s) => s.steerDir);
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
   const crashed = useConfiguratorStore((s) => s.crashed);
   const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
   const setGlbReport = useConfiguratorStore((s) => s.setGlbReport);
 
-  const car = getCarById(activeCarId);
-  const drivetrain = getCarDrivetrain(car.id);
+  const car = getCarById(carId);
+  const baseDrivetrain = getCarDrivetrain(car.id);
+  const tunedPerf = useMemo(
+    () => computeTunedPerformance(car, baseDrivetrain, tuningStage),
+    [car, baseDrivetrain, tuningStage],
+  );
   const paint = getCarPaintById(car, paintId);
   const wheel = getWheelById(wheelId);
 
@@ -185,87 +344,46 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
   const rpmSyncTimer = useRef(0);
   const signalClockRef = useRef(0);
   const signalWasActiveRef = useRef(false);
+  const prevThrottleRef = useRef(false);
+  const prevBrakingRef = useRef(false);
+  const flashWasActiveRef = useRef(false);
   const effectClockRef = useRef(0);
   const effectBaseColorRef = useRef(new THREE.Color('#e8f4ff'));
   const effectOutColorRef = useRef(new THREE.Color('#e8f4ff'));
 
-  const opticMaterials = useMemo(() => {
-    const angelRing = new THREE.MeshStandardMaterial({
-      color: '#e8f4ff',
-      emissive: '#e8f4ff',
-      emissiveIntensity: 4.5,
-      roughness: 0.12,
-      metalness: 0.1,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const eyebrow = new THREE.MeshStandardMaterial({
-      color: '#ff8a18',
-      emissive: '#ff7300',
-      emissiveIntensity: 2.2,
-      roughness: 0.2,
-      metalness: 0.1,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const leftSignal = new THREE.MeshStandardMaterial({
-      color: '#2c1e12',
-      emissive: '#ff7b00',
-      emissiveIntensity: 0,
-      roughness: 0.18,
-      metalness: 0.15,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const rightSignal = new THREE.MeshStandardMaterial({
-      color: '#2c1e12',
-      emissive: '#ff7b00',
-      emissiveIntensity: 0,
-      roughness: 0.18,
-      metalness: 0.15,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const whiteEyebrow = new THREE.MeshStandardMaterial({
-      color: '#eef6ff',
-      emissive: '#e6f2ff',
-      emissiveIntensity: 3.0,
-      roughness: 0.16,
-      metalness: 0.1,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    return { angelRing, eyebrow, leftSignal, rightSignal, whiteEyebrow };
-  }, []);
+  const rigged = useMemo<RiggedCarAsset>(() => {
+    const cacheKey = `${car.id}|${url}`;
+    if (!url.startsWith('blob:')) {
+      const cached = riggedCarCache.get(cacheKey);
+      if (cached) {
+        // Reset articulated pivot angles cleanly when revisiting a cached car
+        if (cached.pivots.hoodPivot) cached.pivots.hoodPivot.rotation.x = 0;
+        if (cached.pivots.trunkPivot) cached.pivots.trunkPivot.rotation.x = 0;
+        if (cached.pivots.flPivot) cached.pivots.flPivot.rotation.y = 0;
+        if (cached.pivots.frPivot) cached.pivots.frPivot.rotation.y = 0;
+        if (cached.pivots.rlPivot) cached.pivots.rlPivot.rotation.y = 0;
+        if (cached.pivots.rrPivot) cached.pivots.rrPivot.rotation.y = 0;
+        return cached;
+      }
+    }
 
-  const headlightTargets = useMemo(() => {
-    const left = new THREE.Object3D();
-    left.position.set(0.66, 0.05, 11.5);
-    const right = new THREE.Object3D();
-    right.position.set(-0.66, 0.05, 11.5);
-    return { left, right };
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      opticMaterials.angelRing.dispose();
-      opticMaterials.eyebrow.dispose();
-      opticMaterials.leftSignal.dispose();
-      opticMaterials.rightSignal.dispose();
-      opticMaterials.whiteEyebrow.dispose();
-    };
-  }, [opticMaterials]);
-
-  const rigged = useMemo(() => {
+    const opticMaterials = createOpticMaterials();
     const sprungWrapper = new THREE.Group();
     const unsprungWrapper = new THREE.Group();
     const clone = gltf.scene.clone(true);
     sprungWrapper.add(clone);
 
-    // Strip corrupted zero-width stray outlier meshes & BeamNG/GTA collision boxes BEFORE measuring chassis bounding box
-    // (e.g. F90's gauge_emissive_001 has a stray vertex at z=-8.34m; RS6 C7 carries sentinel_col ColMesh/ShadowMesh!)
+    // Strip corrupted zero-width stray outlier meshes, motion-blur rim plates, exact duplicate rear wheels,
+    // & BeamNG/GTA collision boxes BEFORE measuring chassis bounding box
     let rs6C7WheelTemplate: THREE.Object3D | null = null;
-    if (car.id === 'f90-m5' || car.id === 'rs6-c7') {
+    if (
+      car.id === 'f90-m5' ||
+      car.id === 'rs6-c7' ||
+      car.id === 'rs6-c8' ||
+      car.id === 'w212-e63' ||
+      car.id === 'w214-e53' ||
+      car.id === 'tofas-sahin'
+    ) {
       const outliers: THREE.Object3D[] = [];
       clone.traverse((obj) => {
         if (car.id === 'f90-m5' && obj instanceof THREE.Mesh && /gauge_emissive_001/i.test(obj.name)) {
@@ -276,6 +394,29 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         }
         if (car.id === 'rs6-c7' && /^competition_wheel$/i.test(obj.name)) {
           rs6C7WheelTemplate = obj;
+        }
+        if (car.id === 'rs6-c8' && /^g_Rim_Blurred_/i.test(obj.name)) {
+          // Strip Assetto Corsa flat motion-blur rim plates so real 5-V-spoke RS6 C8 alloys render cleanly!
+          outliers.push(obj);
+        }
+        if (
+          car.id === 'w212-e63' &&
+          obj instanceof THREE.Mesh &&
+          /^Object_(118|130|158|162|219|268|280|421|456|549|555|575|653|657|741|778|803|819|869|881|905|931|962|964|966|968)$/i.test(
+            obj.name,
+          )
+        ) {
+          // Strip exact overlapping 2nd copy of W212 rear wheels & Brembo rotors (eliminates 46,886-tri Z-fighting!)
+          outliers.push(obj);
+        }
+        if (car.id === 'w214-e53' && obj instanceof THREE.Mesh && /^Object_67$/i.test(obj.name)) {
+          outliers.push(obj);
+        }
+        if (
+          car.id === 'tofas-sahin' &&
+          /(^(onplaka|arkplaka|Text001|__Kokpit_wrap_|STEER_LR)$|RIM_BLUR_|Jant_Blur_|__lr$)/i.test(obj.name)
+        ) {
+          outliers.push(obj);
         }
       });
       for (const outlier of outliers) {
@@ -309,19 +450,30 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       if (obj instanceof THREE.Mesh) {
         const matName = !Array.isArray(obj.material) ? obj.material?.name || '' : '';
         const probeKey = `${getAncestorPath(obj)}/${matName}`;
+        if (car.id === 'lambo-svj') {
+          // SVJ FBX export swaps 3DWheel Front/Rear labels; use physical RED_GLASS taillights vs Body_lodA center!
+          if (/^RED_GLASS$/i.test(matName)) {
+            rearProbeBox.expandByObject(obj);
+          } else if (/Body_lodA/i.test(probeKey)) {
+            frontProbeBox.expandByObject(obj);
+          }
+          return;
+        }
         if (
           HOOD_NODE_RE.test(probeKey) ||
-          /(headlight|LightEmissiveA|blinkerfront|bumper_?f|bump_front|frontbumper|FrontKit|M4_2024_LED|FRONT_DRL_LIGHTS|_DRLs|SM_Light_F|_____1\/Mesh3|3DWheel Front|WheelFL|WHEEL_FL)/i.test(
+          /(headlight|LightEmissiveA|blinkerfront|bumper_?f|bump_front|frontbumper|FrontKit|M4_2024_LED|FRONT_DRL_LIGHTS|_DRLs|SM_Light_F|_____1\/Mesh3|3DWheel Front|WheelFL|WHEEL_FL|WHEEL_LF|faric|farcamlar)/i.test(
             probeKey,
-          )
+          ) ||
+          (car.id === 'vw-t5' && /Object_23/i.test(probeKey))
         ) {
           frontProbeBox.expandByObject(obj);
         }
         if (
           TRUNK_NODE_RE.test(probeKey) ||
-          /(taillight|reartail|rearred|bumper_?r|bump_rear|bumper_back|RearKit|REARLIGHTS|REAR_TAIL_LIGHT|BrakeLightsMain|SM_Light_B|zad_fari|svetzad|REARLIGHT|RED_GLASS|red_glass|PRed_glass|3DWheel Rear|WheelRL|WHEEL_RL)/i.test(
+          /(taillight|reartail|rearred|bumper_?r|bump_rear|bumper_back|RearKit|REARLIGHTS|REAR_TAIL_LIGHT|BrakeLightsMain|SM_Light_B|zad_fari|svetzad|REARLIGHT|RED_GLASS|red_glass|PRed_glass|3DWheel Rear|WheelRL|WHEEL_RL|WHEEL_LR|stopcam|stopfar)/i.test(
             probeKey,
-          )
+          ) ||
+          (car.id === 'vw-t5' && /Object_21/i.test(probeKey))
         ) {
           rearProbeBox.expandByObject(obj);
         }
@@ -458,6 +610,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     });
 
     const paintMats: THREE.MeshPhysicalMaterial[] = [];
+    const glassMats: THREE.MeshStandardMaterial[] = [];
     const xenonMats: THREE.MeshStandardMaterial[] = [];
     const texturedAngelMats: THREE.MeshStandardMaterial[] = [];
     const tailMats: THREE.MeshStandardMaterial[] = [];
@@ -490,6 +643,8 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     const frontLeftLampBox = new THREE.Box3();
     const tmpVert = new THREE.Vector3();
 
+    const materialUpgradeCache = new Map<string, THREE.Material>();
+
     const upgradeMaterial = (
       meshName: string,
       origMat: THREE.Material,
@@ -497,6 +652,14 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     ): THREE.Material => {
       if (!(origMat instanceof THREE.MeshStandardMaterial)) return origMat;
       const role = classifyMeshRole(meshName, origMat.name || '');
+      const isHeadlightLensGlass =
+        role === 'glass' &&
+        !origMat.map &&
+        !origMat.transparent &&
+        (CLEAR_HEADLIGHT_GLASS_RE.test(origMat.name || '') || CLEAR_HEADLIGHT_GLASS_RE.test(meshName));
+      const cacheKey = `${origMat.uuid}|${role}|${forceDoubleSide ? 1 : 0}|${isHeadlightLensGlass ? 1 : 0}`;
+      const existing = materialUpgradeCache.get(cacheKey);
+      if (existing) return existing;
 
       if (role === 'paint') {
         const stripDarkPaintMap =
@@ -516,12 +679,50 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         });
         clonedMaterials.add(physMat);
         paintMats.push(physMat);
+        materialUpgradeCache.set(cacheKey, physMat);
         return physMat;
       }
 
       const mat = origMat.clone();
       if (forceDoubleSide) mat.side = THREE.DoubleSide;
+      if (mat.map) mat.map.anisotropy = Math.min(mat.map.anisotropy || 1, 4);
       clonedMaterials.add(mat);
+      materialUpgradeCache.set(cacheKey, mat);
+
+      if (car.id === 'clio-13tce') {
+        const mNm = (origMat.name || '').toLowerCase();
+        if (mNm === 'chrome') {
+          mat.color.set('#eef4fc');
+          mat.metalness = 0.94;
+          mat.roughness = 0.12;
+        } else if (mNm === 'black_shiny') {
+          mat.color.set('#10131a');
+          mat.metalness = 0.38;
+          mat.roughness = 0.15;
+        } else if (mNm === 'black_matt' || mNm === 'black') {
+          mat.color.set('#181c24');
+          mat.metalness = 0.08;
+          mat.roughness = 0.78;
+        } else if (mNm === 'interior') {
+          mat.color.set('#1c2028');
+          mat.metalness = 0.05;
+          mat.roughness = 0.86;
+        } else if (mNm === 'brakes1') {
+          mat.color.set('#8f99a8');
+          mat.metalness = 0.86;
+          mat.roughness = 0.28;
+        } else if (mNm === 'silver_d') {
+          mat.color.set('#9ea8b6');
+          mat.metalness = 0.72;
+          mat.roughness = 0.34;
+        } else if (mNm === 'clio_bbs_chr_wheel_mat') {
+          // Keep custom Hyper Silver + Red/Gold BBS center cap + Goodyear rubber texture 100% authentic!
+          mat.color.set('#ffffff');
+          mat.metalness = 0.76;
+          mat.roughness = 0.72;
+          mat.envMapIntensity = 1.35;
+        }
+      }
 
       if (role === 'reflector_amber') {
         mat.color.set('#2b1706');
@@ -544,7 +745,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         }
         tailMats.push(mat);
       } else if (role === 'wheel') {
-        // Strip dark/green baked wheel textures on MM/F90/992 Tribute so Silver / Gunmetal / M Forged finishes apply cleanly
+        // Strip dark/green baked wheel textures on MM/F90/997/F87/964 so Silver / Gunmetal / M Forged finishes apply cleanly
         if (
           car.id === 'f90-m5' ||
           car.id === 'w210-e55' ||
@@ -557,17 +758,21 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         if (!mat.map && mat.color.r > 0.7 && mat.color.g > 0.7 && mat.color.b > 0.7) {
           mat.color.set('#b8c0cc');
           mat.metalness = 0.82;
-          mat.roughness = 0.22;
+          mat.roughness = 0.25;
         }
+        mat.envMapIntensity = 0.82;
         wheelMats.push(mat);
       } else if (role === 'tire') {
-        // Untextured Blender/AC tire exports default to pale grey; restore deep matte Michelin rubber
+        // Enforce realistic matte rubber across ALL textured & untextured tires (fixes shiny metallic RX-7, F80, W204, W210, W211, E30-F10 tires!)
         if (!mat.map) {
           mat.color.set('#14161a');
-          mat.roughness = 0.86;
-          mat.metalness = 0.05;
         }
+        mat.metalness = Math.min(mat.metalness, 0.05);
+        mat.roughness = Math.max(mat.roughness, 0.86);
+        mat.envMapIntensity = 0.45;
       } else if (role === 'glass') {
+        const isHeadlightLens =
+          CLEAR_HEADLIGHT_GLASS_RE.test(origMat.name || '') || CLEAR_HEADLIGHT_GLASS_RE.test(meshName);
         // Ensure CSR2 rear/side windows render cleanly from both angles (fixes G82 M4 CSL rear window backface culling!)
         if (/Window_Material/i.test(origMat.name || '')) {
           mat.side = THREE.DoubleSide;
@@ -579,10 +784,8 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
           mat.opacity = 0.16;
           mat.roughness = 0.04;
           mat.depthWrite = false;
-        }
-        // Untextured opaque white/grey glass exports -> crisp transparent headlight cover or tinted cabin glass
-        if (!mat.map && !mat.transparent) {
-          const isHeadlightLens = CLEAR_HEADLIGHT_GLASS_RE.test(origMat.name || '') || CLEAR_HEADLIGHT_GLASS_RE.test(meshName);
+        } else if (!mat.map && !mat.transparent) {
+          // Untextured opaque white/grey glass exports -> crisp transparent headlight cover or tinted cabin glass
           if (isHeadlightLens) {
             mat.color.set('#dce8f5');
             mat.transparent = true;
@@ -593,11 +796,17 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
           } else {
             mat.color.set('#0e1520');
             mat.transparent = true;
-            mat.opacity = 0.36;
+            mat.opacity = 0.44;
             mat.roughness = 0.06;
             mat.metalness = 0.22;
             mat.depthWrite = false;
           }
+        }
+        // Track cabin windows (excluding clear headlight/taillight covers) for live Window Tint customization!
+        if (!isHeadlightLens && !/light_glass/i.test(origMat.name || '')) {
+          mat.transparent = true;
+          mat.depthWrite = false;
+          glassMats.push(mat);
         }
       } else if (role === 'gauge') {
         mat.toneMapped = false;
@@ -619,13 +828,21 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       const ancestorPath = getAncestorPath(obj);
       const origMatName = !Array.isArray(obj.material) ? obj.material?.name || '' : '';
 
-      // Hide baked factory license plate meshes so ONLY our crisp embossed 3D TR "06 AA 1107" plate shows!
+      // Hide baked factory license plate meshes across all 48 models (zero plates per user preference!)
       if (
-        /ManufacturerPlate/i.test(`${ancestorPath}/${origMatName}`) ||
+        /(ManufacturerPlate|ManufacturerP_|License_?Plate)/i.test(`${ancestorPath}/${origMatName}`) ||
         (car.id === 'supra-mk4' && (/^LICENSE/i.test(name) || /^License$/i.test(origMatName))) ||
         (car.id === 'rx7-fd' && /BumperF6_Mesh_014_M_Badge_Max_00[13]/i.test(ancestorPath))
       ) {
         obj.visible = false;
+        continue;
+      }
+
+      // 2020 Renault Clio V Pure Vision C-Shape White LED DRLs!
+      if (car.id === 'clio-13tce' && /^lights$/i.test(origMatName)) {
+        obj.material = opticMaterials.angelRing;
+        obj.castShadow = false;
+        angelPartsCount++;
         continue;
       }
 
@@ -685,15 +902,22 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       if (car.id === 'g80-m3') {
         const g80SplitKind = isG80SplitDoorMesh(ancestorPath);
         if (g80SplitKind && obj.parent && !Array.isArray(obj.material)) {
-          const mat = upgradeMaterial(name, obj.material, true);
+          let mat: THREE.Material;
           if (g80SplitKind === 'front_glass' || g80SplitKind === 'rear_glass') {
-            if (mat instanceof THREE.MeshStandardMaterial) {
-              mat.transparent = true;
-              mat.opacity = 0.34;
-              mat.roughness = 0.08;
-              mat.metalness = 0.15;
-              mat.depthWrite = false;
-            }
+            const gMat = new THREE.MeshStandardMaterial({
+              color: '#142030',
+              transparent: true,
+              opacity: 0.28,
+              roughness: 0.06,
+              metalness: 0.16,
+              depthWrite: false,
+              side: THREE.DoubleSide,
+            });
+            clonedMaterials.add(gMat);
+            glassMats.push(gMat);
+            mat = gMat;
+          } else {
+            mat = upgradeMaterial(name, obj.material, true);
           }
           const parts = partitionGeometryByTriangleCentroid(obj.geometry, (cx, _cy, cz) => {
             if (g80SplitKind === 'front_glass') return cx >= 0 ? 'fl' : 'fr';
@@ -765,11 +989,18 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
                 up.metalness = 0.1;
                 up.depthWrite = false;
               } else if (/(glass_windn|glassin_wind)/i.test(ancestorPath)) {
-                up.transparent = true;
-                up.opacity = 0.3;
-                up.roughness = 0.06;
-                up.metalness = 0.15;
-                up.depthWrite = false;
+                const windMat = new THREE.MeshStandardMaterial({
+                  color: '#142030',
+                  transparent: true,
+                  opacity: 0.28,
+                  roughness: 0.06,
+                  metalness: 0.16,
+                  depthWrite: false,
+                  side: THREE.DoubleSide,
+                });
+                clonedMaterials.add(windMat);
+                glassMats.push(windMat);
+                return windMat;
               } else if (/(carbonroof|ext_carbon)/i.test(ancestorPath)) {
                 up.roughness = 0.22;
                 up.metalness = 0.35;
@@ -1509,7 +1740,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         }
       }
 
-      // Nissan Skyline R34 GT-R (generic Material.001..015 slots): exact paint, headlights, quad circular taillights, glass!
+      // Nissan Skyline R34 GT-R (generic Material.001..015 slots): exact paint, clear headlights, textured intercooler/grille, quad round taillights, tinted cabin glass!
       if (car.id === 'gtr-r34' && !Array.isArray(obj.material)) {
         if (/^Material\.001$/i.test(origMatName)) {
           const physMat = new THREE.MeshPhysicalMaterial({
@@ -1525,36 +1756,73 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
           obj.material = physMat;
           continue;
         }
-        if (/^Material\.009$/i.test(origMatName) && obj.parent) {
-          // Sample front-left headlamp coordinates for crisp flush R34 twin halos; keep cabin/rear dark metallic!
+        if (/^Material$/i.test(origMatName)) {
+          // Material (Object_3) is the crystal-clear front headlight outer lens — sample bounds for signature R34 twin halos!
           const posAttr = obj.geometry.getAttribute('position');
           if (posAttr) {
             obj.updateMatrixWorld(true);
-            for (let vi = 0; vi < posAttr.count; vi += Math.max(1, Math.floor(posAttr.count / 180))) {
+            for (let vi = 0; vi < posAttr.count; vi += Math.max(1, Math.floor(posAttr.count / 120))) {
               tmpVert.fromBufferAttribute(posAttr, vi).applyMatrix4(obj.matrixWorld);
-              if (tmpVert.z > car.lengthMeters * 0.25 && tmpVert.x > 0.35 && tmpVert.y > 0.5 && tmpVert.y < 1.0) {
+              if (tmpVert.z > car.lengthMeters * 0.25 && tmpVert.x > 0.35 && tmpVert.y > 0.45 && tmpVert.y < 1.05) {
                 frontLeftLampBox.expandByPoint(tmpVert);
               }
             }
           }
-          const neutralMat = new THREE.MeshStandardMaterial({ color: '#242a34', roughness: 0.22, metalness: 0.72 });
-          clonedMaterials.add(neutralMat);
-          obj.material = neutralMat;
+          const lensMat = new THREE.MeshStandardMaterial({
+            color: '#dce8f6',
+            transparent: true,
+            opacity: 0.24,
+            roughness: 0.05,
+            metalness: 0.22,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          clonedMaterials.add(lensMat);
+          obj.material = lensMat;
           obj.castShadow = false;
           continue;
         }
-        if (/^(Material|Material\.008|Material\.015)$/i.test(origMatName)) {
-          // Material (Object_1) & Material.008 (Object_3) are the iconic quad round Skyline R34 stove-burner taillights; Material.015 is the 3rd brake bar!
-          const tm = new THREE.MeshStandardMaterial({
-            color: '#6b0a10',
-            emissive: '#ff1224',
-            emissiveIntensity: 2.6,
-            roughness: 0.16,
-            toneMapped: false,
-          });
+        if (/^Material\.008$/i.test(origMatName)) {
+          // Material.008 (Object_5) is the front bumper honeycomb grille & intercooler texture!
+          const grilleMat =
+            obj.material instanceof THREE.MeshStandardMaterial
+              ? obj.material.clone()
+              : new THREE.MeshStandardMaterial({ color: '#9aa4b2' });
+          grilleMat.roughness = 0.42;
+          grilleMat.metalness = 0.52;
+          grilleMat.alphaTest = 0.45;
+          grilleMat.side = THREE.DoubleSide;
+          clonedMaterials.add(grilleMat);
+          obj.material = grilleMat;
+          continue;
+        }
+        if (/^Material\.009$/i.test(origMatName)) {
+          // Material.009 (Object_4) is the iconic quad round Skyline R34 stove-burner rear taillights!
+          const tm =
+            obj.material instanceof THREE.MeshStandardMaterial
+              ? obj.material.clone()
+              : new THREE.MeshStandardMaterial({ color: '#6b0a10' });
+          tm.emissive.set('#ff1224');
+          if (tm.map) tm.emissiveMap = tm.map;
+          tm.emissiveIntensity = 2.6;
+          tm.roughness = 0.16;
+          tm.side = THREE.FrontSide;
+          tm.toneMapped = false;
           clonedMaterials.add(tm);
           tailMats.push(tm);
           obj.material = tm;
+          obj.castShadow = false;
+          continue;
+        }
+        if (/^Material\.015$/i.test(origMatName)) {
+          // Material.015 (Object_16) is the metallic crimson GT-R front & rear emblem badge
+          const badgeMat = new THREE.MeshStandardMaterial({
+            color: '#c8101c',
+            metalness: 0.85,
+            roughness: 0.18,
+          });
+          clonedMaterials.add(badgeMat);
+          obj.material = badgeMat;
           continue;
         }
         if (/^Material\.006$/i.test(origMatName)) {
@@ -1565,9 +1833,12 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
             roughness: 0.06,
             metalness: 0.22,
             depthWrite: false,
+            side: THREE.DoubleSide,
           });
           clonedMaterials.add(gm);
+          glassMats.push(gm);
           obj.material = gm;
+          obj.castShadow = false;
           continue;
         }
       }
@@ -1647,6 +1918,293 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
           obj.material = tm;
           obj.castShadow = false;
           if (/stiv_r34_tailgate/i.test(ancestorPath)) trunkMeshes.push(obj);
+          continue;
+        }
+      }
+
+      // Tofaş Doğan SLX 1.6 i.e. (1998): factory clearcoat paint, diamond-cut SLX rims, crystal rectangular headlamps + corner signals, crimson taillights, satin bumpers, & 4 independent wheels!
+      if (car.id === 'tofas-sahin' && !Array.isArray(obj.material)) {
+        // Match headlights (faric) & rear brake lamps (stopcam/stopfar) by BOTH node name & mat name BEFORE dedup'd trim/alpha filters!
+        if ((/(^|_)faric/i.test(name) || /^faric$/i.test(origMatName)) && obj.parent) {
+          obj.updateMatrixWorld(true);
+          const parts = partitionGeometryByTriangleCentroid(obj.geometry, (cx, cy, cz) => {
+            tmpVert.set(cx, cy, cz).applyMatrix4(obj.matrixWorld);
+            if (Math.abs(tmpVert.x) >= 0.56) return tmpVert.x >= 0 ? 'signal_left' : 'signal_right';
+            return 'drl';
+          });
+          for (const [k, pGeo] of parts.entries()) {
+            splitGeometries.push(pGeo);
+            const mat =
+              k === 'signal_left'
+                ? opticMaterials.leftSignal
+                : k === 'signal_right'
+                  ? opticMaterials.rightSignal
+                  : opticMaterials.angelRing;
+            const sub = new THREE.Mesh(pGeo, mat);
+            sub.position.copy(obj.position);
+            sub.rotation.copy(obj.rotation);
+            sub.scale.copy(obj.scale);
+            sub.castShadow = false;
+            sub.name = `${name}_tofas_${k}`;
+            obj.parent.add(sub);
+            if (k === 'drl') angelPartsCount += 2;
+            else signalPartsCount++;
+          }
+          obj.visible = false;
+          continue;
+        }
+        if (/(stopcam|stopfar)/i.test(name) || /^(stopcam|stopfar)$/i.test(origMatName)) {
+          const tm = new THREE.MeshStandardMaterial({
+            color: '#6e0a12',
+            emissive: '#ff1224',
+            emissiveIntensity: 2.3,
+            roughness: 0.15,
+            metalness: 0.12,
+            toneMapped: false,
+          });
+          clonedMaterials.add(tm);
+          tailMats.push(tm);
+          obj.material = tm;
+          obj.castShadow = false;
+          continue;
+        }
+        if (
+          /^(plaka|imzam|XR_FARALPHA_M_a)$/i.test(origMatName) ||
+          /RIM_BLUR_|Jant_Blur_|onplaka|arkplaka/i.test(ancestorPath)
+        ) {
+          obj.visible = false;
+          continue;
+        }
+        if (/Jant_Logo_Plastik_/i.test(ancestorPath)) {
+          const capMat = new THREE.MeshStandardMaterial({ color: '#1b1f27', roughness: 0.44, metalness: 0.22 });
+          clonedMaterials.add(capMat);
+          obj.material = capMat;
+          unsprungMeshes.push(obj);
+          continue;
+        }
+        if (/Jant_(RF|LF|LR|RR)|Jant_Logo_(RF|LF|LR|RR)/i.test(ancestorPath)) {
+          const rimMat = new THREE.MeshStandardMaterial({
+            color: '#ccd3de',
+            metalness: 0.88,
+            roughness: 0.19,
+          });
+          clonedMaterials.add(rimMat);
+          wheelMats.push(rimMat);
+          obj.material = rimMat;
+          unsprungMeshes.push(obj);
+          continue;
+        }
+        if (/Disk_(RF|LF|LR|RR)/i.test(ancestorPath)) {
+          const discMat = new THREE.MeshStandardMaterial({
+            color: '#707988',
+            metalness: 0.84,
+            roughness: 0.32,
+          });
+          clonedMaterials.add(discMat);
+          obj.material = discMat;
+          unsprungMeshes.push(obj);
+          continue;
+        }
+        if (/Teker_(RF|LF|LR|RR)/i.test(ancestorPath) || /^Lastik$/i.test(origMatName)) {
+          const tireMat = new THREE.MeshStandardMaterial({
+            color: '#14171c',
+            roughness: 0.88,
+            metalness: 0.04,
+          });
+          clonedMaterials.add(tireMat);
+          obj.material = tireMat;
+          unsprungMeshes.push(obj);
+          continue;
+        }
+        if (/^farcamlar$/i.test(origMatName)) {
+          const clearLens = new THREE.MeshStandardMaterial({
+            color: '#dce8f5',
+            transparent: true,
+            opacity: 0.16,
+            roughness: 0.04,
+            metalness: 0.12,
+            depthWrite: false,
+          });
+          clonedMaterials.add(clearLens);
+          obj.material = clearLens;
+          obj.castShadow = false;
+          continue;
+        }
+        if (/^(XR_ONLOGO_0_a|XR_ARKLOGO_0_a|XR_EGZOZUC_0_a|XR_C_0_a|beyazkro|Mirror|MRROR_PLACEMENT)$/i.test(origMatName)) {
+          const chromeMat = new THREE.MeshStandardMaterial({
+            color: '#dde5f0',
+            metalness: 0.94,
+            roughness: 0.12,
+          });
+          clonedMaterials.add(chromeMat);
+          obj.material = chromeMat;
+          continue;
+        }
+        if (/^(slxgri__spec|slxkumas__spec|kapidseme|tavand)$/i.test(origMatName)) {
+          const velourMat = new THREE.MeshStandardMaterial({
+            color: '#484f5b',
+            roughness: 0.92,
+            metalness: 0.02,
+          });
+          clonedMaterials.add(velourMat);
+          obj.material = velourMat;
+          continue;
+        }
+        if (/^Interior_Dials_diff$/i.test(origMatName)) {
+          const dialMat = new THREE.MeshStandardMaterial({
+            color: '#1b2820',
+            emissive: '#76e88a',
+            emissiveIntensity: 1.4,
+            roughness: 0.35,
+            toneMapped: false,
+          });
+          clonedMaterials.add(dialMat);
+          gaugeMats.push(dialMat);
+          obj.material = dialMat;
+          continue;
+        }
+        if (
+          /^(XR_SIYAH_0_a|XR_EGZOZKAT_0_a|XR_DENGE_0_a|aoluk1|karlik|AE_TFSPASPAS|Salon_Plastik|Salon_Alt_Taban|Leather|leather|jdm_juoda__spec|21__spec|aoluk2porno|Kart_Okuyucu|Ekran)$/i.test(
+            origMatName,
+          )
+        ) {
+          const trimMat = new THREE.MeshStandardMaterial({
+            color: /^Ekran$/i.test(origMatName) ? '#142030' : '#161a20',
+            roughness: /^karlik|XR_SIYAH_0_a$/i.test(origMatName) ? 0.52 : 0.68,
+            metalness: 0.1,
+          });
+          clonedMaterials.add(trimMat);
+          obj.material = trimMat;
+          continue;
+        }
+      }
+
+      // Volkswagen Transporter T5.1 (2012): clearcoat body paint, chrome VW badge, tinted van glass, textured glowing taillights, halogen DRLs/signals, & 4-corner split wheels!
+      if (car.id === 'vw-t5' && !Array.isArray(obj.material)) {
+        if (/^Object_(27|32)$/i.test(name)) {
+          const physMat = new THREE.MeshPhysicalMaterial({
+            color: '#f1f4f8',
+            metalness: 0.72,
+            roughness: 0.18,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.06,
+            envMapIntensity: 1.4,
+          });
+          clonedMaterials.add(physMat);
+          paintMats.push(physMat);
+          obj.material = physMat;
+          continue;
+        }
+        if (/^Object_4$/i.test(name)) {
+          const chromeBadge = new THREE.MeshStandardMaterial({
+            color: '#e8eef6',
+            metalness: 0.96,
+            roughness: 0.1,
+          });
+          clonedMaterials.add(chromeBadge);
+          obj.material = chromeBadge;
+          continue;
+        }
+        if (/^Object_(5|28|33)$/i.test(name)) {
+          const grilleMat = new THREE.MeshStandardMaterial({
+            color: '#141820',
+            roughness: 0.46,
+            metalness: 0.16,
+          });
+          clonedMaterials.add(grilleMat);
+          obj.material = grilleMat;
+          continue;
+        }
+        if (/^Object_19$/i.test(name)) {
+          const glassMat = new THREE.MeshStandardMaterial({
+            color: '#0e1622',
+            transparent: true,
+            opacity: 0.38,
+            roughness: 0.05,
+            metalness: 0.24,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          clonedMaterials.add(glassMat);
+          glassMats.push(glassMat);
+          obj.material = glassMat;
+          obj.castShadow = false;
+          continue;
+        }
+        if (/^Object_30$/i.test(name)) {
+          const mirrorMat = new THREE.MeshStandardMaterial({
+            color: '#dce6f2',
+            metalness: 0.95,
+            roughness: 0.06,
+          });
+          clonedMaterials.add(mirrorMat);
+          obj.material = mirrorMat;
+          continue;
+        }
+        if (/^Object_23$/i.test(name) && obj.parent) {
+          obj.updateMatrixWorld(true);
+          const parts = partitionGeometryByTriangleCentroid(obj.geometry, (cx, cy, cz) => {
+            tmpVert.set(cx, cy, cz).applyMatrix4(obj.matrixWorld);
+            if (Math.abs(tmpVert.x) >= 0.72 && tmpVert.y >= 0.74) {
+              return tmpVert.x >= 0 ? 'signal_left' : 'signal_right';
+            }
+            return 'drl';
+          });
+          for (const [k, pGeo] of parts.entries()) {
+            splitGeometries.push(pGeo);
+            const mat =
+              k === 'signal_left'
+                ? opticMaterials.leftSignal
+                : k === 'signal_right'
+                  ? opticMaterials.rightSignal
+                  : opticMaterials.angelRing;
+            const sub = new THREE.Mesh(pGeo, mat);
+            sub.position.copy(obj.position);
+            sub.rotation.copy(obj.rotation);
+            sub.scale.copy(obj.scale);
+            sub.castShadow = false;
+            sub.name = `${name}_vwt5_${k}`;
+            obj.parent.add(sub);
+            if (k === 'drl') angelPartsCount += 2;
+            else signalPartsCount++;
+          }
+          obj.visible = false;
+          continue;
+        }
+        if (/^Object_21$/i.test(name) && obj.material instanceof THREE.MeshStandardMaterial) {
+          const tm = obj.material.clone();
+          tm.emissive.set('#ff1c28');
+          if (tm.map) tm.emissiveMap = tm.map;
+          tm.emissiveIntensity = 1.6;
+          tm.roughness = 0.16;
+          tm.toneMapped = false;
+          clonedMaterials.add(tm);
+          tailMats.push(tm);
+          obj.material = tm;
+          obj.castShadow = false;
+          continue;
+        }
+        if (/^Object_35$/i.test(name)) {
+          const wheelTexMat =
+            obj.material instanceof THREE.MeshStandardMaterial
+              ? obj.material.clone()
+              : new THREE.MeshStandardMaterial({ color: '#1b1f26' });
+          wheelTexMat.roughness = 0.68;
+          wheelTexMat.metalness = 0.16;
+          clonedMaterials.add(wheelTexMat);
+          wheelMats.push(wheelTexMat);
+          obj.material = wheelTexMat;
+          unsprungMeshes.push(obj);
+          continue;
+        }
+        if (/^Object_(7|9|11|13|15|17)$/i.test(name)) {
+          const cabinMat = new THREE.MeshStandardMaterial({
+            color: /^Object_13$/i.test(name) ? '#151920' : '#262d38',
+            roughness: 0.78,
+            metalness: 0.08,
+          });
+          clonedMaterials.add(cabinMat);
+          obj.material = cabinMat;
           continue;
         }
       }
@@ -1961,6 +2519,108 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         continue;
       }
 
+      // G63 AMG & Aventador SVJ: untextured single-material 3DWheel meshes combine tire + alloy rim;
+      // radially split outer rubber sidewall/tread from inner alloy spokes so tires stay matte Michelin/Pirelli rubber!
+      if (
+        (car.id === 'g63-amg' || car.id === 'lambo-svj') &&
+        /(3DWheel|Wheel[12]A)/i.test(origMatName) &&
+        obj.parent &&
+        obj.material instanceof THREE.MeshStandardMaterial &&
+        !obj.material.map
+      ) {
+        obj.geometry.computeBoundingBox();
+        const lb = obj.geometry.boundingBox;
+        if (lb && !lb.isEmpty()) {
+          const lc = new THREE.Vector3();
+          const ls = new THREE.Vector3();
+          lb.getCenter(lc);
+          lb.getSize(ls);
+          // Narrowest local axis is the axle width; the other two axes form the circular wheel plane
+          const axleAxis = ls.x <= ls.y && ls.x <= ls.z ? 'x' : ls.y <= ls.z ? 'y' : 'z';
+          const maxR =
+            axleAxis === 'x'
+              ? Math.max(ls.y, ls.z) * 0.5
+              : axleAxis === 'y'
+                ? Math.max(ls.x, ls.z) * 0.5
+                : Math.max(ls.x, ls.y) * 0.5;
+          const rimRatio = car.id === 'g63-amg' ? 0.765 : 0.795;
+          const rimCut = Math.max(maxR * rimRatio, 0.01);
+
+          const parts = partitionGeometryByTriangleCentroid(obj.geometry, (cx, cy, cz) => {
+            const r =
+              axleAxis === 'x'
+                ? Math.hypot(cy - lc.y, cz - lc.z)
+                : axleAxis === 'y'
+                  ? Math.hypot(cx - lc.x, cz - lc.z)
+                  : Math.hypot(cx - lc.x, cy - lc.y);
+            return r > rimCut ? 'tire' : 'rim';
+          });
+
+          const tireMatKey = `${car.id}|radial_tire`;
+          const rimMatKey = `${car.id}|radial_rim|${obj.material.uuid}`;
+          let tireMat = materialUpgradeCache.get(tireMatKey) as THREE.MeshStandardMaterial | undefined;
+          if (!tireMat) {
+            tireMat = new THREE.MeshStandardMaterial({
+              name: `${car.id}_radial_tire`,
+              color: '#14161a',
+              roughness: 0.88,
+              metalness: 0.04,
+              envMapIntensity: 0.45,
+              normalMap: obj.material.normalMap,
+            });
+            clonedMaterials.add(tireMat);
+            materialUpgradeCache.set(tireMatKey, tireMat);
+          }
+          let rimMat = materialUpgradeCache.get(rimMatKey) as THREE.MeshStandardMaterial | undefined;
+          if (!rimMat) {
+            rimMat = new THREE.MeshStandardMaterial({
+              name: `${car.id}_radial_rim`,
+              color: '#c4cbd6',
+              roughness: 0.25,
+              metalness: 0.84,
+              envMapIntensity: 0.82,
+              normalMap: obj.material.normalMap,
+            });
+            clonedMaterials.add(rimMat);
+            wheelMats.push(rimMat);
+            materialUpgradeCache.set(rimMatKey, rimMat);
+          }
+
+          for (const [partKey, pGeo] of parts.entries()) {
+            splitGeometries.push(pGeo);
+            const sub = new THREE.Mesh(pGeo, partKey === 'tire' ? tireMat : rimMat);
+            sub.position.copy(obj.position);
+            sub.rotation.copy(obj.rotation);
+            sub.scale.copy(obj.scale);
+            sub.castShadow = true;
+            sub.receiveShadow = true;
+            sub.name = `${name}_${partKey}`;
+            obj.parent.add(sub);
+            unsprungMeshes.push(sub);
+          }
+          obj.visible = false;
+          continue;
+        }
+      }
+
+      // RX-7 FD: give recessed lug-nut / valve-stem hardware satin gunmetal finish so it stays crisp behind Spirit R BBS spokes
+      if (
+        car.id === 'rx7-fd' &&
+        /^mazdaM_Rim_NoTint_Max1$/i.test(origMatName) &&
+        obj.material instanceof THREE.MeshStandardMaterial
+      ) {
+        const lugMat = upgradeMaterial(name, obj.material, false);
+        if (lugMat instanceof THREE.MeshStandardMaterial) {
+          lugMat.color.set('#2c323c');
+          lugMat.metalness = 0.72;
+          lugMat.roughness = 0.34;
+          lugMat.envMapIntensity = 0.75;
+        }
+        obj.material = lugMat;
+        unsprungMeshes.push(obj);
+        continue;
+      }
+
       // Audi RS6 C8: real front Matrix LED DRLs (lig_00..11 + lights_029), crystal headlight lens, & full front/mirror/rear sequential turn signals!
       if (car.id === 'rs6-c8') {
         if (/^(19_-_Glass_Thin_wall|lighhglass|glass_blue)$/i.test(origMatName)) {
@@ -2012,7 +2672,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
           if (/DoorRF_Light_/i.test(ancestorPath)) doorMeshes.fr.push(obj);
           continue;
         }
-        if (/(^|\/)Object(1126|18290|18296|18298|18300)_/i.test(ancestorPath)) {
+        if (/(^|\/)Object(1126|18296|18298|18300)_/i.test(ancestorPath)) {
           unsprungMeshes.push(obj);
           continue;
         }
@@ -2075,7 +2735,8 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         continue;
       }
 
-      // Multi-Brand 4-Corner Soup Wheel Splitter (W213, W214, RS6 C8, R34 GT-R) so Air Suspension & Spinning Wheels work on all 4 corners!
+      // Multi-Brand 4-Corner Soup Wheel Material Upgrade (W213, W214, RS6 C8, R34 GT-R)
+      // Actual per-corner splitting happens cleanly below in normalized world space (covers 2-wheel axle pairs & 4-wheel meshes!)
       const isMultiBrandSoupWheel =
         ((car.id === 'w213-e63' && /^(tire|TIREEES|RIM\.00[13]|carbon_disk_brake)$/i.test(origMatName)) ||
           (car.id === 'w214-e53' && /_(Tires|Rims[12]|Calipers|BrakeRotors)/i.test(origMatName)) ||
@@ -2083,58 +2744,23 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
           (car.id === 'gtr-r34' && /^Material\.01[02]$/i.test(origMatName))) &&
         obj.parent &&
         !Array.isArray(obj.material);
-      if (isMultiBrandSoupWheel && obj.parent && !Array.isArray(obj.material)) {
-        obj.geometry.computeBoundingBox();
-        const gb = obj.geometry.boundingBox;
-        if (gb) {
-          const gsz = new THREE.Vector3();
-          const gctr = new THREE.Vector3();
-          gb.getSize(gsz);
-          gb.getCenter(gctr);
-          // Only split if this single mesh actually spans multiple wheel corners
-          const spansTwoAxes =
-            (gsz.x > gsz.y * 0.8 && gsz.z > gsz.y * 0.8) ||
-            (gsz.x > gsz.z * 0.8 && gsz.y > gsz.z * 0.8);
-          if (spansTwoAxes && Math.max(gsz.x, gsz.y, gsz.z) > 0.7) {
-            const mat = upgradeMaterial(name, obj.material, false);
-            if (car.id === 'gtr-r34' && /^Material\.012$/i.test(origMatName) && mat instanceof THREE.MeshStandardMaterial) {
-              mat.color.set('#b8c0cc');
-              mat.metalness = 0.86;
-              mat.roughness = 0.2;
-              wheelMats.push(mat);
-            }
-            const splitByY = gsz.y > gsz.z * 1.2;
-            const parts = partitionGeometryByTriangleCentroid(obj.geometry, (cx, cy, cz) => {
-              const fb = (splitByY ? cy >= gctr.y : cz >= gctr.z) ? 'f' : 'r';
-              const lr = cx >= gctr.x ? 'l' : 'r';
-              return `${fb}${lr}`;
-            });
-            for (const [qKey, qGeo] of parts.entries()) {
-              splitGeometries.push(qGeo);
-              const sub = new THREE.Mesh(qGeo, mat);
-              sub.position.copy(obj.position);
-              sub.rotation.copy(obj.rotation);
-              sub.scale.copy(obj.scale);
-              sub.castShadow = true;
-              sub.receiveShadow = true;
-              sub.name = `${name}_wheel_${qKey}`;
-              obj.parent.add(sub);
-              unsprungMeshes.push(sub);
-            }
-            obj.visible = false;
-            continue;
-          } else if (car.id === 'w213-e63' || car.id === 'w214-e53' || car.id === 'gtr-r34') {
-            // Single-corner rim/caliper/rotor meshes still belong in unsprungMeshes for Air Ride & wheel spin!
-            unsprungMeshes.push(obj);
-            continue;
-          }
+      if (isMultiBrandSoupWheel && !Array.isArray(obj.material)) {
+        const mat = upgradeMaterial(name, obj.material, false);
+        if (car.id === 'gtr-r34' && /^Material\.012$/i.test(origMatName) && mat instanceof THREE.MeshStandardMaterial) {
+          mat.color.set('#b8c0cc');
+          mat.metalness = 0.86;
+          mat.roughness = 0.2;
+          wheelMats.push(mat);
         }
+        obj.material = mat;
+        unsprungMeshes.push(obj);
+        continue;
       }
 
       // Bucket articulated & unsprung assemblies (match against full ancestorPath + material for CSR2/NFS polySurface wheel trees!)
       const matchKey = `${ancestorPath}/${name}`;
       const isWheelByMat =
-        /(Wheel1A_3D|Wheel2A_3D|3DWheel|Calliper|Calip_Col|m8f92_Tire1A|m8f92_Rim2A|TNRRims|BrakeDisc|991_2phong2[01]SG1|CaliperGloss|DISK[12]|Wheel2A)/i.test(
+        /(Wheel1A_3D|Wheel2A_3D|Wheel1A|Wheel2A|3DWheel|Calliper|PaintCaliper|Calip_Col|m8f92_Tire1A|m8f92_Rim2A|TNRRims|BrakeDisc|991_2phong2[01]SG1|CaliperGloss|DISK[12])/i.test(
           origMatName,
         );
       if (UNSPRUNG_NODE_RE.test(matchKey) || isWheelByMat) {
@@ -2189,15 +2815,6 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     sprungWrapper.updateMatrixWorld(true);
     unsprungWrapper.updateMatrixWorld(true);
 
-    interface WheelCornerPivot {
-      pivot: THREE.Group;
-      spinPivot: THREE.Group;
-      side: 1 | -1; // +1 left, -1 right
-      isFront: boolean;
-      baseY: number;
-      halfWidth: number;
-      radius: number;
-    }
     const wheelCornerPivots: WheelCornerPivot[] = [];
     const cornerBuckets: Record<string, THREE.Mesh[]> = {
       fl: [],
@@ -2207,24 +2824,74 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     };
     const tmpBox = new THREE.Box3();
     const tmpCenter = new THREE.Vector3();
+    const tmpSize = new THREE.Vector3();
+    const tmpQuadPt = new THREE.Vector3();
 
     for (const m of unsprungMeshes) {
+      m.updateMatrixWorld(true);
       tmpBox.setFromObject(m);
+      if (tmpBox.isEmpty()) continue;
+      // Sanity guard: skip stray high-Y non-wheel parts (e.g. roof/window trims) so body parts never spin!
+      if (tmpBox.max.y > 1.08) continue;
+
       tmpBox.getCenter(tmpCenter);
+      tmpBox.getSize(tmpSize);
+
+      // Auto-split any welded multi-wheel mesh (2-wheel left+right axle pair OR 4-wheel soup!) into exact fl/fr/rl/rr corners!
+      if ((tmpSize.x > 0.85 || tmpSize.z > 1.15) && m.parent && !Array.isArray(m.material)) {
+        const worldMat = m.matrixWorld;
+        const parts = partitionGeometryByTriangleCentroid(m.geometry, (cx, cy, cz) => {
+          tmpQuadPt.set(cx, cy, cz).applyMatrix4(worldMat);
+          return `${tmpQuadPt.z >= 0 ? 'f' : 'r'}${tmpQuadPt.x >= 0 ? 'l' : 'r'}`;
+        });
+        for (const [qKey, qGeo] of parts.entries()) {
+          splitGeometries.push(qGeo);
+          const sub = new THREE.Mesh(qGeo, m.material);
+          sub.position.copy(m.position);
+          sub.rotation.copy(m.rotation);
+          sub.scale.copy(m.scale);
+          sub.castShadow = true;
+          sub.receiveShadow = true;
+          sub.name = `${m.name}_wheel_${qKey}`;
+          m.parent.add(sub);
+          sub.updateMatrixWorld(true);
+          if (cornerBuckets[qKey]) {
+            cornerBuckets[qKey].push(sub);
+          }
+        }
+        m.visible = false;
+        continue;
+      }
+
       const key = `${tmpCenter.z >= 0 ? 'f' : 'r'}${tmpCenter.x >= 0 ? 'l' : 'r'}`;
       cornerBuckets[key].push(m);
     }
 
     for (const [key, meshes] of Object.entries(cornerBuckets)) {
       if (meshes.length === 0) continue;
+
+      const rotatingMeshes: THREE.Mesh[] = [];
+      const caliperMeshes: THREE.Mesh[] = [];
+      for (const m of meshes) {
+        const mPath = getAncestorPath(m);
+        const mMat = !Array.isArray(m.material) ? m.material?.name || '' : '';
+        if (isStationaryWheelCaliper(m.name, mMat, mPath)) {
+          caliperMeshes.push(m);
+        } else {
+          rotatingMeshes.push(m);
+        }
+      }
+
+      // Measure axle hub center strictly from rotating tire/rim meshes (zero offset wobble from calipers!)
+      const measureList = rotatingMeshes.length > 0 ? rotatingMeshes : meshes;
       const box = new THREE.Box3();
-      for (const m of meshes) box.expandByObject(m);
+      for (const m of measureList) box.expandByObject(m);
       const c = new THREE.Vector3();
       const sz = new THREE.Vector3();
       box.getCenter(c);
       box.getSize(sz);
 
-      // Outer camber/steering pivot at tire contact patch center; inner spinPivot at wheel axle hub!
+      // Outer camber/steering pivot at tire contact patch center; inner spinPivot at exact wheel axle hub!
       const wheelPivot = new THREE.Group();
       wheelPivot.rotation.order = 'YXZ';
       wheelPivot.position.set(c.x, box.min.y, c.z);
@@ -2236,24 +2903,24 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       wheelPivot.add(spinPivot);
       unsprungWrapper.updateMatrixWorld(true);
 
-      for (const m of meshes) {
-        const mPath = `${getAncestorPath(m)}/${m.name}`;
-        const mMat = !Array.isArray(m.material) ? m.material?.name || '' : '';
-        const isStationaryCaliper = /(caliper|calliper|brembo|KPZ_inx|KLZ_inx|Plane00[5-8]|Calip_Col)/i.test(
-          `${mPath}/${mMat}`,
-        );
-        if (isStationaryCaliper) {
-          wheelPivot.attach(m);
-        } else {
-          spinPivot.attach(m);
-        }
+      for (const m of caliperMeshes) {
+        wheelPivot.attach(m);
+      }
+      for (const m of rotatingMeshes) {
+        spinPivot.attach(m);
+      }
+      // Seat minor positive model-export axle rake gaps (e.g. G80 M3 +2.6cm, W124 +1.9cm) flush onto Y=0 ground!
+      const groundedY = box.min.y > 0.002 && box.min.y <= 0.035 ? 0 : box.min.y;
+      if (groundedY !== box.min.y) {
+        wheelPivot.position.y = groundedY;
+        wheelPivot.updateMatrixWorld(true);
       }
       wheelCornerPivots.push({
         pivot: wheelPivot,
         spinPivot,
         side: key.endsWith('l') ? 1 : -1,
         isFront: key.startsWith('f'),
-        baseY: box.min.y,
+        baseY: groundedY,
         halfWidth: Math.min(sz.x * 0.5, 0.22),
         radius: Math.max(0.28, Math.min(0.45, sz.y * 0.5)),
       });
@@ -2337,16 +3004,53 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     }
     if (trunkPivot) movableParts.push('Bagaj');
 
-    return {
+    // 5. Smart Shadow Culling + Universal Rigid-Group Material Batching
+    // Collapses 2,660-mesh cars (Porsche 992, G82 M4 CSL, G63 AMG, GT-R R35, RS6 C8, etc.) down to ~25-45 draw calls!
+    const trimShadowCast = (root: THREE.Object3D) => {
+      root.traverse((o) => {
+        if (o instanceof THREE.Mesh && !Array.isArray(o.material)) {
+          const m = o.material;
+          if (m.transparent || m.toneMapped === false) {
+            o.castShadow = false;
+          }
+        }
+      });
+    };
+    trimShadowCast(sprungWrapper);
+    trimShadowCast(unsprungWrapper);
+
+    // Batch each wheel's rotating assembly and stationary caliper assembly independently
+    for (const corner of wheelCornerPivots) {
+      const spinBatch = batchRigidGroupByMaterial(corner.spinPivot);
+      splitGeometries.push(...spinBatch.mergedGeometries);
+      const calBatch = batchRigidGroupByMaterial(corner.pivot, new Set([corner.spinPivot]));
+      splitGeometries.push(...calBatch.mergedGeometries);
+    }
+
+    // Batch each articulated panel pivot independently, then batch the remaining static chassis
+    const articulatedPivots = [hoodPivot, trunkPivot, flPivot, frPivot, rlPivot, rrPivot].filter(
+      (p): p is THREE.Group => p !== null,
+    );
+    for (const p of articulatedPivots) {
+      const panelBatch = batchRigidGroupByMaterial(p);
+      splitGeometries.push(...panelBatch.mergedGeometries);
+    }
+    const staticBatch = batchRigidGroupByMaterial(sprungWrapper, new Set(articulatedPivots));
+    splitGeometries.push(...staticBatch.mergedGeometries);
+
+    const asset: RiggedCarAsset = {
+      url,
       sprungWrapper,
       unsprungWrapper,
       wheelCornerPivots,
       paintMats,
+      glassMats,
       xenonMats,
       texturedAngelMats,
       tailMats,
       wheelMats,
       gaugeMats,
+      opticMaterials,
       pivots: { hoodPivot, trunkPivot, flPivot, frPivot, rlPivot, rrPivot },
       clonedMaterials,
       splitGeometries,
@@ -2359,35 +3063,71 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         movableParts,
       },
     };
-  }, [gltf.scene, fileName, opticMaterials, car.id, car.lengthMeters]);
+
+    if (!url.startsWith('blob:')) {
+      riggedCarCache.set(cacheKey, asset);
+    }
+    return asset;
+  }, [gltf.scene, fileName, car.id, car.lengthMeters, url]);
+
+  const opticMaterials = rigged.opticMaterials;
 
   useEffect(() => {
     setGlbReport(rigged.report);
+    liveDriveMotion.hasHoodPivot = Boolean(rigged.pivots.hoodPivot);
+    liveDriveMotion.hasTrunkPivot = Boolean(rigged.pivots.trunkPivot);
     return () => {
-      rigged.clonedMaterials.forEach((m) => m.dispose());
-      rigged.splitGeometries.forEach((g) => g.dispose());
+      // Only dispose non-cached custom dropped blob GLBs on unmount; fleet cars live in 10-car LRU cache!
+      if (rigged.url.startsWith('blob:')) {
+        disposeRiggedCarAsset(rigged, false);
+      }
     };
   }, [rigged, setGlbReport]);
 
-  // Live Clearcoat Paint Updates
+  // Live Clearcoat Paint + Finish (Parlak/Saten/Mat/Krom) + Free Color Picker (pure uniform writes!)
   useEffect(() => {
+    const resolved = resolvePaintMaterialParams(paint, paintFinish, customPaintHex);
     for (const mat of rigged.paintMats) {
-      mat.color.set(paint.hex);
-      mat.metalness = paint.metalness;
-      mat.roughness = paint.roughness;
-      mat.clearcoat = paint.clearcoat;
-      mat.clearcoatRoughness = paint.clearcoatRoughness;
-      mat.needsUpdate = true;
+      mat.color.set(resolved.hex);
+      mat.metalness = resolved.metalness;
+      mat.roughness = resolved.roughness;
+      mat.clearcoat = resolved.clearcoat;
+      mat.clearcoatRoughness = resolved.clearcoatRoughness;
     }
-  }, [paint, rigged.paintMats]);
+  }, [paint, paintFinish, customPaintHex, rigged.paintMats]);
 
-  // Live Wheel Finish Updates
+  // Live Cabin Window Tint Updates (Açık / Orta / Koyu / Zifiri — pure uniform writes!)
+  useEffect(() => {
+    const tint = getWindowTintSpec(windowTint);
+    for (const mat of rigged.glassMats) {
+      mat.color.set(tint.color);
+      mat.opacity = tint.opacity;
+    }
+  }, [windowTint, rigged.glassMats]);
+
+  // Keep VAREX Valved Exhaust & Stage Tuning acoustic profile synced with engine synth
+  useEffect(() => {
+    v10Audio.setVarexOpen(varexOpen, false);
+  }, [varexOpen]);
+
+  useEffect(() => {
+    v10Audio.setTuningConfig(tuningStage, tunedPerf.hasTurboBov);
+  }, [tuningStage, tunedPerf.hasTurboBov]);
+
+  // Live Wheel Finish Updates (pure uniform writes — preserves rubber roughness maps on combined CSR2 3DWheel textures!)
   useEffect(() => {
     for (const mat of rigged.wheelMats) {
       mat.color.set(wheel.color);
-      mat.metalness = wheel.metalness;
-      mat.roughness = wheel.roughness;
-      mat.needsUpdate = true;
+      const isCombinedWheelTireTex =
+        Boolean(mat.map) && /(3DWheel|Wheel[12]A)/i.test(mat.name || '');
+      if (isCombinedWheelTireTex) {
+        mat.metalness = mat.metalnessMap ? Math.min(wheel.metalness, 0.78) : 0.16;
+        mat.roughness = mat.roughnessMap ? 1.0 : 0.64;
+      } else {
+        mat.metalness = wheel.metalness;
+        mat.roughness = wheel.roughness;
+      }
+      mat.envMapIntensity = 0.82;
     }
   }, [wheel, rigged.wheelMats]);
 
@@ -2396,7 +3136,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     effectClockRef.current = 0;
   }, [angelEyesEffect, angelEyesEffectNonce, car.id]);
 
-  // Live Authentic Angel Eyes + Eyebrow + Xenon + Rear Celis LEDs + Interior Gauges
+  // Live Authentic Angel Eyes + Eyebrow + Xenon + Rear Celis LEDs + Interior Gauges (pure uniform writes!)
   useEffect(() => {
     effectBaseColorRef.current.set(angelEyesColor);
     const ringInt = angelEyesOn ? (nightMode ? 5.2 : 3.0) : 0;
@@ -2407,7 +3147,6 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     for (const mat of rigged.texturedAngelMats) {
       mat.emissive.set(angelEyesColor);
       mat.emissiveIntensity = angelEyesOn ? (nightMode ? 4.4 : 2.5) : 0;
-      mat.needsUpdate = true;
     }
 
     const browOn = angelEyesOn || headlightsOn;
@@ -2421,27 +3160,25 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     for (const mat of rigged.xenonMats) {
       mat.emissive.set('#e2f0ff');
       mat.emissiveIntensity = xenonInt;
-      mat.needsUpdate = true;
     }
 
-    const tailInt = braking ? 7.4 : browOn ? (nightMode ? 2.8 : 1.3) : 0.1;
+    const isBraking = useConfiguratorStore.getState().braking;
+    prevBrakingRef.current = isBraking;
+    const tailInt = isBraking ? 7.4 : browOn ? (nightMode ? 2.8 : 1.3) : 0.1;
     for (const mat of rigged.tailMats) {
-      mat.emissive.set(braking ? '#ff0816' : '#ff1224');
+      mat.emissive.set(isBraking ? '#ff0816' : '#ff1224');
       mat.emissiveIntensity = tailInt;
-      mat.needsUpdate = true;
     }
 
     const gaugeInt = nightMode || engineRunning ? 0.65 : 0.12;
     for (const mat of rigged.gaugeMats) {
       mat.emissive.set('#ff8800');
       mat.emissiveIntensity = gaugeInt;
-      mat.needsUpdate = true;
     }
   }, [
     angelEyesOn,
     angelEyesColor,
     headlightsOn,
-    braking,
     nightMode,
     engineRunning,
     opticMaterials,
@@ -2515,10 +3252,42 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       );
     }
 
-    // RPM, Speed, Gear & Multi-Engine Audio synced to active car redline + Dyno / Night Highway physics!
+    // RPM, Speed, Gear, Stage Tuning, Turbo BOV & Multi-Engine Audio!
+    // Read hot driving inputs directly from store -> ZERO React re-renders on W/A/S/D!
+    const liveInput = useConfiguratorStore.getState();
+    const revving = liveInput.revving;
+    const braking = liveInput.braking;
+    const steerDir = liveInput.steerDir;
+
+    if (braking !== prevBrakingRef.current) {
+      prevBrakingRef.current = braking;
+      const browOn = angelEyesOn || headlightsOn;
+      const tailInt = braking ? 7.4 : browOn ? (nightMode ? 2.8 : 1.3) : 0.1;
+      for (const mat of rigged.tailMats) {
+        mat.emissive.set(braking ? '#ff0816' : '#ff1224');
+        mat.emissiveIntensity = tailInt;
+      }
+    }
+
     let nextRpm: number;
     let nextSpeed = 0;
     let nextGear = 0;
+
+    const effectiveThrottle = revving && !braking;
+    const totalPopMult = tunedPerf.popMultiplier * (varexOpen ? 1.65 : 1.0);
+
+    // Trigger authentic Turbo Blow-Off Valve flutter ("SU-TU-TU-TU") when lifting off throttle at boost RPM!
+    if (
+      prevThrottleRef.current &&
+      !effectiveThrottle &&
+      engineRunning &&
+      !crashed &&
+      tunedPerf.hasTurboBov &&
+      rpmRef.current > car.redlineRpm * 0.42
+    ) {
+      v10Audio.triggerTurboFlutter(tuningStage === 'stage3' ? 1.35 : 1.0);
+    }
+    prevThrottleRef.current = effectiveThrottle;
 
     if (crashed && drivingMode === 'highway') {
       // Freeze car immediately at impact point with hazards flashing until user clicks "Yeniden Başlat"
@@ -2537,16 +3306,17 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
         revving,
         dt,
         car.redlineRpm,
-        car.horsepower,
+        tunedPerf.horsepower,
         engineRunning,
         braking,
-        drivetrain,
+        tunedPerf.drivetrain,
+        totalPopMult,
       );
       nextRpm = phys.rpm;
       nextSpeed = phys.speedKmh;
       nextGear = phys.gear;
       if (engineRunning && phys.flameTrigger > 0.2) {
-        v10Audio.triggerBackfire(phys.flameTrigger);
+        v10Audio.triggerBackfire(phys.flameTrigger * (varexOpen ? 1.3 : 1.0));
       }
       if (drivingMode === 'highway') {
         if (nextSpeed > liveDriveMotion.maxSpeedKmh) {
@@ -2565,7 +3335,7 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
     gearRef.current = nextGear;
 
     if (engineRunning && !crashed) {
-      v10Audio.update(nextRpm, revving && !braking);
+      v10Audio.update(nextRpm, effectiveThrottle);
     }
 
     // Highway Left/Right Steering, Smooth 3-Lane Weaving, Heading Yaw & Front Wheel Turning (ALL 37 Cars!)
@@ -2706,6 +3476,27 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       }
     }
 
+    // Selektör (F key) High-Beam Double-Flash pulse on front Xenon projectors
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const flashRemaining = liveDriveMotion.highBeamFlashUntil - nowMs;
+    if (flashRemaining > 0) {
+      flashWasActiveRef.current = true;
+      // Crisp realistic double-flash pulse (2 rapid blinks inside 480ms window)
+      const pulseOn = flashRemaining > 300 || (flashRemaining > 40 && flashRemaining < 200);
+      const targetXenon = pulseOn ? 11.5 : headlightsOn ? (nightMode ? 5.0 : 2.5) : 0;
+      for (const mat of rigged.xenonMats) {
+        mat.emissive.set('#f0f8ff');
+        mat.emissiveIntensity = targetXenon;
+      }
+    } else if (flashWasActiveRef.current) {
+      flashWasActiveRef.current = false;
+      const baseXenon = headlightsOn ? (nightMode ? 5.0 : 2.5) : 0;
+      for (const mat of rigged.xenonMats) {
+        mat.emissive.set('#e2f0ff');
+        mat.emissiveIntensity = baseXenon;
+      }
+    }
+
     // Silent E60 LCI Turn Signals (avoid per-frame material color writes when off)
     if (signalMode !== 'off') {
       signalWasActiveRef.current = true;
@@ -2735,25 +3526,9 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
       {/* UNSPRUNG: All 4 Wheels, Tires, Rotors & Calipers Stay Grounded at Y=0 */}
       <primitive object={rigged.unsprungWrapper} />
 
-      {/* SPRUNG CHASSIS: Lowers Smoothly with Air Suspension */}
+      {/* SPRUNG CHASSIS: Lowers Smoothly with Air Suspension (Lights & Flames live in persistent VehicleLightRig!) */}
       <group ref={sprungRef}>
         <primitive object={rigged.sprungWrapper} />
-
-        {/* Real-Time Multi-Layered Exhaust Backfire Flames (Pops & Bangs) */}
-        <ExhaustFlames3D car={car} />
-
-        {/* High-Intensity Red Brake Lamp Wash On Asphalt Behind Rear Bumper When Braking */}
-        {braking && (
-          <pointLight
-            position={[0, 0.42, -(car.lengthMeters * 0.5) - 0.85]}
-            intensity={2.4}
-            distance={6.2}
-            color="#ff1020"
-          />
-        )}
-
-        {/* Interior Cabin Ambient Lighting (NO underglow per user instruction!) */}
-        <CabinAmbientLight3D lengthScale={car.lengthMeters / 4.85} />
 
         {/* Authentic Multi-Architecture Engine Bay Beneath Open Hood
             (Skip procedural overlay on GLBs that ship their own built-in 3D CAD engine bay!) */}
@@ -2772,55 +3547,14 @@ export function GlbE60Model({ url, fileName }: GlbE60ModelProps) {
               bayScale={car.lengthMeters / 4.85}
             />
           )}
-        {hoodOpen &&
-          rigged.pivots.hoodPivot &&
-          (car.id === 'g80-m3' ||
-            car.id === 'w124-500e' ||
-            car.id === 'w210-e55' ||
-            car.id === 'w211-e55' ||
-            car.id === 'rs6-c7' ||
-            car.id === 'supra-mk4') && (
-            <pointLight position={[0, 1.35, 1.55]} intensity={0.65} distance={2.8} color="#eef6ff" />
-          )}
 
         {/* Carpeted BMW Trunk Compartment Beneath Open Trunk
             (G80 2025 & 1998 Supra RZ GLBs already include built-in trunk/hatch interiors!) */}
-        {car.id !== 'g80-m3' && car.id !== 'supra-mk4' ? (
+        {car.id !== 'g80-m3' && car.id !== 'supra-mk4' && (
           <TrunkCompartment
             trunkOpen={trunkOpen && Boolean(rigged.pivots.trunkPivot)}
             scale={car.lengthMeters / 4.85}
           />
-        ) : (
-          trunkOpen &&
-          rigged.pivots.trunkPivot && (
-            <pointLight position={[0, 0.92, -1.75]} intensity={0.65} distance={1.8} color="#ffe8cc" />
-          )
-        )}
-
-        {/* Real Xenon Headlight Spotlights Aimed Forward Onto Road (+Z) When Low Beams Are ON */}
-        {headlightsOn && (
-          <>
-            <primitive object={headlightTargets.left} />
-            <primitive object={headlightTargets.right} />
-            <spotLight
-              position={[0.64, 0.68, car.lengthMeters * 0.46]}
-              target={headlightTargets.left}
-              angle={0.46}
-              penumbra={0.55}
-              intensity={14}
-              distance={18}
-              color="#e8f3ff"
-            />
-            <spotLight
-              position={[-0.64, 0.68, car.lengthMeters * 0.46]}
-              target={headlightTargets.right}
-              angle={0.46}
-              penumbra={0.55}
-              intensity={14}
-              distance={18}
-              color="#e8f3ff"
-            />
-          </>
         )}
       </group>
     </group>

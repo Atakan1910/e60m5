@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import { getCarById, type BmwCarId } from '../config/bmwFleet';
+import type {
+  PaintFinishId,
+  TuningStageId,
+  WindowTintId,
+} from '../config/tuningConfig';
 import type { AngelEyesEffectId } from '../scene/angelEyesEffects';
 import type {
   CameraViewId,
@@ -20,11 +25,43 @@ export interface CrashInfo {
   vehicleLabel: string;
   maxSpeedKmh: number;
   distanceKm: number;
+  makasScore?: number;
+  bestCombo?: number;
+}
+
+export interface MakasToastEvent {
+  id: number;
+  points: number;
+  combo: number;
+  label: string;
+}
+
+const BEST_MAKAS_STORAGE_KEY = 'performans_garaji_best_makas_v1';
+
+function readBestMakasScore(): number {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 0;
+    const raw = window.localStorage.getItem(BEST_MAKAS_STORAGE_KEY);
+    const parsed = raw ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeBestMakasScore(score: number): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(BEST_MAKAS_STORAGE_KEY, String(Math.round(score)));
+    }
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
 }
 
 /**
  * Shared 60-FPS mutable motion channel (zero React re-renders!) so vehicle steering,
- * highway traffic collision, run stats, and CameraRig stay frame-locked on the Night Highway.
+ * highway traffic collision, Selektör flash, run stats, and CameraRig stay frame-locked.
  */
 export const liveDriveMotion = {
   laneX: 0,
@@ -32,6 +69,11 @@ export const liveDriveMotion = {
   crashShake: 0,
   maxSpeedKmh: 10,
   distanceMeters: 0,
+  hasHoodPivot: false,
+  hasTrunkPivot: false,
+  highBeamFlashUntil: 0,
+  selektorNonce: 0,
+  bestCombo: 0,
 };
 
 export interface DoorsState {
@@ -56,9 +98,16 @@ export interface ConfiguratorState {
 
   // Appearance
   paintId: PaintId;
+  paintFinish: PaintFinishId;
+  customPaintHex: string | null;
+  windowTint: WindowTintId;
   wheelId: WheelId;
   nightMode: boolean;
   qualityMode: QualityMode;
+
+  // Performance Tuning & Exhaust
+  tuningStage: TuningStageId;
+  varexOpen: boolean;
 
   // Suspension / Air Ride Lowering (0 = Stock, -80 = Slammed)
   rideHeightMm: number;
@@ -84,6 +133,13 @@ export interface ConfiguratorState {
   highwayResetNonce: number;
   exhaustFlamesOn: boolean;
   showGaugeCluster: boolean;
+  photoMode: boolean;
+
+  // Highway Makas Near-Miss Combo & High-Score
+  makasScore: number;
+  makasCombo: number;
+  bestMakasScore: number;
+  makasToast: MakasToastEvent | null;
 
   // Articulated parts
   hoodOpen: boolean;
@@ -113,7 +169,12 @@ export interface ConfiguratorState {
   // Actions
   selectCar: (id: BmwCarId) => void;
   setPaintId: (id: PaintId) => void;
+  setPaintFinish: (finish: PaintFinishId) => void;
+  setCustomPaintHex: (hex: string | null) => void;
+  setWindowTint: (tint: WindowTintId) => void;
   setWheelId: (id: WheelId) => void;
+  setTuningStage: (stage: TuningStageId) => void;
+  toggleVarex: () => void;
   toggleNightMode: () => void;
   setQualityMode: (mode: QualityMode) => void;
   setRideHeightMm: (mm: number) => void;
@@ -136,6 +197,11 @@ export interface ConfiguratorState {
   setSteerDir: (dir: SteerDirection) => void;
   setRpm: (rpm: number) => void;
   setTelemetry: (rpm: number, speedKmh: number, gear: number) => void;
+  triggerSelektorFlash: () => void;
+  togglePhotoMode: () => void;
+  setPhotoMode: (on: boolean) => void;
+  awardMakas: (basePoints: number, vehicleLabel: string) => void;
+  resetMakasCombo: () => void;
   setVolume: (volume: number) => void;
   setCustomAudioName: (name: string | null) => void;
   setVenueId: (venue: VenueId) => void;
@@ -171,7 +237,12 @@ export function areAnyDoorsOpen(doors: DoorsState): boolean {
 export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   activeCarId: 'e60-m5',
   paintId: 'siyah',
+  paintFinish: 'gloss',
+  customPaintHex: null,
+  windowTint: 'medium',
   wheelId: 'style166',
+  tuningStage: 'stock',
+  varexOpen: false,
   nightMode: true,
   qualityMode: 'balanced',
   rideHeightMm: 0,
@@ -195,6 +266,12 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   highwayResetNonce: 0,
   exhaustFlamesOn: true,
   showGaugeCluster: true,
+  photoMode: false,
+
+  makasScore: 0,
+  makasCombo: 0,
+  bestMakasScore: readBestMakasScore(),
+  makasToast: null,
 
   hoodOpen: false,
   trunkOpen: false,
@@ -231,6 +308,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       }
       return {
         activeCarId,
+        // Default Clio V 1.3 TCe straight into authentic Iron Blue (Demir Mavi, slot 'lacivert') matching owner spec!
+        paintId: activeCarId === 'clio-13tce' ? 'lacivert' : s.paintId,
+        customPaintHex: activeCarId === 'clio-13tce' ? null : s.customPaintHex,
         angelEyesColor: car.defaultDrlHex,
         hoodOpen: false,
         trunkOpen: false,
@@ -255,8 +335,14 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         rpm: s.drivingMode === 'highway' ? 1280 : s.engineRunning ? 850 : 0,
       };
     }),
-  setPaintId: (paintId) => set({ paintId }),
+  setPaintId: (paintId) => set({ paintId, customPaintHex: null }),
+  setPaintFinish: (paintFinish) => set({ paintFinish }),
+  setCustomPaintHex: (hex) =>
+    set({ customPaintHex: hex ? sanitizeHexColor(hex, '#10141c') : null }),
+  setWindowTint: (windowTint) => set({ windowTint }),
   setWheelId: (wheelId) => set({ wheelId }),
+  setTuningStage: (tuningStage) => set({ tuningStage }),
+  toggleVarex: () => set((s) => ({ varexOpen: !s.varexOpen })),
   toggleNightMode: () => set((s) => ({ nightMode: !s.nightMode })),
   setQualityMode: (qualityMode) => set({ qualityMode }),
   setRideHeightMm: (mm) => set({ rideHeightMm: clampRideHeightMm(mm) }),
@@ -357,10 +443,40 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       const maxRpm = getCarById(s.activeCarId).redlineRpm;
       return {
         rpm: Math.max(0, Math.min(maxRpm, Math.round(rpm))),
-        speedKmh: Math.max(0, Math.min(380, Math.round(speedKmh))),
+        speedKmh: Math.max(0, Math.min(550, Math.round(speedKmh))),
         gear: Math.max(0, Math.min(9, Math.round(gear))),
       };
     }),
+  triggerSelektorFlash: () => {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    liveDriveMotion.highBeamFlashUntil = now + 480;
+    liveDriveMotion.selektorNonce += 1;
+  },
+  togglePhotoMode: () => set((s) => ({ photoMode: !s.photoMode })),
+  setPhotoMode: (photoMode) => set({ photoMode }),
+  awardMakas: (basePoints, vehicleLabel) =>
+    set((s) => {
+      const nextCombo = s.makasCombo + 1;
+      const earned = Math.round(basePoints * Math.min(8, nextCombo));
+      const nextScore = s.makasScore + earned;
+      const nextBest = Math.max(s.bestMakasScore, nextScore);
+      if (nextBest > s.bestMakasScore) {
+        writeBestMakasScore(nextBest);
+      }
+      liveDriveMotion.bestCombo = Math.max(liveDriveMotion.bestCombo, nextCombo);
+      return {
+        makasScore: nextScore,
+        makasCombo: nextCombo,
+        bestMakasScore: nextBest,
+        makasToast: {
+          id: (s.makasToast?.id ?? 0) + 1,
+          points: earned,
+          combo: nextCombo,
+          label: vehicleLabel,
+        },
+      };
+    }),
+  resetMakasCombo: () => set({ makasCombo: 0 }),
   setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)) }),
   setCustomAudioName: (customAudioName) => set({ customAudioName }),
   setVenueId: (venueId) =>
@@ -379,6 +495,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       liveDriveMotion.crashShake = 0;
       liveDriveMotion.maxSpeedKmh = isHighway ? 10 : 0;
       liveDriveMotion.distanceMeters = 0;
+      liveDriveMotion.bestCombo = 0;
       return {
         venueId,
         drivingMode: nextDriving,
@@ -387,6 +504,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         engineRunning: activeDynamic ? true : s.engineRunning,
         revving: false,
         braking: false,
+        makasScore: isHighway ? 0 : s.makasScore,
+        makasCombo: 0,
+        makasToast: null,
         steerDir: 0,
         crashed: false,
         crashInfo: null,
@@ -420,6 +540,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       liveDriveMotion.crashShake = 0;
       liveDriveMotion.maxSpeedKmh = isHighway ? 10 : 0;
       liveDriveMotion.distanceMeters = 0;
+      liveDriveMotion.bestCombo = 0;
       return {
         drivingMode,
         venueId: nextVenue,
@@ -428,6 +549,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         engineRunning: activeDynamic ? true : s.engineRunning,
         revving: false,
         braking: false,
+        makasScore: isHighway ? 0 : s.makasScore,
+        makasCombo: 0,
+        makasToast: null,
         steerDir: 0,
         crashed: false,
         crashInfo: null,
@@ -443,9 +567,13 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       };
     }),
   triggerCrash: (info) =>
-    set({
+    set((s) => ({
       crashed: true,
-      crashInfo: info,
+      crashInfo: {
+        ...info,
+        makasScore: s.makasScore,
+        bestCombo: liveDriveMotion.bestCombo,
+      },
       revving: false,
       braking: true,
       steerDir: 0,
@@ -454,7 +582,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       speedKmh: 0,
       gear: 0,
       rpm: 0,
-    }),
+    })),
   restartHighway: () =>
     set((s) => {
       liveDriveMotion.laneX = 0;
@@ -462,6 +590,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       liveDriveMotion.crashShake = 0;
       liveDriveMotion.maxSpeedKmh = 10;
       liveDriveMotion.distanceMeters = 0;
+      liveDriveMotion.bestCombo = 0;
       return {
         drivingMode: 'highway',
         venueId: 'highway',
@@ -473,6 +602,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         engineRunning: true,
         revving: false,
         braking: false,
+        makasScore: 0,
+        makasCombo: 0,
+        makasToast: null,
         steerDir: 0,
         speedKmh: 10,
         gear: 1,

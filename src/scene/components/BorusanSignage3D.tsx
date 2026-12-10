@@ -749,6 +749,8 @@ function mergeExtrudedGlyphs(
   return merged;
 }
 
+const channelTextGeoCache = new Map<string, THREE.BufferGeometry>();
+
 function ChannelLetterText3D({
   text,
   letterHeight,
@@ -762,11 +764,18 @@ function ChannelLetterText3D({
   position = [0, 0, 0],
 }: ChannelLetterText3DProps) {
   const mergedGeo = useMemo(() => {
+    const cacheKey = `${text}|${letterHeight}|${depth}|${tracking}|${align}`;
+    const cached = channelTextGeoCache.get(cacheKey);
+    if (cached) return cached;
+
     const built = buildChannelTextGeometries(text, letterHeight, depth, tracking);
     const offsetX = align === 'center' ? -built.totalWidth / 2 : 0;
     const merged = mergeExtrudedGlyphs(built.geometries, offsetX, -letterHeight * 0.5);
     for (const item of built.geometries) {
       item.geometry.dispose();
+    }
+    if (merged) {
+      channelTextGeoCache.set(cacheKey, merged);
     }
     return merged;
   }, [text, letterHeight, depth, tracking, align]);
@@ -786,12 +795,6 @@ function ChannelLetterText3D({
     });
     return [faceMat, sideMat];
   }, [faceColor, faceEmissive, faceEmissiveIntensity, sideColor]);
-
-  useEffect(() => {
-    return () => {
-      mergedGeo?.dispose();
-    };
-  }, [mergedGeo]);
 
   useEffect(() => {
     return () => {

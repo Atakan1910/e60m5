@@ -183,6 +183,34 @@
 .brand-jdm span:nth-child(2) { background: #ff9a1f; }
 .brand-jdm span:nth-child(3) { background: #e2e8f0; }
 
+.brand-tofas span:nth-child(1) { background: #d91c2b; }
+.brand-tofas span:nth-child(2) { background: #eef3f8; }
+.brand-tofas span:nth-child(3) { background: #7a1220; }
+
+.brand-vw span:nth-child(1) { background: #1d64d8; }
+.brand-vw span:nth-child(2) { background: #e6eef8; }
+.brand-vw span:nth-child(3) { background: #0f2c64; }
+
+.brand-renault span:nth-child(1) { background: #1456d8; }
+.brand-renault span:nth-child(2) { background: #eef4fc; }
+.brand-renault span:nth-child(3) { background: #384a68; }
+
+.brand-lambo span:nth-child(1) { background: #ff7a00; }
+.brand-lambo span:nth-child(2) { background: #ffbb18; }
+.brand-lambo span:nth-child(3) { background: #1a1c22; border: 1px solid rgba(255,187,24,0.45); }
+
+.brand-ferrari span:nth-child(1) { background: #d6101c; }
+.brand-ferrari span:nth-child(2) { background: #ffe135; }
+.brand-ferrari span:nth-child(3) { background: #0c8a3e; }
+
+.brand-bugatti span:nth-child(1) { background: #1c6cff; }
+.brand-bugatti span:nth-child(2) { background: #eef4ff; }
+.brand-bugatti span:nth-child(3) { background: #d61828; }
+
+.brand-muscle span:nth-child(1) { background: #2664dc; }
+.brand-muscle span:nth-child(2) { background: #f2f6fc; }
+.brand-muscle span:nth-child(3) { background: #e01c28; }
+
 .studio-status-pills {
   display: flex;
   align-items: center;
@@ -212,10 +240,34 @@
   color: #ffd0d4;
 }
 
-/* 8-Series Compact Tab Grid & 5-Venue Grid */
+.status-mini-pill.stage-pill {
+  background: rgba(255, 112, 24, 0.24);
+  border-color: rgba(255, 148, 48, 0.75);
+  color: #ffd4a4;
+}
+
+.status-mini-pill.varex-pill {
+  background: rgba(227, 38, 54, 0.22);
+  border-color: rgba(255, 88, 98, 0.72);
+  color: #ffc2c8;
+}
+
+.status-mini-pill.photo-pill-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.status-mini-pill.photo-pill-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+/* Series Tabs + Full-Width Featured Supercar & Muscle Tab */
 .series-tab-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px;
 }
 
@@ -225,6 +277,143 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.series-tab-wide {
+  grid-column: 1 / -1;
+}
+
+/* Stage Chip Tuning, Stats Strip & VAREX Valved Exhaust Button */
+.stage-chip.active.stage-stage1 {
+  background: rgba(56, 163, 255, 0.26);
+  border-color: #4ca8ff;
+  color: #ffffff;
+}
+
+.stage-chip.active.stage-stage2 {
+  background: rgba(255, 136, 20, 0.28);
+  border-color: #ff9824;
+  color: #ffffff;
+}
+
+.stage-chip.active.stage-stage3 {
+  background: linear-gradient(135deg, rgba(227, 27, 43, 0.38), rgba(255, 108, 18, 0.35));
+  border-color: #ff5c28;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(255, 76, 36, 0.35);
+}
+
+.tuning-stats-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.035);
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  color: var(--text-secondary);
+}
+
+.tuning-stats-strip strong {
+  color: var(--text-primary);
+}
+
+.tuning-delta {
+  margin-left: 3px;
+  font-style: normal;
+  font-weight: 700;
+  color: #ff9c38;
+}
+
+.bov-badge {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(56, 163, 255, 0.22);
+  border: 1px solid rgba(76, 168, 255, 0.52);
+  color: #8fd0ff;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.varex-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.varex-toggle-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.varex-toggle-btn.open {
+  background: linear-gradient(135deg, rgba(227, 27, 43, 0.34), rgba(255, 114, 20, 0.3));
+  border-color: #ff5830;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 86, 36, 0.38);
+}
+
+.varex-toggle-btn kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(0, 0, 0, 0.28);
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+}
+
+/* Paint Finish + Custom Color Picker Row */
+.paint-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.paint-sub-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.paint-color-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.paint-color-pill input[type='color'] {
+  width: 18px;
+  height: 18px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
 .venue-grid {
@@ -292,6 +481,13 @@
 .gauge-audi { border-color: rgba(224, 26, 40, 0.4); }
 .gauge-porsche { border-color: rgba(242, 196, 0, 0.45); }
 .gauge-jdm { border-color: rgba(255, 110, 26, 0.42); }
+.gauge-tofas { border-color: rgba(142, 240, 154, 0.42); }
+.gauge-vw { border-color: rgba(47, 130, 255, 0.46); }
+.gauge-renault { border-color: rgba(36, 128, 255, 0.52); }
+.gauge-lambo { border-color: rgba(255, 130, 16, 0.55); }
+.gauge-ferrari { border-color: rgba(255, 225, 53, 0.52); }
+.gauge-bugatti { border-color: rgba(61, 139, 255, 0.56); }
+.gauge-muscle { border-color: rgba(76, 155, 255, 0.5); }
 
 .gauge-svg {
   display: block;
@@ -842,6 +1038,202 @@
   box-shadow: 0 0 18px rgba(255, 110, 24, 0.55);
 }
 
+.drive-selektor-btn {
+  border-color: rgba(226, 240, 255, 0.34);
+  color: #e2f0ff;
+}
+
+.drive-selektor-btn:active {
+  background: #ffffff;
+  color: #0b101a;
+  box-shadow: 0 0 20px rgba(230, 244, 255, 0.85);
+}
+
+/* Highway MAKAS Scoreboard & Near-Miss Combo Toast (Top-Center) */
+.makas-hud-dock {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(calc(-50% - 54px));
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.makas-score-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 168, 56, 0.36);
+  background: rgba(9, 13, 22, 0.82);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.makas-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.makas-stat-label {
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.makas-stat-val {
+  font-family: var(--font-mono);
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.makas-stat-val.record {
+  color: #ffca45;
+}
+
+.makas-combo-pill {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, #ff7a18, #e31b2b);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #ffffff;
+  box-shadow: 0 0 16px rgba(255, 110, 24, 0.55);
+}
+
+.makas-toast {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 186, 56, 0.72);
+  background: linear-gradient(135deg, rgba(255, 122, 24, 0.92), rgba(220, 26, 44, 0.92));
+  color: #ffffff;
+  box-shadow: 0 12px 32px rgba(255, 92, 24, 0.5);
+  animation: makas-pop 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+@keyframes makas-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.9); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.makas-toast-title {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.makas-toast-pts {
+  font-family: var(--font-mono);
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: #fff3b0;
+}
+
+.makas-toast-sub {
+  font-size: 0.72rem;
+  font-weight: 600;
+  opacity: 0.92;
+}
+
+.crash-makas-banner {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 188, 56, 0.42);
+  background: rgba(255, 152, 24, 0.14);
+  color: #ffe09e;
+  font-size: 0.78rem;
+}
+
+/* Minimalist Floating Photo Mode Toolbar */
+.photo-mode-toolbar {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: rgba(9, 13, 20, 0.84);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--shadow-panel);
+  color: #f4f7fc;
+}
+
+.photo-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding-right: 6px;
+}
+
+.photo-stage-tag {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 118, 24, 0.28);
+  color: #ffc284;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+
+.photo-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.photo-action-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.photo-action-btn.primary {
+  background: linear-gradient(135deg, #2575fc, #1698ff);
+  border-color: #6cc2ff;
+}
+
+.photo-action-btn kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(0, 0, 0, 0.28);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+}
+
 .drive-ctrl-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
@@ -1231,6 +1623,10 @@
 }
 
 @media (max-width: 960px) {
+  .studio-header {
+    max-width: calc(100vw - 124px);
+  }
+
   .brand-gauge-dock {
     left: 14px;
     bottom: 74px;

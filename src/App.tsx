@@ -1,10 +1,12 @@
 import { useEffect, useState, type DragEvent } from 'react';
+import { useGLTF } from '@react-three/drei';
 import { StudioScene } from './scene/StudioScene';
 import { StudioOverlay } from './components/StudioOverlay';
 import { WebGLErrorBoundary } from './components/WebGLErrorBoundary';
-import { getCarById } from './config/bmwFleet';
+import { BMW_FLEET, getCarById } from './config/bmwFleet';
 import { useConfiguratorStore } from './store/useConfiguratorStore';
 import { v10Audio } from './audio/v10EngineAudio';
+import { requestGlbPreload } from './scene/carResourceCache';
 import './styles/tokens.css';
 import './styles/studio.css';
 
@@ -13,30 +15,21 @@ export function App() {
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const activeCar = getCarById(activeCarId);
 
-  // Sync audio synthesizer profile & auto-load matching local .glb in public/models/ whenever car changes
+  // Sync audio synthesizer profile immediately & gently preload the next neighbor car during idle time
   useEffect(() => {
-    let active = true;
     const car = getCarById(activeCarId);
     v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm);
 
-    const checkLocalModel = async () => {
-      for (const item of car.modelCandidates) {
-        try {
-          const res = await fetch(item.url, { method: 'HEAD' });
-          const contentType = res.headers.get('content-type') ?? '';
-          if (active && res.ok && !contentType.includes('text/html')) {
-            useConfiguratorStore.getState().setGlbModel(item.url, item.name);
-            return;
-          }
-        } catch {
-          // Try next candidate
-        }
-      }
-    };
-    void checkLocalModel();
-    return () => {
-      active = false;
-    };
+    // Idle lookahead preload of the next car in the same series so Next/Prev & rapid browsing feel instant
+    const seriesCars = BMW_FLEET.filter((c) => c.seriesGroup === car.seriesGroup);
+    const sIdx = seriesCars.findIndex((c) => c.id === car.id);
+    const nextCar = seriesCars.length > 1 ? seriesCars[(sIdx + 1) % seriesCars.length] : null;
+    if (!nextCar?.modelCandidates[0]?.url) return;
+
+    const timer = window.setTimeout(() => {
+      requestGlbPreload(nextCar.modelCandidates[0].url, (u) => useGLTF.preload(u));
+    }, 900);
+    return () => window.clearTimeout(timer);
   }, [activeCarId]);
 
   const handleDragOver = (e: DragEvent<HTMLElement>) => {
