@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   HIGHWAY_LANE_XS,
+  TRAFFIC_ARCHETYPES,
   createInitialTrafficPool,
   pickFairRespawn,
   stepHighwayTraffic,
@@ -85,5 +86,13 @@ describe('Highway AI Traffic & AABB Collision System', () => {
     });
     expect(hit).toBeNull();
     expect(makasCount).toBe(1);
+  });
+
+  it('uses subpath-safe relative ./models/ URLs for every GLB traffic archetype (GitHub Pages compatible)', () => {
+    for (const arch of TRAFFIC_ARCHETYPES) {
+      if (arch.modelUrl) {
+        expect(arch.modelUrl.startsWith('./models/')).toBe(true);
+      }
+    }
   });
 });

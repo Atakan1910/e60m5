@@ -23,7 +23,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'sedan',
     label: 'BMW F90 M5',
-    modelUrl: '/models/2018_bmw_m5_f90.glb',
+    modelUrl: './models/2018_bmw_m5_f90.glb',
     modelId: 'f90-m5',
     bodyColor: '#aeb8c6',
     accentColor: '#1f2530',
@@ -38,7 +38,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'sedan',
     label: 'Mercedes C63 AMG',
-    modelUrl: '/models/w204_c63_bs.glb',
+    modelUrl: './models/w204_c63_bs.glb',
     modelId: 'w204-c63',
     bodyColor: '#1a2f52',
     accentColor: '#18202c',
@@ -53,7 +53,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'sedan',
     label: 'VW Golf 7 GTI',
-    modelUrl: '/models/vw_golf7_gti.glb',
+    modelUrl: './models/vw_golf7_gti.glb',
     modelId: 'vw-golf7-gti',
     bodyColor: '#d92632',
     accentColor: '#181b20',
@@ -68,7 +68,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'sedan',
     label: 'Mitsubishi Evo IX',
-    modelUrl: '/models/mitsubishi_evo9_mr.glb',
+    modelUrl: './models/mitsubishi_evo9_mr.glb',
     modelId: 'evo-9',
     bodyColor: '#c41e2e',
     accentColor: '#2c3442',
@@ -83,7 +83,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'coupe',
     label: 'Porsche 911 GT3',
-    modelUrl: '/models/porsche_997_gt3.glb',
+    modelUrl: './models/porsche_997_gt3.glb',
     modelId: 'porsche-997',
     bodyColor: '#e4e9f0',
     accentColor: '#141820',
@@ -98,7 +98,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'van',
     label: 'VW Transporter T5',
-    modelUrl: '/models/vw_transporter_t5.glb',
+    modelUrl: './models/vw_transporter_t5.glb',
     modelId: 'vw-t5',
     bodyColor: '#e4e9f0',
     accentColor: '#285496',
@@ -113,7 +113,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'coupe',
     label: 'BMW F82 M4',
-    modelUrl: '/models/f82_m4.glb',
+    modelUrl: './models/f82_m4.glb',
     modelId: 'f82-m4',
     bodyColor: '#2563eb',
     accentColor: '#181c24',
@@ -128,7 +128,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'coupe',
     label: 'BMW F87 M2',
-    modelUrl: '/models/f87_m2.glb',
+    modelUrl: './models/f87_m2.glb',
     modelId: 'f87-m2',
     bodyColor: '#2aa6e8',
     accentColor: '#262d38',
@@ -143,7 +143,7 @@ export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
     kind: 'sedan',
     label: 'BMW F80 M3',
-    modelUrl: '/models/2015_bmw_m3_f80.glb',
+    modelUrl: './models/2015_bmw_m3_f80.glb',
     modelId: 'f80-m3',
     bodyColor: '#6d1826',
     accentColor: '#1a1f28',

@@ -1,4 +1,4 @@
-import { memo, startTransition, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, memo, startTransition, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -442,6 +442,22 @@ function TrafficGlbVisual({
 /**
  * Real-Time 3-Lane Night Highway AI Traffic with Fair Overtaking Gaps & Exact AABB Collision Detection.
  */
+/** Isolates traffic GLB load failures so a missing/offline traffic model gracefully stays procedural instead of crashing the 3D canvas! */
+class TrafficGlbErrorBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
+  public state = { failed: false };
+
+  public static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  public render(): ReactNode {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
 export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }: { active?: boolean }) {
   const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
   // Start at 0 hydrated GLBs so entering Otoyol renders crisp procedural traffic in <30ms with ZERO
@@ -686,7 +702,7 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
           position={[poolRef.current[idx]?.x ?? 0, 0, poolRef.current[idx]?.z ?? 50]}
         >
           {arch.modelUrl && idx < hydratedSlots ? (
-            <Suspense
+            <TrafficGlbErrorBoundary
               fallback={
                 <TrafficVehicleVisual
                   arch={arch}
@@ -696,8 +712,19 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
                 />
               }
             >
-              <TrafficGlbVisual arch={arch} sharedGeos={sharedGeos} sharedMats={sharedMats} />
-            </Suspense>
+              <Suspense
+                fallback={
+                  <TrafficVehicleVisual
+                    arch={arch}
+                    wheelRefs={wheelMatrixRefs.current[idx]}
+                    sharedGeos={sharedGeos}
+                    sharedMats={sharedMats}
+                  />
+                }
+              >
+                <TrafficGlbVisual arch={arch} sharedGeos={sharedGeos} sharedMats={sharedMats} />
+              </Suspense>
+            </TrafficGlbErrorBoundary>
           ) : (
             <TrafficVehicleVisual
               arch={arch}
