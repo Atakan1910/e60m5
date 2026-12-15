@@ -262,8 +262,8 @@ export function ProceduralBmwModel() {
 
   // Sync Web Audio Engine Profile whenever active car changes
   useEffect(() => {
-    v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm);
-  }, [car.engineLayout, car.redlineRpm]);
+    v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm, car.id);
+  }, [car.engineLayout, car.redlineRpm, car.id]);
 
   const signalMaterials = useMemo(() => {
     const left = new THREE.MeshStandardMaterial({
@@ -465,7 +465,7 @@ export function ProceduralBmwModel() {
       signalMaterials.right.color.set('#462c12');
       signalMaterials.right.emissiveIntensity = 0;
     }
-  });
+  }, -5);
 
   const { scaleX, scaleY, scaleZ } = car.proportions;
   const flare = car.fenderFlareBoost;

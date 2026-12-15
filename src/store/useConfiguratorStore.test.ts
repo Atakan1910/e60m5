@@ -3,6 +3,7 @@ import { PAINT_OPTIONS } from '../config/e60Config';
 import {
   areAnyDoorsOpen,
   clampRideHeightMm,
+  computeRadarFine,
   sanitizeHexColor,
   useConfiguratorStore,
 } from './useConfiguratorStore';
@@ -124,7 +125,7 @@ describe('E60 M5 Configurator Store', () => {
     expect(useConfiguratorStore.getState().seatedSeat).toBe('none');
   });
 
-  it('handles venues, weather, cabin ambient lighting, and driving modes cleanly', () => {
+  it('handles venues, weather, and driving modes cleanly', () => {
     const store = useConfiguratorStore.getState();
 
     store.setDrivingMode('highway');
@@ -179,12 +180,36 @@ describe('E60 M5 Configurator Store', () => {
     store.setWeatherMode('snow');
     expect(useConfiguratorStore.getState().weatherMode).toBe('snow');
 
-    store.setAmbientLightColor('#FF243C');
-    expect(useConfiguratorStore.getState().ambientLightOn).toBe(true);
-    expect(useConfiguratorStore.getState().ambientLightColor).toBe('#ff243c');
-
     // Reset back to clean defaults
     store.setVenueId('borusan');
     store.setWeatherMode('clear');
+  });
+
+  it('computes Turkish EDS radar speeding fines accurately and tracks/resets tickets', () => {
+    expect(computeRadarFine(128)).toBeNull();
+    expect(computeRadarFine(130)).toBeNull();
+    expect(computeRadarFine(148)?.fineTl).toBe(2167);
+    expect(computeRadarFine(182)?.fineTl).toBe(4512);
+    expect(computeRadarFine(220)?.fineTl).toBe(9267);
+
+    const store = useConfiguratorStore.getState();
+    store.setDrivingMode('highway');
+    store.issueRadarTicket(125, 'BMW E60 M5', 140);
+    expect(useConfiguratorStore.getState().radarTicketCount).toBe(0);
+
+    store.issueRadarTicket(192, 'BMW E60 M5', 320);
+    const s1 = useConfiguratorStore.getState();
+    expect(s1.radarTicketCount).toBe(1);
+    expect(s1.totalFineTl).toBe(4512);
+    expect(s1.activeRadarTicket?.excessKmh).toBe(62);
+    expect(s1.activeRadarTicket?.ticketCode).toBe('EDS-0001');
+
+    store.dismissRadarTicket();
+    expect(useConfiguratorStore.getState().activeRadarTicket).toBeNull();
+
+    store.restartHighway();
+    expect(useConfiguratorStore.getState().radarTicketCount).toBe(0);
+    expect(useConfiguratorStore.getState().totalFineTl).toBe(0);
+    store.setVenueId('borusan');
   });
 });

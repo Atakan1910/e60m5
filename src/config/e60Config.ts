@@ -131,8 +131,8 @@ export const CAMERA_PRESETS: readonly CameraPreset[] = [
   {
     id: 'hero',
     label: 'Bayi Önü',
-    position: [4.65, 1.62, 5.85],
-    target: [-0.25, 1.25, -0.95],
+    position: [5.05, 1.68, 6.25],
+    target: [-0.45, 0.42, -0.2],
   },
   {
     id: 'front',

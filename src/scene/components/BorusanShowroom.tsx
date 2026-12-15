@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import * as THREE from 'three';
 import type { QualityMode } from '../../store/useConfiguratorStore';
 import {
@@ -11,8 +11,6 @@ import { GroundContactShadow } from './GroundContactShadow';
 interface BorusanShowroomProps {
   nightMode: boolean;
   qualityMode: QualityMode;
-  modelReady: boolean;
-  carKey: string;
   wetFloor?: boolean;
   active?: boolean;
 }
@@ -160,10 +158,9 @@ function buildSkyGradientTexture(nightMode: boolean): THREE.CanvasTexture | null
   return tex;
 }
 
-export function BorusanShowroom({
+export const BorusanShowroom = memo(function BorusanShowroom({
   nightMode,
   qualityMode,
-  carKey,
   wetFloor = false,
   active = true,
 }: BorusanShowroomProps) {
@@ -209,7 +206,7 @@ export function BorusanShowroom({
           envMapIntensity={floorEnvIntensity}
         />
       </mesh>
-      <GroundContactShadow carKey={carKey} opacity={nightMode ? 0.86 : 0.68} />
+      <GroundContactShadow opacity={nightMode ? 0.86 : 0.68} />
 
       {/* ==================== 3. PAINTED PARKING BAY LINES & CONCRETE WHEEL STOPS ==================== */}
       {/* Crisp white parking bay dividers (Car sits squarely inside center VIP bay!) */}
@@ -552,4 +549,4 @@ export function BorusanShowroom({
       {/* Architectural night point lights live in persistent VenueLightRig (StudioVenues.tsx) so venue switches never recompile WebGL shaders */}
     </group>
   );
-}
+});

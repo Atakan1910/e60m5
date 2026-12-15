@@ -1,23 +1,29 @@
 :root {
-  --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-display: 'Rajdhani', 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-ui: 'Space Grotesk', 'Inter', system-ui, sans-serif;
   --font-body: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-  /* Night Garage Theme (Default) */
-  --bg-canvas: #07090d;
-  --surface-panel: rgba(12, 16, 23, 0.78);
-  --surface-elevated: rgba(22, 28, 39, 0.86);
-  --surface-hover: rgba(38, 47, 64, 0.9);
-  --border-subtle: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.24);
+  /* AAA Motorsport Showroom Obsidian + Champagne-Amber + M-Cyan Telemetry Tokens */
+  --bg-canvas: #080a0f;
+  --surface-panel: rgba(11, 14, 20, 0.86);
+  --surface-elevated: rgba(20, 24, 33, 0.88);
+  --surface-hover: rgba(33, 39, 52, 0.94);
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(232, 168, 73, 0.48);
 
-  --text-primary: #f2f5fa;
-  --text-secondary: #98a4b8;
-  --text-muted: #677389;
+  --text-primary: #f5f7fb;
+  --text-secondary: #9aa5b8;
+  --text-muted: #6c768a;
 
-  /* Brand & Semantic Accents — M Motorsport inspired */
-  --accent-primary: #2d7ff9;
-  --accent-m-red: #e32636;
+  /* Primary Warm Champagne-Amber + Telemetry M-Cyan & Motorsport Crimson */
+  --accent-primary: #e8a849;
+  --accent-soft: rgba(232, 168, 73, 0.16);
+  --accent-border: rgba(232, 168, 73, 0.72);
+  --accent-glow: rgba(232, 168, 73, 0.28);
+  --accent-cyan: #2ec4f1;
+  --accent-cyan-soft: rgba(46, 196, 241, 0.18);
+  --accent-m-red: #e63946;
   --accent-signal: #ff9c24;
   --accent-success: #22c55e;
   --accent-warning: #f59e0b;
@@ -25,11 +31,11 @@
 
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 18px;
+  --radius-lg: 16px;
   --radius-pill: 999px;
 
   --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
-  --shadow-panel: 0 20px 50px rgba(0, 0, 0, 0.45);
+  --shadow-panel: 0 22px 54px rgba(0, 0, 0, 0.62);
 }
 
 [data-theme='light'] {

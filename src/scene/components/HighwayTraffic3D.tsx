@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, startTransition, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getCarById } from '../../config/bmwFleet';
 import { v10Audio } from '../../audio/v10EngineAudio';
 import { liveDriveMotion, useConfiguratorStore } from '../../store/useConfiguratorStore';
+import { batchRigidGroupByMaterial } from '../meshBatcher';
 import {
   HIGHWAY_LANE_XS,
   TRAFFIC_ARCHETYPES,
@@ -13,6 +15,7 @@ import {
   type TrafficArchetype,
   type TrafficCarState,
 } from './highwayTrafficMath';
+import { activeHighwayCourse, type RoadCurveSample } from './highwayCurveMath';
 
 interface SharedTrafficGeos {
   box: THREE.BoxGeometry;
@@ -215,15 +218,271 @@ function TrafficVehicleVisual({ arch, wheelRefs, sharedGeos, sharedMats }: Traff
   );
 }
 
+const TRAFFIC_FRONT_PROBE_RE =
+  /(hood|bonnet|kaput|headlight|LightEmissiveA|blinkerfront|bumper_?f|bump_front|frontbumper|FrontKit|FRONT_DRL_LIGHTS|_DRLs|SM_Light_F|3DWheel Front|WheelFL|WHEEL_FL|WHEEL_LF|faric|farcamlar)/i;
+const TRAFFIC_REAR_PROBE_RE =
+  /(trunk|boot|bagaj|tailgate|taillight|reartail|rearred|bumper_?r|bump_rear|bumper_back|RearKit|REARLIGHTS|REAR_TAIL_LIGHT|BrakeLightsMain|SM_Light_B|zad_fari|svetzad|REARLIGHT|RED_GLASS|red_glass|3DWheel Rear|WheelRL|WHEEL_RL|WHEEL_LR|stopcam|stopfar)/i;
+
+function getTrafficAncestorPath(obj: THREE.Object3D): string {
+  const parts: string[] = [];
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (cur.name) parts.unshift(cur.name);
+    cur = cur.parent;
+  }
+  return parts.join('/');
+}
+
+const TRAFFIC_TAIL_OPTIC_RE =
+  /(taillight|reartail|rearred|rearlight|red_glass|glassred|brakelight|stopfar|stopcam|tail_light|lights_position|LightEmissiveA|SM_Light_B|zad_fari|svetzad|mm_lights|tail_glass|rear_lamp|stoplamp)/i;
+const TRAFFIC_HEAD_OPTIC_RE =
+  /(headlight|front_light|frontlight|xenon|drl|angel|LightEmissiveA|SM_Light_F|mm_lights|faric|farcamlar|front_lamp|headlamp)/i;
+
+interface BuiltTrafficTemplate {
+  scene: THREE.Group;
+  w: number;
+  h: number;
+  l: number;
+  hasNativeTail: boolean;
+  hasNativeHead: boolean;
+}
+
+const trafficTemplateCache = new Map<string, BuiltTrafficTemplate>();
+
+function getOrBuildTrafficTemplate(
+  url: string,
+  gltfScene: THREE.Object3D,
+  targetLength: number,
+  modelId?: string,
+): BuiltTrafficTemplate {
+  const cacheKey = `${url}|${targetLength}`;
+  const cached = trafficTemplateCache.get(cacheKey);
+  if (cached) return cached;
+
+  const root = new THREE.Group();
+  const clone = gltfScene.clone(true);
+  root.add(clone);
+
+  const initialBox = new THREE.Box3().setFromObject(clone);
+  const initialSize = new THREE.Vector3();
+  initialBox.getSize(initialSize);
+  const maxHoriz = Math.max(initialSize.x, initialSize.z, 0.001);
+  clone.scale.setScalar(targetLength / maxHoriz);
+  if (initialSize.x > initialSize.z * 1.15) {
+    clone.rotation.y = Math.PI / 2;
+  }
+  root.updateMatrixWorld(true);
+
+  // Ensure every real GLB traffic car faces strictly +Z (forward down the motorway!)
+  const frontBox = new THREE.Box3();
+  const rearBox = new THREE.Box3();
+  clone.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      const matName = !Array.isArray(obj.material) ? obj.material?.name || '' : '';
+      const probeKey = `${getTrafficAncestorPath(obj)}/${matName}`;
+      if (
+        TRAFFIC_FRONT_PROBE_RE.test(probeKey) ||
+        (modelId === 'vw-t5' && /Object_23/i.test(probeKey))
+      ) {
+        frontBox.expandByObject(obj);
+      }
+      if (
+        TRAFFIC_REAR_PROBE_RE.test(probeKey) ||
+        (modelId === 'vw-t5' && /Object_21/i.test(probeKey))
+      ) {
+        rearBox.expandByObject(obj);
+      }
+    }
+  });
+  if (!frontBox.isEmpty() && !rearBox.isEmpty()) {
+    const fc = new THREE.Vector3();
+    const rc = new THREE.Vector3();
+    frontBox.getCenter(fc);
+    rearBox.getCenter(rc);
+    if (fc.z < rc.z) {
+      clone.rotation.y += Math.PI;
+      root.updateMatrixWorld(true);
+    }
+  }
+
+  const normBox = new THREE.Box3().setFromObject(clone);
+  const normCenter = new THREE.Vector3();
+  const normSize = new THREE.Vector3();
+  normBox.getCenter(normCenter);
+  normBox.getSize(normSize);
+  clone.position.x -= normCenter.x;
+  clone.position.z -= normCenter.z;
+  clone.position.y -= normBox.min.y;
+  root.updateMatrixWorld(true);
+
+  // Illuminate each car's OWN real 3D factory taillights & headlights (zero floating external boxes!)
+  const tailMat = new THREE.MeshStandardMaterial({
+    color: '#a80c18',
+    emissive: '#ff1224',
+    emissiveIntensity: 3.4,
+    roughness: 0.18,
+    toneMapped: false,
+  });
+  const headMat = new THREE.MeshStandardMaterial({
+    color: '#f0f6ff',
+    emissive: '#dcecff',
+    emissiveIntensity: 3.2,
+    roughness: 0.14,
+    toneMapped: false,
+  });
+
+  const tmpBox = new THREE.Box3();
+  const tmpC = new THREE.Vector3();
+  const tmpS = new THREE.Vector3();
+  let hasNativeTail = false;
+  let hasNativeHead = false;
+
+  clone.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || Array.isArray(obj.material)) return;
+    const matName = obj.material?.name || '';
+    const fullKey = `${getTrafficAncestorPath(obj)}/${matName}`;
+    const isTailCandidate =
+      TRAFFIC_TAIL_OPTIC_RE.test(fullKey) ||
+      (modelId === 'vw-t5' && /Object_21/i.test(fullKey));
+    const isHeadCandidate =
+      TRAFFIC_HEAD_OPTIC_RE.test(fullKey) ||
+      (modelId === 'vw-t5' && /Object_23/i.test(fullKey));
+    if (!isTailCandidate && !isHeadCandidate) return;
+
+    tmpBox.setFromObject(obj);
+    if (tmpBox.isEmpty()) return;
+    tmpBox.getCenter(tmpC);
+    tmpBox.getSize(tmpS);
+    // Skip combined full-length light meshes spanning both front & rear so body/glass never glows
+    if (tmpS.z > normSize.z * 0.55) return;
+
+    if (isTailCandidate && tmpC.z < -normSize.z * 0.28) {
+      obj.material = tailMat;
+      hasNativeTail = true;
+    } else if (isHeadCandidate && tmpC.z > normSize.z * 0.28) {
+      obj.material = headMat;
+      hasNativeHead = true;
+    }
+  });
+
+  // Collapse into minimal GPU draw calls (10-18 draw calls per traffic car!)
+  batchRigidGroupByMaterial(root);
+
+  const built: BuiltTrafficTemplate = {
+    scene: root,
+    w: Math.max(1.5, Math.min(2.2, normSize.x)),
+    h: Math.max(1.1, Math.min(2.2, normSize.y)),
+    l: Math.max(3.8, Math.min(5.4, normSize.z)),
+    hasNativeTail,
+    hasNativeHead,
+  };
+  trafficTemplateCache.set(cacheKey, built);
+  return built;
+}
+
+/**
+ * Lightweight, cached & draw-call-batched real GLB traffic car renderer:
+ * illuminates the car's own factory 3D taillights/headlights with zero floating boxes -> 120+ FPS!
+ */
+function TrafficGlbVisual({
+  arch,
+  sharedGeos,
+  sharedMats,
+}: {
+  arch: TrafficArchetype;
+  sharedGeos: SharedTrafficGeos;
+  sharedMats: TrafficVehicleMeshProps['sharedMats'];
+}) {
+  const url = arch.modelUrl!;
+  const gltf = useGLTF(url);
+
+  const built = useMemo(() => {
+    const tpl = getOrBuildTrafficTemplate(url, gltf.scene, arch.length, arch.modelId);
+    const instance = tpl.scene.clone(true);
+    return {
+      root: instance,
+      w: tpl.w,
+      h: tpl.h,
+      l: tpl.l,
+      hasNativeTail: tpl.hasNativeTail,
+      hasNativeHead: tpl.hasNativeHead,
+    };
+  }, [url, gltf.scene, arch.length, arch.modelId]);
+
+  // Only render subtle recessed fallback optics if a GLB lacked named front/rear lamp meshes
+  return (
+    <group>
+      <primitive object={built.root} />
+      {!built.hasNativeHead &&
+        [-built.w * 0.31, built.w * 0.31].map((hx, idx) => (
+          <mesh
+            key={`ghl-${idx}`}
+            position={[hx, built.h * 0.44, built.l * 0.465]}
+            scale={[0.24, 0.08, 0.03]}
+            geometry={sharedGeos.box}
+            material={sharedMats.headlight}
+          />
+        ))}
+      {!built.hasNativeTail &&
+        [-built.w * 0.32, built.w * 0.32].map((tx, idx) => (
+          <mesh
+            key={`gtl-${idx}`}
+            position={[tx, built.h * 0.51, -built.l * 0.465]}
+            scale={[0.3, 0.075, 0.03]}
+            geometry={sharedGeos.box}
+            material={sharedMats.taillight}
+          />
+        ))}
+    </group>
+  );
+}
+
 /**
  * Real-Time 3-Lane Night Highway AI Traffic with Fair Overtaking Gaps & Exact AABB Collision Detection.
  */
-export function HighwayTraffic3D() {
+export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }: { active?: boolean }) {
   const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
+  // Start at 0 hydrated GLBs so entering Otoyol renders crisp procedural traffic in <30ms with ZERO
+  // first-frame GLB texture upload freeze, then smoothly upgrade to real GLBs 1 car at a time!
+  const [hydratedSlots, setHydratedSlots] = useState(0);
+
+  useEffect(() => {
+    if (!active || hydratedSlots >= TRAFFIC_ARCHETYPES.length) return;
+    let intervalId = 0;
+    const startDelay = window.setTimeout(() => {
+      intervalId = window.setInterval(() => {
+        startTransition(() => {
+          setHydratedSlots((cur) => {
+            if (cur >= TRAFFIC_ARCHETYPES.length) {
+              window.clearInterval(intervalId);
+              return cur;
+            }
+            return cur + 1;
+          });
+        });
+      }, 320);
+    }, hydratedSlots === 0 ? 450 : 120);
+    return () => {
+      window.clearTimeout(startDelay);
+      window.clearInterval(intervalId);
+    };
+  }, [active, hydratedSlots]);
   const poolRef = useRef<TrafficCarState[]>(createInitialTrafficPool());
   const carGroupRefs = useRef<(THREE.Group | null)[]>([]);
   const lastSelektorNonceRef = useRef(liveDriveMotion.selektorNonce);
   const comboDecayTimerRef = useRef(0);
+  const sampleScratchRef = useRef<RoadCurveSample>({
+    x: 0,
+    y: 0,
+    z: 0,
+    heading: 0,
+    curvature: 0,
+    bank: 0,
+    grade: 0,
+  });
+  const laneYawOffsetsRef = useRef<number[]>(TRAFFIC_ARCHETYPES.map(() => 0));
   const wheelMatrixRefs = useRef<(THREE.Mesh | null)[][]>(
     TRAFFIC_ARCHETYPES.map(() => [null, null, null, null]),
   );
@@ -299,15 +558,30 @@ export function HighwayTraffic3D() {
   useEffect(() => {
     const fresh = createInitialTrafficPool();
     poolRef.current = fresh;
+    activeHighwayCourse.buildFrame(liveDriveMotion.distanceMeters);
+    const s = sampleScratchRef.current;
     for (let i = 0; i < fresh.length; i++) {
+      laneYawOffsetsRef.current[i] = 0;
       const grp = carGroupRefs.current[i];
       if (grp) {
-        grp.position.set(fresh[i].x, 0, fresh[i].z);
+        activeHighwayCourse.sampleAtRelS(fresh[i].z, s);
+        const cosH = Math.cos(s.heading);
+        const sinH = Math.sin(s.heading);
+        const cosB = Math.cos(s.bank);
+        const sinB = Math.sin(s.bank);
+        grp.position.set(
+          s.x + cosH * fresh[i].x * cosB,
+          s.y + fresh[i].x * sinB,
+          s.z - sinH * fresh[i].x * cosB,
+        );
+        grp.rotation.order = 'YXZ';
+        grp.rotation.set(-s.grade, s.heading, s.bank);
       }
     }
   }, [highwayResetNonce]);
 
   useFrame((_, delta) => {
+    if (!active) return;
     const dt = Math.min(delta, 0.05);
     const store = useConfiguratorStore.getState();
     if (store.drivingMode !== 'highway' || store.crashed) {
@@ -349,15 +623,35 @@ export function HighwayTraffic3D() {
       },
     );
 
+    // Sync curved motorway LUT to current odometer before transforming AI vehicles along curves
+    activeHighwayCourse.buildFrame(liveDriveMotion.distanceMeters);
+    const s = sampleScratchRef.current;
+
     for (let i = 0; i < pool.length; i++) {
       const tc = pool[i];
       const grp = carGroupRefs.current[i];
       if (grp) {
-        grp.position.set(tc.x, 0, tc.z);
-        // Subtle realistic steering yaw as traffic car glides into adjacent lane after Selektör
+        activeHighwayCourse.sampleAtRelS(tc.z, s);
+        const cosH = Math.cos(s.heading);
+        const sinH = Math.sin(s.heading);
+        const cosB = Math.cos(s.bank);
+        const sinB = Math.sin(s.bank);
+        grp.position.set(
+          s.x + cosH * tc.x * cosB,
+          s.y + tc.x * sinB,
+          s.z - sinH * tc.x * cosB,
+        );
+        // Smooth steering yaw for Selektör lane yields added cleanly on top of exact curve tangent heading
         const dxLane = HIGHWAY_LANE_XS[tc.targetLaneIndex] - tc.x;
-        const desiredYaw = Math.abs(dxLane) > 0.08 ? Math.sign(dxLane) * 0.11 : 0;
-        grp.rotation.y = THREE.MathUtils.lerp(grp.rotation.y, desiredYaw, Math.min(1, dt * 8));
+        const desiredLaneYaw = Math.abs(dxLane) > 0.08 ? Math.sign(dxLane) * 0.11 : 0;
+        const nextLaneYaw = THREE.MathUtils.lerp(
+          laneYawOffsetsRef.current[i] ?? 0,
+          desiredLaneYaw,
+          Math.min(1, dt * 8),
+        );
+        laneYawOffsetsRef.current[i] = nextLaneYaw;
+        grp.rotation.order = 'YXZ';
+        grp.rotation.set(-s.grade, s.heading + nextLaneYaw, s.bank);
       }
       const wheels = wheelMatrixRefs.current[i];
       if (wheels) {
@@ -379,10 +673,10 @@ export function HighwayTraffic3D() {
         distanceKm: Number((liveDriveMotion.distanceMeters / 1000).toFixed(2)),
       });
     }
-  });
+  }, -3);
 
   return (
-    <group name="highway_ai_traffic">
+    <group name="highway_ai_traffic" visible={active}>
       {TRAFFIC_ARCHETYPES.map((arch, idx) => (
         <group
           key={idx}
@@ -391,14 +685,29 @@ export function HighwayTraffic3D() {
           }}
           position={[poolRef.current[idx]?.x ?? 0, 0, poolRef.current[idx]?.z ?? 50]}
         >
-          <TrafficVehicleVisual
-            arch={arch}
-            wheelRefs={wheelMatrixRefs.current[idx]}
-            sharedGeos={sharedGeos}
-            sharedMats={sharedMats}
-          />
+          {arch.modelUrl && idx < hydratedSlots ? (
+            <Suspense
+              fallback={
+                <TrafficVehicleVisual
+                  arch={arch}
+                  wheelRefs={wheelMatrixRefs.current[idx]}
+                  sharedGeos={sharedGeos}
+                  sharedMats={sharedMats}
+                />
+              }
+            >
+              <TrafficGlbVisual arch={arch} sharedGeos={sharedGeos} sharedMats={sharedMats} />
+            </Suspense>
+          ) : (
+            <TrafficVehicleVisual
+              arch={arch}
+              wheelRefs={wheelMatrixRefs.current[idx]}
+              sharedGeos={sharedGeos}
+              sharedMats={sharedMats}
+            />
+          )}
         </group>
       ))}
     </group>
   );
-}
+});

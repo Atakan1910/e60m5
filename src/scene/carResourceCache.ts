@@ -68,8 +68,8 @@ const preloadedUrls = new Set<string>();
  */
 export function requestGlbPreload(url: string, preloadFn: (u: string) => void): void {
   if (!url || url.startsWith('blob:') || preloadedUrls.has(url)) return;
-  // Cap preloaded history so we don't blindly retain all 39 GLBs in memory
-  if (preloadedUrls.size > 12) {
+  // Cap preloaded history so hovered + idle-prefetched cars across brands stay warm without unbounded VRAM
+  if (preloadedUrls.size > 24) {
     const first = preloadedUrls.values().next().value;
     if (first) preloadedUrls.delete(first);
   }

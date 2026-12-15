@@ -36,6 +36,33 @@ export interface MakasToastEvent {
   label: string;
 }
 
+export const HIGHWAY_SPEED_LIMIT_KMH = 130;
+
+export interface RadarTicket {
+  id: number;
+  ticketCode: string;
+  carName: string;
+  speedKmh: number;
+  limitKmh: number;
+  excessKmh: number;
+  fineTl: number;
+  tierLabel: string;
+  kmMark: string;
+}
+
+/** Turkish motorway EDS speed radar fine tiers (130 km/h limit) */
+export function computeRadarFine(
+  speedKmh: number,
+  limitKmh = HIGHWAY_SPEED_LIMIT_KMH,
+): { fineTl: number; tierLabel: string } | null {
+  const rounded = Math.round(speedKmh);
+  if (rounded <= limitKmh) return null;
+  const pct = ((rounded - limitKmh) / limitKmh) * 100;
+  if (pct <= 30) return { fineTl: 2167, tierLabel: '%10–30 Hız Aşımı' };
+  if (pct <= 50) return { fineTl: 4512, tierLabel: '%30–50 Hız Aşımı' };
+  return { fineTl: 9267, tierLabel: '%50+ Aşırı Hız' };
+}
+
 const BEST_MAKAS_STORAGE_KEY = 'performans_garaji_best_makas_v1';
 
 function readBestMakasScore(): number {
@@ -59,13 +86,31 @@ function writeBestMakasScore(score: number): void {
   }
 }
 
+import { activeHighwayCourse } from '../scene/components/highwayCurveMath';
+
 /**
  * Shared 60-FPS mutable motion channel (zero React re-renders!) so vehicle steering,
- * highway traffic collision, Selektör flash, run stats, and CameraRig stay frame-locked.
+ * curved highway physics, traffic collision, Selektör flash, run stats, and CameraRig stay frame-locked.
  */
 export const liveDriveMotion = {
   laneX: 0,
+  laneY: 0,
+  sprungY: 0,
+  latVel: 0,
+  rootRotX: 0,
   yawRad: 0,
+  rootRotZ: 0,
+  rollRad: 0,
+  pitchRad: 0,
+  lateralG: 0,
+  roadCurvature: 0,
+  roadBankRad: 0,
+  roadGradeRad: 0,
+  lookAheadHeading: 0,
+  upcomingCurveDir: 0 as -1 | 0 | 1,
+  upcomingCurveSeverity: 0 as 0 | 1 | 2 | 3,
+  upcomingCurveChicane: false,
+  barrierScrape: 0,
   crashShake: 0,
   maxSpeedKmh: 10,
   distanceMeters: 0,
@@ -75,6 +120,35 @@ export const liveDriveMotion = {
   selektorNonce: 0,
   bestCombo: 0,
 };
+
+function resetHighwayLiveMotion(isHighway: boolean): void {
+  liveDriveMotion.laneX = 0;
+  liveDriveMotion.laneY = 0;
+  liveDriveMotion.latVel = 0;
+  liveDriveMotion.rootRotX = 0;
+  liveDriveMotion.yawRad = 0;
+  liveDriveMotion.rootRotZ = 0;
+  liveDriveMotion.rollRad = 0;
+  liveDriveMotion.pitchRad = 0;
+  liveDriveMotion.lateralG = 0;
+  liveDriveMotion.roadCurvature = 0;
+  liveDriveMotion.roadBankRad = 0;
+  liveDriveMotion.roadGradeRad = 0;
+  liveDriveMotion.lookAheadHeading = 0;
+  liveDriveMotion.upcomingCurveDir = 0;
+  liveDriveMotion.upcomingCurveSeverity = 0;
+  liveDriveMotion.upcomingCurveChicane = false;
+  liveDriveMotion.barrierScrape = 0;
+  liveDriveMotion.crashShake = 0;
+  liveDriveMotion.maxSpeedKmh = isHighway ? 10 : 0;
+  liveDriveMotion.distanceMeters = 0;
+  liveDriveMotion.bestCombo = 0;
+  if (isHighway) {
+    // Generate a brand-new non-repeating curved motorway course on every highway session/restart!
+    const freshSeed = ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 1337;
+    activeHighwayCourse.reset(freshSeed);
+  }
+}
 
 export interface DoorsState {
   frontLeft: boolean;
@@ -112,15 +186,13 @@ export interface ConfiguratorState {
   // Suspension / Air Ride Lowering (0 = Stock, -80 = Slammed)
   rideHeightMm: number;
 
-  // Lighting (NO underglow per user request — cabin interior ambient light only!)
+  // Lighting (strictly exterior factory optics — zero underglow & zero cabin ambient light)
   angelEyesOn: boolean;
   angelEyesColor: string;
   angelEyesEffect: AngelEyesEffectId;
   angelEyesEffectNonce: number;
   headlightsOn: boolean;
   signalMode: SignalMode;
-  ambientLightOn: boolean;
-  ambientLightColor: string;
 
   // Venue, Weather, Driving Mode, Exhaust Flames & Brand Gauge Cluster
   venueId: VenueId;
@@ -140,6 +212,12 @@ export interface ConfiguratorState {
   makasCombo: number;
   bestMakasScore: number;
   makasToast: MakasToastEvent | null;
+
+  // Highway Roadside Speed Radar Tickets (EDS)
+  radarTicketCount: number;
+  totalFineTl: number;
+  activeRadarTicket: RadarTicket | null;
+  radarFlashNonce: number;
 
   // Articulated parts
   hoodOpen: boolean;
@@ -202,6 +280,8 @@ export interface ConfiguratorState {
   setPhotoMode: (on: boolean) => void;
   awardMakas: (basePoints: number, vehicleLabel: string) => void;
   resetMakasCombo: () => void;
+  issueRadarTicket: (speedKmh: number, carName: string, distanceMeters: number) => void;
+  dismissRadarTicket: () => void;
   setVolume: (volume: number) => void;
   setCustomAudioName: (name: string | null) => void;
   setVenueId: (venue: VenueId) => void;
@@ -210,8 +290,6 @@ export interface ConfiguratorState {
   triggerCrash: (info: CrashInfo) => void;
   restartHighway: () => void;
   toggleExhaustFlames: () => void;
-  setAmbientLightOn: (on: boolean) => void;
-  setAmbientLightColor: (hex: string) => void;
   toggleGaugeCluster: () => void;
   setGlbModel: (url: string | null, name: string | null) => void;
   setGlbReport: (report: GlbRigReport | null) => void;
@@ -253,8 +331,6 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   angelEyesEffectNonce: 0,
   headlightsOn: false,
   signalMode: 'off',
-  ambientLightOn: true,
-  ambientLightColor: '#ff8a1e',
 
   venueId: 'borusan',
   weatherMode: 'clear',
@@ -272,6 +348,11 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   makasCombo: 0,
   bestMakasScore: readBestMakasScore(),
   makasToast: null,
+
+  radarTicketCount: 0,
+  totalFineTl: 0,
+  activeRadarTicket: null,
+  radarFlashNonce: 0,
 
   hoodOpen: false,
   trunkOpen: false,
@@ -477,6 +558,32 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       };
     }),
   resetMakasCombo: () => set({ makasCombo: 0 }),
+  issueRadarTicket: (speedKmh, carName, distanceMeters) =>
+    set((s) => {
+      const fine = computeRadarFine(speedKmh, HIGHWAY_SPEED_LIMIT_KMH);
+      if (!fine) return s;
+      const nextCount = s.radarTicketCount + 1;
+      const roundedSpeed = Math.round(speedKmh);
+      const kmVal = Math.max(0.1, distanceMeters / 1000).toFixed(1);
+      const ticket: RadarTicket = {
+        id: (s.activeRadarTicket?.id ?? 0) + 1,
+        ticketCode: `EDS-${String(nextCount).padStart(4, '0')}`,
+        carName,
+        speedKmh: roundedSpeed,
+        limitKmh: HIGHWAY_SPEED_LIMIT_KMH,
+        excessKmh: roundedSpeed - HIGHWAY_SPEED_LIMIT_KMH,
+        fineTl: fine.fineTl,
+        tierLabel: fine.tierLabel,
+        kmMark: `KM ${kmVal}`,
+      };
+      return {
+        radarTicketCount: nextCount,
+        totalFineTl: s.totalFineTl + fine.fineTl,
+        activeRadarTicket: ticket,
+        radarFlashNonce: s.radarFlashNonce + 1,
+      };
+    }),
+  dismissRadarTicket: () => set({ activeRadarTicket: null }),
   setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)) }),
   setCustomAudioName: (customAudioName) => set({ customAudioName }),
   setVenueId: (venueId) =>
@@ -490,12 +597,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
             : 'static';
       const activeDynamic = nextDriving !== 'static';
       const isHighway = nextDriving === 'highway';
-      liveDriveMotion.laneX = 0;
-      liveDriveMotion.yawRad = 0;
-      liveDriveMotion.crashShake = 0;
-      liveDriveMotion.maxSpeedKmh = isHighway ? 10 : 0;
-      liveDriveMotion.distanceMeters = 0;
-      liveDriveMotion.bestCombo = 0;
+      resetHighwayLiveMotion(isHighway);
       return {
         venueId,
         drivingMode: nextDriving,
@@ -507,6 +609,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         makasScore: isHighway ? 0 : s.makasScore,
         makasCombo: 0,
         makasToast: null,
+        radarTicketCount: isHighway ? 0 : s.radarTicketCount,
+        totalFineTl: isHighway ? 0 : s.totalFineTl,
+        activeRadarTicket: null,
         steerDir: 0,
         crashed: false,
         crashInfo: null,
@@ -535,12 +640,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
               : s.venueId;
       const activeDynamic = drivingMode !== 'static';
       const isHighway = drivingMode === 'highway';
-      liveDriveMotion.laneX = 0;
-      liveDriveMotion.yawRad = 0;
-      liveDriveMotion.crashShake = 0;
-      liveDriveMotion.maxSpeedKmh = isHighway ? 10 : 0;
-      liveDriveMotion.distanceMeters = 0;
-      liveDriveMotion.bestCombo = 0;
+      resetHighwayLiveMotion(isHighway);
       return {
         drivingMode,
         venueId: nextVenue,
@@ -552,6 +652,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         makasScore: isHighway ? 0 : s.makasScore,
         makasCombo: 0,
         makasToast: null,
+        radarTicketCount: isHighway ? 0 : s.radarTicketCount,
+        totalFineTl: isHighway ? 0 : s.totalFineTl,
+        activeRadarTicket: null,
         steerDir: 0,
         crashed: false,
         crashInfo: null,
@@ -585,12 +688,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
     })),
   restartHighway: () =>
     set((s) => {
-      liveDriveMotion.laneX = 0;
-      liveDriveMotion.yawRad = 0;
-      liveDriveMotion.crashShake = 0;
-      liveDriveMotion.maxSpeedKmh = 10;
-      liveDriveMotion.distanceMeters = 0;
-      liveDriveMotion.bestCombo = 0;
+      resetHighwayLiveMotion(true);
       return {
         drivingMode: 'highway',
         venueId: 'highway',
@@ -605,6 +703,9 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         makasScore: 0,
         makasCombo: 0,
         makasToast: null,
+        radarTicketCount: 0,
+        totalFineTl: 0,
+        activeRadarTicket: null,
         steerDir: 0,
         speedKmh: 10,
         gear: 1,
@@ -613,12 +714,6 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       };
     }),
   toggleExhaustFlames: () => set((s) => ({ exhaustFlamesOn: !s.exhaustFlamesOn })),
-  setAmbientLightOn: (ambientLightOn) => set({ ambientLightOn }),
-  setAmbientLightColor: (hex) =>
-    set((s) => ({
-      ambientLightColor: sanitizeHexColor(hex, s.ambientLightColor),
-      ambientLightOn: true,
-    })),
   toggleGaugeCluster: () => set((s) => ({ showGaugeCluster: !s.showGaugeCluster })),
   setGlbModel: (glbUrl, glbName) => set({ glbUrl, glbName, glbError: null }),
   setGlbReport: (glbReport) => set({ glbReport }),

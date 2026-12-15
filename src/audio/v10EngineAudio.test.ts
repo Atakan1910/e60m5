@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  E60_SAMPLE_BANDS,
   HIGHWAY_BASE_SPEED_KMH,
   IDLE_RPM,
   REDLINE_RPM,
+  computeE60BusGain,
+  computeSampleBandMix,
   computeV10FiringFrequency,
   stepDrivingPhysics,
   stepEngineRpm,
@@ -142,5 +145,37 @@ describe('S85 V10 Engine Audio Math & Dynamic Driving Physics', () => {
     expect(state.speedKmh).toBe(0);
     expect(state.gear).toBe(0);
     expect(state.rpm).toBe(0);
+  });
+
+  it('computes equal-power octave-symmetric mix for pure 12-band BMW S85B50 V10 samples', () => {
+    for (const testRpm of [800, 1200, 1960, 3200, 4400, 5800, 7000, 7600, 8250]) {
+      const mix = computeSampleBandMix(testRpm, E60_SAMPLE_BANDS);
+      expect(mix).toHaveLength(E60_SAMPLE_BANDS.length);
+      const energy = mix.reduce((sum, entry) => sum + entry.gain * entry.gain, 0);
+      expect(energy).toBeCloseTo(1.0, 5);
+      for (const entry of mix) {
+        expect(entry.playbackRate).toBeGreaterThanOrEqual(0.65);
+        expect(entry.playbackRate).toBeLessThanOrEqual(1.6);
+      }
+    }
+
+    // Idle band dominates at 800 RPM; top band dominates at 8400 RPM
+    expect(computeSampleBandMix(800, E60_SAMPLE_BANDS)[0].gain).toBe(1);
+    expect(computeSampleBandMix(8400, E60_SAMPLE_BANDS)[E60_SAMPLE_BANDS.length - 1].gain).toBe(1);
+  });
+
+  it('keeps E60 loudness strictly louder on throttle and monotonic with RPM (never dips on gas or swells on idle return)', () => {
+    const rpms = [850, 1500, 2500, 3500, 4500, 6000, 8250];
+    let prevOn = 0;
+    let prevOff = 0;
+    for (const r of rpms) {
+      const gOn = computeE60BusGain(r, REDLINE_RPM, true, false);
+      const gOff = computeE60BusGain(r, REDLINE_RPM, false, false);
+      expect(gOn).toBeGreaterThan(gOff * 1.65);
+      expect(gOn).toBeGreaterThanOrEqual(prevOn);
+      expect(gOff).toBeGreaterThanOrEqual(prevOff);
+      prevOn = gOn;
+      prevOff = gOff;
+    }
   });
 });

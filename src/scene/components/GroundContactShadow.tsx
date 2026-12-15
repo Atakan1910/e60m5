@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import * as THREE from 'three';
 import { getCarById, type BmwCarId } from '../../config/bmwFleet';
+import { useConfiguratorStore } from '../../store/useConfiguratorStore';
 
 let cachedShadowTex: THREE.CanvasTexture | null = null;
 
@@ -74,18 +75,23 @@ function getSoftVehicleShadowTexture(): THREE.CanvasTexture | null {
 }
 
 interface GroundContactShadowProps {
-  carKey: string;
+  carKey?: string;
   opacity?: number;
   y?: number;
 }
 
 /**
  * Zero-FBO, zero-shader-recompile procedural ambient-occlusion contact shadow decal.
- * Replaces expensive <ContactShadows> render-target rebakes on car/venue/day-night switches!
+ * Subscribes directly to activeCarId so parent venues NEVER re-render on car switches!
  */
-export function GroundContactShadow({ carKey, opacity = 0.78, y = 0.002 }: GroundContactShadowProps) {
+export const GroundContactShadow = memo(function GroundContactShadow({
+  carKey,
+  opacity = 0.78,
+  y = 0.002,
+}: GroundContactShadowProps) {
+  const storeCarId = useConfiguratorStore((s) => s.activeCarId);
   const shadowTex = useMemo(() => getSoftVehicleShadowTexture(), []);
-  const car = getCarById(carKey as BmwCarId);
+  const car = getCarById((carKey ?? storeCarId) as BmwCarId);
   const lengthScale = Math.max(4.4, car.lengthMeters * 1.18);
   const widthScale = car.lengthMeters >= 4.9 ? 2.82 : 2.62;
 
@@ -110,4 +116,4 @@ export function GroundContactShadow({ carKey, opacity = 0.78, y = 0.002 }: Groun
       />
     </mesh>
   );
-}
+});

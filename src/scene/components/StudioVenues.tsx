@@ -1,26 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getCarById } from '../../config/bmwFleet';
 import { getCarDrivetrain } from '../../config/carDrivetrains';
 import { computeTunedPerformance } from '../../config/tuningConfig';
 import {
+  HIGHWAY_SPEED_LIMIT_KMH,
+  liveDriveMotion,
   useConfiguratorStore,
   type QualityMode,
   type VenueId,
   type WeatherMode,
 } from '../../store/useConfiguratorStore';
+import { v10Audio } from '../../audio/v10EngineAudio';
 import { BorusanShowroom } from './BorusanShowroom';
 import { GroundContactShadow } from './GroundContactShadow';
 import { HighwayTraffic3D } from './HighwayTraffic3D';
+import {
+  HIGHWAY_ROAD_MAX_REL_S,
+  HIGHWAY_ROAD_MIN_REL_S,
+  activeHighwayCourse,
+  type RoadCurveSample,
+} from './highwayCurveMath';
 
 interface StudioVenuesProps {
   venueId: VenueId;
   weatherMode: WeatherMode;
   nightMode: boolean;
   qualityMode: QualityMode;
-  modelReady: boolean;
-  carKey: string;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
@@ -116,15 +123,13 @@ function buildParkingSignTexture(code: string): THREE.CanvasTexture | null {
   return tex;
 }
 
-function UndergroundParkingVenue({
+const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
   weatherMode,
   qualityMode,
-  carKey,
   active,
 }: {
   weatherMode: WeatherMode;
   qualityMode: QualityMode;
-  carKey: string;
   active: boolean;
 }) {
   const isWet = weatherMode === 'rain';
@@ -163,7 +168,7 @@ function UndergroundParkingVenue({
           envMapIntensity={isWet ? 1.65 : 1.15}
         />
       </mesh>
-      <GroundContactShadow carKey={carKey} opacity={0.86} />
+      <GroundContactShadow opacity={0.86} />
 
       {/* Yellow Painted Parking Bay Dividers */}
       {[-1.75, 1.75, -5.2, 5.2].map((x, idx) => (
@@ -258,7 +263,7 @@ function UndergroundParkingVenue({
       </mesh>
     </group>
   );
-}
+});
 
 // ==================== 2. GECE OTOYOLU (KUZEY MARMARA / WANGAN C1 NIGHT HIGHWAY) ====================
 function buildHighwayRoadTexture(): THREE.CanvasTexture | null {
@@ -307,8 +312,36 @@ function buildHighwayRoadTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 22);
+  tex.repeat.set(1, 1);
   tex.anisotropy = 4;
+  return tex;
+}
+
+function buildCurveChevronTexture(): THREE.CanvasTexture | null {
+  const pair = makeCanvas(192, 192);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  // High-contrast Turkish KGM Motorway black & luminous yellow-amber curve direction chevron ("<<<")
+  ctx.fillStyle = '#12151b';
+  ctx.fillRect(0, 0, 192, 192);
+  ctx.strokeStyle = '#ffbe18';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 184, 184);
+
+  // Bold left-pointing chevron arrow (flipped horizontally via scale.x = -1 for right curves!)
+  ctx.fillStyle = '#ffcc22';
+  ctx.beginPath();
+  ctx.moveTo(148, 28);
+  ctx.lineTo(106, 28);
+  ctx.lineTo(42, 96);
+  ctx.lineTo(106, 164);
+  ctx.lineTo(148, 164);
+  ctx.lineTo(84, 96);
+  ctx.closePath();
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -489,8 +522,255 @@ const LAMP_SPACING = 16;
 const GANTRY_SPACING = 58;
 const ROADSIDE_SIGN_SLOTS = 6;
 const ROADSIDE_SIGN_SPACING = 28;
+const CURVE_CHEVRON_SLOTS = 12;
+const CURVE_CHEVRON_SPACING = 14;
+const ONCOMING_CAR_SLOTS = 6;
+const RADAR_CAMERA_SLOTS = 1;
+export const RADAR_CAMERA_SPACING_METERS = 4000;
+const RADAR_CAMERA_SPACING = RADAR_CAMERA_SPACING_METERS;
+const RADAR_FIRST_WORLD_S = 1200;
+const RADAR_WARNING_LEAD_METERS = 160;
 
-function NightHighwayVenue({ weatherMode, active }: { weatherMode: WeatherMode; active: boolean }) {
+// Periodic Curved Motorway Tunnel (at 1 km) & Realistic Suspension Bridge (1 km after tunnel exit!)
+const TUNNEL_FIRST_S = 1000;
+const TUNNEL_LENGTH = 180;
+const TUNNEL_RIBBON_SLICES = 40;
+const BRIDGE_FIRST_S = TUNNEL_FIRST_S + TUNNEL_LENGTH + 1000; // 2180m (exact 1 km after tunnel exit!)
+const BRIDGE_PYLON_SPAN = 180;
+const LANDMARK_INTERVAL = 2400;
+
+function buildPoliceSideTexture(): THREE.CanvasTexture | null {
+  const pair = makeCanvas(512, 128);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  ctx.fillStyle = '#f2f5fa';
+  ctx.fillRect(0, 0, 512, 128);
+  // Iconic Turkish Traffic Police blue diagonal & horizontal livery band
+  ctx.fillStyle = '#0042a6';
+  ctx.fillRect(0, 54, 512, 46);
+  ctx.fillStyle = '#ffbe0b';
+  ctx.fillRect(0, 100, 512, 10);
+  // Crisp white POLİS 112 lettering
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 34px "Segoe UI", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TRAFİK POLİSİ   112', 256, 77);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const ROAD_RIBBON_SLICES = 96;
+const GROUND_RIBBON_SLICES = 44;
+
+interface RibbonProfilePt {
+  x: number;
+  y: number;
+  u: number;
+  nx: number;
+  ny: number;
+}
+
+function createCurvedRibbonGeometry(slices: number, profile: readonly RibbonProfilePt[], uvMetersPerRepeat: number): THREE.BufferGeometry {
+  const k = profile.length;
+  const vertCount = (slices + 1) * k;
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+
+  const minS = HIGHWAY_ROAD_MIN_REL_S;
+  const spanS = HIGHWAY_ROAD_MAX_REL_S - HIGHWAY_ROAD_MIN_REL_S;
+
+  for (let i = 0; i <= slices; i++) {
+    const relS = minS + (i / slices) * spanS;
+    const vCoord = relS / uvMetersPerRepeat;
+    for (let j = 0; j < k; j++) {
+      const vi = i * k + j;
+      uvs[vi * 2] = profile[j].u;
+      uvs[vi * 2 + 1] = vCoord;
+      normals[vi * 3] = profile[j].nx;
+      normals[vi * 3 + 1] = profile[j].ny;
+      normals[vi * 3 + 2] = 0;
+    }
+  }
+
+  const quadCount = slices * (k - 1);
+  const indices = new Uint16Array(quadCount * 6);
+  let ptr = 0;
+  for (let i = 0; i < slices; i++) {
+    for (let j = 0; j < k - 1; j++) {
+      const v00 = i * k + j;
+      const v01 = i * k + (j + 1);
+      const v10 = (i + 1) * k + j;
+      const v11 = (i + 1) * k + (j + 1);
+      indices[ptr++] = v00;
+      indices[ptr++] = v01;
+      indices[ptr++] = v10;
+      indices[ptr++] = v01;
+      indices[ptr++] = v11;
+      indices[ptr++] = v10;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  return geo;
+}
+
+function updateCurvedRibbonGeometry(
+  geo: THREE.BufferGeometry,
+  slices: number,
+  profile: readonly RibbonProfilePt[],
+  scratch: RoadCurveSample,
+): void {
+  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+  const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const pos = posAttr.array as Float32Array;
+  const norm = normAttr.array as Float32Array;
+  const k = profile.length;
+  const minS = HIGHWAY_ROAD_MIN_REL_S;
+  const spanS = HIGHWAY_ROAD_MAX_REL_S - HIGHWAY_ROAD_MIN_REL_S;
+
+  for (let i = 0; i <= slices; i++) {
+    const relS = minS + (i / slices) * spanS;
+    activeHighwayCourse.sampleAtRelS(relS, scratch);
+    const cosH = Math.cos(scratch.heading);
+    const sinH = Math.sin(scratch.heading);
+    const cosB = Math.cos(scratch.bank);
+    const sinB = Math.sin(scratch.bank);
+
+    for (let j = 0; j < k; j++) {
+      const pt = profile[j];
+      // Banked cross-section coordinates in road tangent frame
+      const bx = pt.x * cosB - pt.y * sinB;
+      const by = pt.x * sinB + pt.y * cosB;
+      const o3 = (i * k + j) * 3;
+      pos[o3] = scratch.x + cosH * bx;
+      pos[o3 + 1] = scratch.y + by;
+      pos[o3 + 2] = scratch.z - sinH * bx;
+
+      const bnx = pt.nx * cosB - pt.ny * sinB;
+      const bny = pt.nx * sinB + pt.ny * cosB;
+      norm[o3] = cosH * bnx;
+      norm[o3 + 1] = bny;
+      norm[o3 + 2] = -sinH * bnx;
+    }
+  }
+  posAttr.needsUpdate = true;
+  normAttr.needsUpdate = true;
+}
+
+const ROAD_SURFACE_PROFILE: readonly RibbonProfilePt[] = [
+  { x: 9.0, y: -0.005, u: 0, nx: 0, ny: 1 },
+  { x: -9.0, y: -0.005, u: 1, nx: 0, ny: 1 },
+];
+
+const EMBANKMENT_PROFILE: readonly RibbonProfilePt[] = [
+  { x: 84, y: -0.14, u: 0, nx: 0, ny: 1 },
+  { x: -84, y: -0.14, u: 1, nx: 0, ny: 1 },
+];
+
+// Opposite carriageway dark asphalt deck across the left central barrier (+11.2m .. +23.2m)
+const OPPOSITE_ROAD_PROFILE: readonly RibbonProfilePt[] = [
+  { x: 23.2, y: -0.02, u: 0, nx: 0, ny: 1 },
+  { x: 11.2, y: -0.02, u: 1, nx: 0, ny: 1 },
+];
+
+const LEFT_BARRIER_PROFILE: readonly RibbonProfilePt[] = [
+  { x: 9.52, y: 0.88, u: 0, nx: 0, ny: 1 },
+  { x: 8.94, y: 0.88, u: 0.35, nx: -0.7, ny: 0.7 },
+  { x: 8.94, y: 0.0, u: 1, nx: -1, ny: 0 },
+];
+
+const RIGHT_BARRIER_PROFILE: readonly RibbonProfilePt[] = [
+  { x: -8.94, y: 0.0, u: 0, nx: 1, ny: 0 },
+  { x: -8.94, y: 0.88, u: 0.65, nx: 0.7, ny: 0.7 },
+  { x: -9.52, y: 0.88, u: 1, nx: 0, ny: 1 },
+];
+
+const LEFT_REFLECTOR_PROFILE: readonly RibbonProfilePt[] = [
+  { x: 8.88, y: 0.66, u: 0, nx: -1, ny: 0 },
+  { x: 8.88, y: 0.59, u: 1, nx: -1, ny: 0 },
+];
+
+const RIGHT_REFLECTOR_PROFILE: readonly RibbonProfilePt[] = [
+  { x: -8.88, y: 0.59, u: 0, nx: 1, ny: 0 },
+  { x: -8.88, y: 0.66, u: 1, nx: 1, ny: 0 },
+];
+
+// Arched motorway tunnel concrete vault profile (inward-facing normals, spans x = -9.6m .. +9.6m, crown y = 7.25m)
+const TUNNEL_VAULT_PROFILE: readonly RibbonProfilePt[] = [
+  { x: -9.6, y: 0.0, u: 0.0, nx: 1, ny: 0 },
+  { x: -9.6, y: 4.1, u: 0.18, nx: 0.96, ny: -0.26 },
+  { x: -7.8, y: 6.1, u: 0.34, nx: 0.62, ny: -0.78 },
+  { x: -3.6, y: 7.05, u: 0.44, nx: 0.22, ny: -0.97 },
+  { x: 0.0, y: 7.25, u: 0.5, nx: 0, ny: -1 },
+  { x: 3.6, y: 7.05, u: 0.56, nx: -0.22, ny: -0.97 },
+  { x: 7.8, y: 6.1, u: 0.66, nx: -0.62, ny: -0.78 },
+  { x: 9.6, y: 4.1, u: 0.82, nx: -0.96, ny: -0.26 },
+  { x: 9.6, y: 0.0, u: 1.0, nx: -1, ny: 0 },
+];
+
+// Continuous overhead warm-LED tunnel ceiling strip
+const TUNNEL_LIGHT_PROFILE: readonly RibbonProfilePt[] = [
+  { x: -1.1, y: 7.02, u: 0, nx: 0, ny: -1 },
+  { x: 1.1, y: 7.02, u: 1, nx: 0, ny: -1 },
+];
+
+function updateCurvedRibbonSpan(
+  geo: THREE.BufferGeometry,
+  slices: number,
+  profile: readonly RibbonProfilePt[],
+  minRelS: number,
+  maxRelS: number,
+  scratch: RoadCurveSample,
+): void {
+  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+  const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const pos = posAttr.array as Float32Array;
+  const norm = normAttr.array as Float32Array;
+  const k = profile.length;
+  const spanS = maxRelS - minRelS;
+
+  for (let i = 0; i <= slices; i++) {
+    const relS = minRelS + (i / slices) * spanS;
+    activeHighwayCourse.sampleAtRelS(relS, scratch);
+    const cosH = Math.cos(scratch.heading);
+    const sinH = Math.sin(scratch.heading);
+    const cosB = Math.cos(scratch.bank);
+    const sinB = Math.sin(scratch.bank);
+
+    for (let j = 0; j < k; j++) {
+      const pt = profile[j];
+      const bx = pt.x * cosB - pt.y * sinB;
+      const by = pt.x * sinB + pt.y * cosB;
+      const o3 = (i * k + j) * 3;
+      pos[o3] = scratch.x + cosH * bx;
+      pos[o3 + 1] = scratch.y + by;
+      pos[o3 + 2] = scratch.z - sinH * bx;
+
+      const bnx = pt.nx * cosB - pt.ny * sinB;
+      const bny = pt.nx * sinB + pt.ny * cosB;
+      norm[o3] = cosH * bnx;
+      norm[o3 + 1] = bny;
+      norm[o3 + 2] = -sinH * bnx;
+    }
+  }
+  posAttr.needsUpdate = true;
+  normAttr.needsUpdate = true;
+}
+
+const NightHighwayVenue = memo(function NightHighwayVenue({
+  weatherMode,
+  active,
+}: {
+  weatherMode: WeatherMode;
+  active: boolean;
+}) {
   const isWet = weatherMode === 'rain';
   const roadTex = useMemo(() => cachedTex('hw_road', buildHighwayRoadTexture), []);
   const gantryTextures = useMemo(
@@ -501,16 +781,77 @@ function NightHighwayVenue({ weatherMode, active }: { weatherMode: WeatherMode; 
   const exitTex3 = useMemo(() => cachedTex('hw_exit3', () => buildExitCountdownTexture(3)), []);
   const exitTex2 = useMemo(() => cachedTex('hw_exit2', () => buildExitCountdownTexture(2)), []);
   const exitTex1 = useMemo(() => cachedTex('hw_exit1', () => buildExitCountdownTexture(1)), []);
+  const chevronTex = useMemo(() => cachedTex('hw_chevron', buildCurveChevronTexture), []);
+  const policeSideTex = useMemo(() => cachedTex('hw_police_side', buildPoliceSideTexture), []);
+
   const polesRef = useRef<(THREE.Group | null)[]>([]);
   const gantriesRef = useRef<(THREE.Group | null)[]>([]);
   const signsRef = useRef<(THREE.Group | null)[]>([]);
-  const scrollOffsetRef = useRef(0);
+  const chevronsRef = useRef<(THREE.Group | null)[]>([]);
+  const oncomingRef = useRef<(THREE.Group | null)[]>([]);
+  const oncomingSRef = useRef<number[]>([26, 62, 104, 138, 174, 210]);
+  const radarUnitsRef = useRef<(THREE.Group | null)[]>([]);
+  const radarWarningRef = useRef<THREE.Group | null>(null);
+  const tunnelGroupRef = useRef<THREE.Group | null>(null);
+  const tunnelEntranceRef = useRef<THREE.Group | null>(null);
+  const tunnelExitRef = useRef<THREE.Group | null>(null);
+  const bridgePylonsRef = useRef<(THREE.Group | null)[]>([]);
+  const radarFlashIntensityRef = useRef(0);
+  const lastTicketedRadarIdxRef = useRef(-1);
+  const scratchRef = useRef<RoadCurveSample>({
+    x: 0,
+    y: 0,
+    z: 0,
+    heading: 0,
+    curvature: 0,
+    bank: 0,
+    grade: 0,
+  });
 
-  // Share 3 geometries + 2 materials across all 28 highway street lamps (instead of 84 separate allocations)
+  // Persistent zero-allocation curved motorway ribbon geometries
+  const curvedGeos = useMemo(() => {
+    const road = createCurvedRibbonGeometry(ROAD_RIBBON_SLICES, ROAD_SURFACE_PROFILE, 10.5);
+    const ground = createCurvedRibbonGeometry(GROUND_RIBBON_SLICES, EMBANKMENT_PROFILE, 40);
+    const oppositeRoad = createCurvedRibbonGeometry(GROUND_RIBBON_SLICES, OPPOSITE_ROAD_PROFILE, 12);
+    const leftBarrier = createCurvedRibbonGeometry(ROAD_RIBBON_SLICES, LEFT_BARRIER_PROFILE, 12);
+    const rightBarrier = createCurvedRibbonGeometry(ROAD_RIBBON_SLICES, RIGHT_BARRIER_PROFILE, 12);
+    const leftReflector = createCurvedRibbonGeometry(ROAD_RIBBON_SLICES, LEFT_REFLECTOR_PROFILE, 12);
+    const rightReflector = createCurvedRibbonGeometry(ROAD_RIBBON_SLICES, RIGHT_REFLECTOR_PROFILE, 12);
+    const tunnelVault = createCurvedRibbonGeometry(TUNNEL_RIBBON_SLICES, TUNNEL_VAULT_PROFILE, 14);
+    const tunnelLight = createCurvedRibbonGeometry(TUNNEL_RIBBON_SLICES, TUNNEL_LIGHT_PROFILE, 14);
+    // Initialize immediately at s = 0 so initial paint is never degenerate
+    const s = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, bank: 0, grade: 0 };
+    activeHighwayCourse.buildFrame(0);
+    updateCurvedRibbonGeometry(road, ROAD_RIBBON_SLICES, ROAD_SURFACE_PROFILE, s);
+    updateCurvedRibbonGeometry(ground, GROUND_RIBBON_SLICES, EMBANKMENT_PROFILE, s);
+    updateCurvedRibbonGeometry(oppositeRoad, GROUND_RIBBON_SLICES, OPPOSITE_ROAD_PROFILE, s);
+    updateCurvedRibbonGeometry(leftBarrier, ROAD_RIBBON_SLICES, LEFT_BARRIER_PROFILE, s);
+    updateCurvedRibbonGeometry(rightBarrier, ROAD_RIBBON_SLICES, RIGHT_BARRIER_PROFILE, s);
+    updateCurvedRibbonGeometry(leftReflector, ROAD_RIBBON_SLICES, LEFT_REFLECTOR_PROFILE, s);
+    updateCurvedRibbonGeometry(rightReflector, ROAD_RIBBON_SLICES, RIGHT_REFLECTOR_PROFILE, s);
+    return {
+      road,
+      ground,
+      oppositeRoad,
+      leftBarrier,
+      rightBarrier,
+      leftReflector,
+      rightReflector,
+      tunnelVault,
+      tunnelLight,
+    };
+  }, []);
+
+  // Share geometries & materials across street lamps, curve chevrons & oncoming headlights
   const lampAssets = useMemo(() => {
     const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 7.6, 8);
     const armGeo = new THREE.BoxGeometry(2.5, 0.1, 0.12);
     const headGeo = new THREE.BoxGeometry(0.68, 0.08, 0.28);
+    const chevronPostGeo = new THREE.CylinderGeometry(0.04, 0.045, 1.35, 6);
+    const chevronBoardGeo = new THREE.PlaneGeometry(0.95, 0.95);
+    const oncomingBulbGeo = new THREE.BoxGeometry(0.32, 0.11, 0.08);
+    const oncomingBodyGeo = new THREE.BoxGeometry(1.82, 0.56, 4.35);
+    const oncomingCabinGeo = new THREE.BoxGeometry(1.48, 0.44, 2.05);
     const poleMat = new THREE.MeshStandardMaterial({ color: '#3c4554', metalness: 0.7, roughness: 0.35 });
     const headMat = new THREE.MeshStandardMaterial({
       color: '#fff0d4',
@@ -518,67 +859,529 @@ function NightHighwayVenue({ weatherMode, active }: { weatherMode: WeatherMode; 
       emissiveIntensity: 3.6,
       toneMapped: false,
     });
-    return { poleGeo, armGeo, headGeo, poleMat, headMat };
-  }, []);
+    const chevronMat = new THREE.MeshStandardMaterial({
+      map: chevronTex,
+      emissive: '#ffaa18',
+      emissiveMap: chevronTex,
+      emissiveIntensity: 1.85,
+      roughness: 0.3,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    const oncomingHeadMat = new THREE.MeshStandardMaterial({
+      color: '#f4f8ff',
+      emissive: '#dbeeff',
+      emissiveIntensity: 4.5,
+      toneMapped: false,
+      fog: false,
+    });
+    const oncomingBodyMat = new THREE.MeshStandardMaterial({
+      color: '#090c12',
+      roughness: 0.72,
+      metalness: 0.22,
+    });
+    const radarHousingMat = new THREE.MeshStandardMaterial({
+      color: '#d8dee8',
+      roughness: 0.34,
+      metalness: 0.45,
+    });
+    const radarStripeMat = new THREE.MeshStandardMaterial({
+      color: '#f5b800',
+      emissive: '#d89000',
+      emissiveIntensity: 0.35,
+      roughness: 0.42,
+    });
+    const radarLensMat = new THREE.MeshStandardMaterial({
+      color: '#080b12',
+      roughness: 0.08,
+      metalness: 0.85,
+    });
+    const radarLedMat = new THREE.MeshStandardMaterial({
+      color: '#ff2436',
+      emissive: '#ff1e30',
+      emissiveIntensity: 3.4,
+      toneMapped: false,
+    });
+    const radarFlashMat = new THREE.MeshStandardMaterial({
+      color: '#f2f8ff',
+      emissive: '#bfe0ff',
+      emissiveIntensity: 0.3,
+      toneMapped: false,
+    });
+    const policeWhiteMat = new THREE.MeshStandardMaterial({
+      color: '#eef2f8',
+      roughness: 0.28,
+      metalness: 0.22,
+    });
+    const policeBlueMat = new THREE.MeshStandardMaterial({
+      color: '#0042a6',
+      roughness: 0.3,
+      metalness: 0.28,
+    });
+    const policeSideMat = new THREE.MeshStandardMaterial({
+      map: policeSideTex,
+      roughness: 0.32,
+      metalness: 0.18,
+    });
+    const policeGlassMat = new THREE.MeshStandardMaterial({
+      color: '#0c1320',
+      roughness: 0.1,
+      metalness: 0.78,
+    });
+    const policeTireMat = new THREE.MeshStandardMaterial({
+      color: '#11141a',
+      roughness: 0.85,
+      metalness: 0.08,
+    });
+    const policeRedBarMat = new THREE.MeshStandardMaterial({
+      color: '#ff2030',
+      emissive: '#ff1224',
+      emissiveIntensity: 5.5,
+      toneMapped: false,
+    });
+    const policeBlueBarMat = new THREE.MeshStandardMaterial({
+      color: '#1e88ff',
+      emissive: '#1474ff',
+      emissiveIntensity: 5.5,
+      toneMapped: false,
+    });
+    const policeTailMat = new THREE.MeshStandardMaterial({
+      color: '#880a14',
+      emissive: '#ff1a2c',
+      emissiveIntensity: 2.2,
+      toneMapped: false,
+    });
+    const policeHazardMat = new THREE.MeshStandardMaterial({
+      color: '#ff9a14',
+      emissive: '#ff8c00',
+      emissiveIntensity: 2.4,
+      toneMapped: false,
+    });
+    const radarBayMat = new THREE.MeshStandardMaterial({
+      color: '#181c24',
+      roughness: 0.78,
+      metalness: 0.08,
+    });
+    const tunnelConcreteMat = new THREE.MeshStandardMaterial({
+      color: '#252b36',
+      roughness: 0.84,
+      metalness: 0.14,
+      side: THREE.DoubleSide,
+    });
+    const tunnelLedMat = new THREE.MeshStandardMaterial({
+      color: '#fff4de',
+      emissive: '#ffcf78',
+      emissiveIntensity: 2.9,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    const bridgeTowerMat = new THREE.MeshStandardMaterial({
+      color: '#cfd8e6',
+      roughness: 0.42,
+      metalness: 0.28,
+    });
+    const bridgeSteelMat = new THREE.MeshStandardMaterial({
+      color: '#344156',
+      roughness: 0.48,
+      metalness: 0.68,
+    });
+    const bridgeCableMat = new THREE.MeshStandardMaterial({
+      color: '#b8d4f8',
+      emissive: '#3e84ee',
+      emissiveIntensity: 1.6,
+      toneMapped: false,
+    });
+    const bridgeDeckLedMat = new THREE.MeshStandardMaterial({
+      color: '#ffd68a',
+      emissive: '#ffaa32',
+      emissiveIntensity: 2.2,
+      toneMapped: false,
+    });
+    const bridgeSeaMat = new THREE.MeshStandardMaterial({
+      color: '#041020',
+      roughness: 0.18,
+      metalness: 0.72,
+    });
+    const bridgeBeaconMat = new THREE.MeshStandardMaterial({
+      color: '#ff2436',
+      emissive: '#ff1224',
+      emissiveIntensity: 5.5,
+      toneMapped: false,
+    });
+    return {
+      poleGeo,
+      armGeo,
+      headGeo,
+      chevronPostGeo,
+      chevronBoardGeo,
+      oncomingBulbGeo,
+      oncomingBodyGeo,
+      oncomingCabinGeo,
+      poleMat,
+      headMat,
+      chevronMat,
+      oncomingHeadMat,
+      oncomingBodyMat,
+      radarHousingMat,
+      radarStripeMat,
+      radarLensMat,
+      radarLedMat,
+      radarFlashMat,
+      policeWhiteMat,
+      policeBlueMat,
+      policeSideMat,
+      policeGlassMat,
+      policeTireMat,
+      policeRedBarMat,
+      policeBlueBarMat,
+      policeTailMat,
+      policeHazardMat,
+      radarBayMat,
+      tunnelConcreteMat,
+      tunnelLedMat,
+      bridgeTowerMat,
+      bridgeSteelMat,
+      bridgeCableMat,
+      bridgeDeckLedMat,
+      bridgeSeaMat,
+      bridgeBeaconMat,
+    };
+  }, [chevronTex, policeSideTex]);
 
   useEffect(() => {
     return () => {
+      Object.values(curvedGeos).forEach((g) => g.dispose());
       lampAssets.poleGeo.dispose();
       lampAssets.armGeo.dispose();
       lampAssets.headGeo.dispose();
+      lampAssets.chevronPostGeo.dispose();
+      lampAssets.chevronBoardGeo.dispose();
+      lampAssets.oncomingBulbGeo.dispose();
+      lampAssets.oncomingBodyGeo.dispose();
+      lampAssets.oncomingCabinGeo.dispose();
       lampAssets.poleMat.dispose();
       lampAssets.headMat.dispose();
+      lampAssets.chevronMat.dispose();
+      lampAssets.oncomingHeadMat.dispose();
+      lampAssets.oncomingBodyMat.dispose();
+      lampAssets.radarHousingMat.dispose();
+      lampAssets.radarStripeMat.dispose();
+      lampAssets.radarLensMat.dispose();
+      lampAssets.radarLedMat.dispose();
+      lampAssets.radarFlashMat.dispose();
+      lampAssets.policeWhiteMat.dispose();
+      lampAssets.policeBlueMat.dispose();
+      lampAssets.policeSideMat.dispose();
+      lampAssets.policeGlassMat.dispose();
+      lampAssets.policeTireMat.dispose();
+      lampAssets.policeRedBarMat.dispose();
+      lampAssets.policeBlueBarMat.dispose();
+      lampAssets.policeTailMat.dispose();
+      lampAssets.policeHazardMat.dispose();
+      lampAssets.radarBayMat.dispose();
+      lampAssets.tunnelConcreteMat.dispose();
+      lampAssets.tunnelLedMat.dispose();
+      lampAssets.bridgeTowerMat.dispose();
+      lampAssets.bridgeSteelMat.dispose();
+      lampAssets.bridgeCableMat.dispose();
+      lampAssets.bridgeDeckLedMat.dispose();
+      lampAssets.bridgeSeaMat.dispose();
+      lampAssets.bridgeBeaconMat.dispose();
     };
-  }, [lampAssets]);
+  }, [curvedGeos, lampAssets]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     if (!active) return;
     const dt = Math.min(delta, 0.05);
     const store = useConfiguratorStore.getState();
     const speedMps = store.drivingMode === 'highway' && !store.crashed ? Math.max(0, store.speedKmh / 3.6) : 0;
-    scrollOffsetRef.current += speedMps * dt;
+    const worldS = liveDriveMotion.distanceMeters;
+
+    // 1. Rebuild curved motorway LUT for current odometer & bend all ribbons in place (~0.12ms, 0 allocations!)
+    activeHighwayCourse.buildFrame(worldS);
+    const s = scratchRef.current;
+
+    updateCurvedRibbonGeometry(curvedGeos.road, ROAD_RIBBON_SLICES, ROAD_SURFACE_PROFILE, s);
+    updateCurvedRibbonGeometry(curvedGeos.ground, GROUND_RIBBON_SLICES, EMBANKMENT_PROFILE, s);
+    updateCurvedRibbonGeometry(curvedGeos.oppositeRoad, GROUND_RIBBON_SLICES, OPPOSITE_ROAD_PROFILE, s);
+    updateCurvedRibbonGeometry(curvedGeos.leftBarrier, ROAD_RIBBON_SLICES, LEFT_BARRIER_PROFILE, s);
+    updateCurvedRibbonGeometry(curvedGeos.rightBarrier, ROAD_RIBBON_SLICES, RIGHT_BARRIER_PROFILE, s);
+    updateCurvedRibbonGeometry(curvedGeos.leftReflector, ROAD_RIBBON_SLICES, LEFT_REFLECTOR_PROFILE, s);
+    updateCurvedRibbonGeometry(curvedGeos.rightReflector, ROAD_RIBBON_SLICES, RIGHT_REFLECTOR_PROFILE, s);
 
     if (roadTex) {
-      // Smooth continuous asphalt & lane stripe motion toward -Z (car drives toward +Z!)
-      roadTex.offset.y = -(scrollOffsetRef.current / 10.5) % 1;
+      // Exact 1:1 meter-locked asphalt & dashed stripe motion toward -Z as car advances!
+      roadTex.offset.y = (worldS / 10.5) % 1;
     }
 
+    // 2. Align all street lamps along the curved road spine
     const totalLen = LAMP_SLOTS * LAMP_SPACING;
     for (let i = 0; i < LAMP_SLOTS; i++) {
       const grp = polesRef.current[i];
       if (!grp) continue;
-      let z = (i * LAMP_SPACING - (scrollOffsetRef.current % totalLen));
-      while (z < -42) z += totalLen;
-      while (z > totalLen - 42) z -= totalLen;
-      grp.position.z = z;
+      let relS = i * LAMP_SPACING - (worldS % totalLen);
+      while (relS < -42) relS += totalLen;
+      while (relS > totalLen - 42) relS -= totalLen;
+      activeHighwayCourse.sampleAtRelS(relS, s);
+      grp.position.set(s.x, s.y, s.z);
+      grp.rotation.order = 'YXZ';
+      grp.rotation.set(-s.grade, s.heading, s.bank);
     }
 
+    // 3. Align Turkish KGM overhead gantry bridges along curves
     const totalG = GANTRY_SPECS.length * GANTRY_SPACING;
     for (let i = 0; i < GANTRY_SPECS.length; i++) {
       const g = gantriesRef.current[i];
       if (!g) continue;
-      let z = i * GANTRY_SPACING + 26 - (scrollOffsetRef.current % totalG);
-      while (z < -34) z += totalG;
-      while (z > totalG - 34) z -= totalG;
-      g.position.z = z;
+      let relS = i * GANTRY_SPACING + 26 - (worldS % totalG);
+      while (relS < -34) relS += totalG;
+      while (relS > totalG - 34) relS -= totalG;
+      activeHighwayCourse.sampleAtRelS(relS, s);
+      g.position.set(s.x, s.y, s.z);
+      g.rotation.order = 'YXZ';
+      g.rotation.set(0, s.heading, s.bank);
     }
 
+    // 4. Align roadside 130 Radar, Exit Countdown & SOS boxes along curves
     const totalS = ROADSIDE_SIGN_SLOTS * ROADSIDE_SIGN_SPACING;
     for (let i = 0; i < ROADSIDE_SIGN_SLOTS; i++) {
       const sg = signsRef.current[i];
       if (!sg) continue;
-      let z = i * ROADSIDE_SIGN_SPACING + 16 - (scrollOffsetRef.current % totalS);
-      while (z < -32) z += totalS;
-      while (z > totalS - 32) z -= totalS;
-      sg.position.z = z;
+      let relS = i * ROADSIDE_SIGN_SPACING + 16 - (worldS % totalS);
+      while (relS < -32) relS += totalS;
+      while (relS > totalS - 32) relS -= totalS;
+      activeHighwayCourse.sampleAtRelS(relS, s);
+      sg.position.set(s.x, s.y, s.z);
+      sg.rotation.order = 'YXZ';
+      sg.rotation.set(0, s.heading, s.bank);
     }
-  });
+
+    // 5. Dynamically illuminate Turkish yellow/black curve chevron signs along the OUTSIDE barrier of bends!
+    const baseGridS = Math.floor(worldS / CURVE_CHEVRON_SPACING) * CURVE_CHEVRON_SPACING;
+    for (let i = 0; i < CURVE_CHEVRON_SLOTS; i++) {
+      const ch = chevronsRef.current[i];
+      if (!ch) continue;
+      const targetWorldS = baseGridS + (i + 1) * CURVE_CHEVRON_SPACING;
+      const relS = targetWorldS - worldS;
+      if (relS < 8 || relS > HIGHWAY_ROAD_MAX_REL_S - 10) {
+        ch.visible = false;
+        continue;
+      }
+      activeHighwayCourse.sampleAtRelS(relS, s);
+      const absK = Math.abs(s.curvature);
+      if (absK < 0.0032) {
+        ch.visible = false;
+        continue;
+      }
+      ch.visible = true;
+      const isLeftTurn = s.curvature > 0;
+      // Place chevron on the OUTSIDE barrier (-9.45m right barrier for left bend, +9.45m left barrier for right bend)
+      const sideX = isLeftTurn ? -9.5 : 9.5;
+      const cosH = Math.cos(s.heading);
+      const sinH = Math.sin(s.heading);
+      const cosB = Math.cos(s.bank);
+      const sinB = Math.sin(s.bank);
+      ch.position.set(
+        s.x + cosH * sideX * cosB,
+        s.y + sideX * sinB + 0.08,
+        s.z - sinH * sideX * cosB,
+      );
+      ch.rotation.order = 'YXZ';
+      ch.rotation.set(0, s.heading + (isLeftTurn ? 0.16 : -0.16), 0);
+      // Chevron graphic points LEFT (<<<) when scale.x = 1; flip to RIGHT (>>>) on right bends!
+      ch.scale.set(isLeftTurn ? 1 : -1, 1, 1);
+    }
+
+    // 6. Distant oncoming traffic headlight stream on separated opposite motorway carriageway (left side +14..+19m)
+    const oncomingArr = oncomingSRef.current;
+    for (let i = 0; i < ONCOMING_CAR_SLOTS; i++) {
+      const og = oncomingRef.current[i];
+      const oppSpeedMps = 26 + (i % 3) * 6; // 94..137 km/h opposing traffic!
+      oncomingArr[i] -= (speedMps + oppSpeedMps) * dt;
+      if (oncomingArr[i] < -44) {
+        oncomingArr[i] += 250 + (i % 3) * 18;
+      }
+      if (!og) continue;
+      const relS = oncomingArr[i];
+      if (relS > HIGHWAY_ROAD_MAX_REL_S - 4) {
+        og.visible = false;
+        continue;
+      }
+      og.visible = true;
+      activeHighwayCourse.sampleAtRelS(relS, s);
+      const laneOff = i % 2 === 0 ? 14.5 : 19.2;
+      const cosH = Math.cos(s.heading);
+      const sinH = Math.sin(s.heading);
+      og.position.set(s.x + cosH * laneOff, s.y, s.z - sinH * laneOff);
+      og.rotation.order = 'YXZ';
+      og.rotation.set(s.grade, s.heading + Math.PI, -s.bank);
+    }
+
+    // 7. Roadside EDS Speed Radar Cameras on right shoulder (4 km spacing!) -> flashes & issues speeding ticket above 130 km/h!
+    if (worldS < 4) {
+      lastTicketedRadarIdxRef.current = -1;
+    }
+    const baseRadarIdx = Math.max(
+      0,
+      Math.floor((worldS - RADAR_FIRST_WORLD_S + 26) / RADAR_CAMERA_SPACING),
+    );
+    const nextRadarWorldS = RADAR_FIRST_WORLD_S + baseRadarIdx * RADAR_CAMERA_SPACING;
+    // Position dedicated 130 RADAR KONTROL warning sign 160m ahead of each 4 km radar unit!
+    if (radarWarningRef.current) {
+      const warnRelS = nextRadarWorldS - RADAR_WARNING_LEAD_METERS - worldS;
+      if (warnRelS < -24 || warnRelS > HIGHWAY_ROAD_MAX_REL_S - 6) {
+        radarWarningRef.current.visible = false;
+      } else {
+        radarWarningRef.current.visible = true;
+        activeHighwayCourse.sampleAtRelS(warnRelS, s);
+        radarWarningRef.current.position.set(s.x, s.y, s.z);
+        radarWarningRef.current.rotation.order = 'YXZ';
+        radarWarningRef.current.rotation.set(0, s.heading, s.bank);
+      }
+    }
+    for (let ri = 0; ri < RADAR_CAMERA_SLOTS; ri++) {
+      const unit = radarUnitsRef.current[ri];
+      if (!unit) continue;
+      const radarIdx = baseRadarIdx + ri;
+      const radarWorldS = RADAR_FIRST_WORLD_S + radarIdx * RADAR_CAMERA_SPACING;
+      const relS = radarWorldS - worldS;
+      if (relS < -32 || relS > HIGHWAY_ROAD_MAX_REL_S - 6) {
+        unit.visible = false;
+        continue;
+      }
+      unit.visible = true;
+      activeHighwayCourse.sampleAtRelS(relS, s);
+      const shoulderX = -7.85;
+      const cosH = Math.cos(s.heading);
+      const sinH = Math.sin(s.heading);
+      const cosB = Math.cos(s.bank);
+      const sinB = Math.sin(s.bank);
+      unit.position.set(
+        s.x + cosH * shoulderX * cosB,
+        s.y + shoulderX * sinB,
+        s.z - sinH * shoulderX * cosB,
+      );
+      unit.rotation.order = 'YXZ';
+      unit.rotation.set(0, s.heading, s.bank);
+
+      // Trigger speeding ticket the exact moment player blasts past the radar over 130 km/h!
+      if (
+        store.drivingMode === 'highway' &&
+        !store.crashed &&
+        relS <= 3.5 &&
+        relS >= -6.5 &&
+        store.speedKmh > HIGHWAY_SPEED_LIMIT_KMH &&
+        lastTicketedRadarIdxRef.current !== radarIdx
+      ) {
+        lastTicketedRadarIdxRef.current = radarIdx;
+        radarFlashIntensityRef.current = 1.0;
+        const activeCarName = getCarById(store.activeCarId).fullName;
+        store.issueRadarTicket(store.speedKmh, activeCarName, worldS);
+        v10Audio.playRadarFlash();
+      }
+    }
+
+    // Smooth camera strobe flash decay on the 3D radar unit
+    if (radarFlashIntensityRef.current > 0.001) {
+      radarFlashIntensityRef.current = Math.max(0, radarFlashIntensityRef.current - dt * 3.4);
+      lampAssets.radarFlashMat.emissiveIntensity = 0.3 + radarFlashIntensityRef.current * 24;
+    } else if (lampAssets.radarFlashMat.emissiveIntensity !== 0.3) {
+      lampAssets.radarFlashMat.emissiveIntensity = 0.3;
+    }
+
+    // Authentic alternating Turkish Police roof lightbar (Çakar: Red/Blue double-strobe) + shoulder hazards
+    const t = state.clock.elapsedTime;
+    const strobeRate = radarFlashIntensityRef.current > 0.05 ? 14 : 7.5;
+    const phase = (t * strobeRate) % 2;
+    const redOn = phase < 0.35 || (phase > 0.5 && phase < 0.85);
+    const blueOn = (phase > 1.0 && phase < 1.35) || (phase > 1.5 && phase < 1.85);
+    lampAssets.policeRedBarMat.emissiveIntensity = redOn ? 7.8 : 0.25;
+    lampAssets.policeBlueBarMat.emissiveIntensity = blueOn ? 7.8 : 0.25;
+    lampAssets.policeHazardMat.emissiveIntensity = Math.sin(t * 7.2) > 0 ? 3.2 : 0.15;
+
+    // 8. Curved Illuminated Motorway Tunnel ("Bolu / Avrasya Tüneli") + Live Exhaust Reverb Echo!
+    const tunIdx = Math.max(0, Math.floor((worldS - TUNNEL_FIRST_S + 80) / LANDMARK_INTERVAL));
+    const tunStartS = TUNNEL_FIRST_S + tunIdx * LANDMARK_INTERVAL;
+    const tunEndS = tunStartS + TUNNEL_LENGTH;
+    const tunRelStart = tunStartS - worldS;
+    const tunRelEnd = tunEndS - worldS;
+    const tunVisible = tunRelEnd > HIGHWAY_ROAD_MIN_REL_S && tunRelStart < HIGHWAY_ROAD_MAX_REL_S;
+    if (tunnelGroupRef.current) {
+      tunnelGroupRef.current.visible = tunVisible;
+    }
+    if (tunVisible) {
+      const clampedStart = Math.max(HIGHWAY_ROAD_MIN_REL_S, tunRelStart);
+      const clampedEnd = Math.min(HIGHWAY_ROAD_MAX_REL_S, tunRelEnd);
+      if (clampedEnd - clampedStart > 4) {
+        updateCurvedRibbonSpan(
+          curvedGeos.tunnelVault,
+          TUNNEL_RIBBON_SLICES,
+          TUNNEL_VAULT_PROFILE,
+          clampedStart,
+          clampedEnd,
+          s,
+        );
+        updateCurvedRibbonSpan(
+          curvedGeos.tunnelLight,
+          TUNNEL_RIBBON_SLICES,
+          TUNNEL_LIGHT_PROFILE,
+          clampedStart,
+          clampedEnd,
+          s,
+        );
+      }
+      if (tunnelEntranceRef.current) {
+        const showEnt = tunRelStart >= HIGHWAY_ROAD_MIN_REL_S && tunRelStart <= HIGHWAY_ROAD_MAX_REL_S;
+        tunnelEntranceRef.current.visible = showEnt;
+        if (showEnt) {
+          activeHighwayCourse.sampleAtRelS(tunRelStart, s);
+          tunnelEntranceRef.current.position.set(s.x, s.y, s.z);
+          tunnelEntranceRef.current.rotation.order = 'YXZ';
+          tunnelEntranceRef.current.rotation.set(0, s.heading, s.bank);
+        }
+      }
+      if (tunnelExitRef.current) {
+        const showExit = tunRelEnd >= HIGHWAY_ROAD_MIN_REL_S && tunRelEnd <= HIGHWAY_ROAD_MAX_REL_S;
+        tunnelExitRef.current.visible = showExit;
+        if (showExit) {
+          activeHighwayCourse.sampleAtRelS(tunRelEnd, s);
+          tunnelExitRef.current.position.set(s.x, s.y, s.z);
+          tunnelExitRef.current.rotation.order = 'YXZ';
+          tunnelExitRef.current.rotation.set(0, s.heading, s.bank);
+        }
+      }
+    }
+    const insideTunnel =
+      store.drivingMode === 'highway' && !store.crashed && tunRelStart <= 6 && tunRelEnd >= -4;
+    v10Audio.setTunnelEcho(insideTunnel ? 1 : 0);
+
+    // 9. Towering Illuminated Cable-Stayed Suspension Bridge ("Yavuz Sultan Selim / Osmangazi Köprüsü")
+    const brIdx = Math.max(0, Math.floor((worldS - BRIDGE_FIRST_S + 160) / LANDMARK_INTERVAL));
+    const brBaseS = BRIDGE_FIRST_S + brIdx * LANDMARK_INTERVAL;
+    for (let pi = 0; pi < 2; pi++) {
+      const pylon = bridgePylonsRef.current[pi];
+      if (!pylon) continue;
+      const pylonRelS = brBaseS + pi * BRIDGE_PYLON_SPAN - worldS;
+      if (pylonRelS < HIGHWAY_ROAD_MIN_REL_S - 10 || pylonRelS > HIGHWAY_ROAD_MAX_REL_S + 10) {
+        pylon.visible = false;
+        continue;
+      }
+      pylon.visible = true;
+      activeHighwayCourse.sampleAtRelS(
+        Math.max(HIGHWAY_ROAD_MIN_REL_S, Math.min(HIGHWAY_ROAD_MAX_REL_S, pylonRelS)),
+        s,
+      );
+      pylon.position.set(s.x, s.y, s.z);
+      pylon.rotation.order = 'YXZ';
+      pylon.rotation.set(0, s.heading, s.bank);
+    }
+    lampAssets.bridgeBeaconMat.emissiveIntensity = Math.sin(t * 3.8) > 0.25 ? 7.2 : 0.8;
+  }, -3);
 
   return (
     <group name="venue_night_highway" visible={active}>
-      {/* Multi-Lane Night Motorway Asphalt */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 65]}>
-        <planeGeometry args={[18, 240]} />
+      {/* Dynamic Curved 3-Lane Night Motorway Asphalt Ribbon */}
+      <mesh geometry={curvedGeos.road} frustumCulled={false}>
         <meshStandardMaterial
           map={roadTex}
           color={isWet ? '#18202c' : '#262b35'}
@@ -587,38 +1390,313 @@ function NightHighwayVenue({ weatherMode, active }: { weatherMode: WeatherMode; 
           envMapIntensity={isWet ? 1.5 : 0.9}
         />
       </mesh>
-      {/* Dark Embankment Shoulders Beyond Barriers */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 65]}>
-        <planeGeometry args={[140, 250]} />
-        <meshStandardMaterial color="#070a10" roughness={0.95} />
+      {/* Separated Opposite Carriageway Deck */}
+      <mesh geometry={curvedGeos.oppositeRoad} frustumCulled={false}>
+        <meshStandardMaterial color="#141820" roughness={0.65} metalness={0.12} />
+      </mesh>
+      {/* Dark Embankment Valley Ground Following Curves & Viaduct Elevation */}
+      <mesh geometry={curvedGeos.ground} frustumCulled={false}>
+        <meshStandardMaterial color="#06090f" roughness={0.96} />
       </mesh>
 
-      {/* Left & Right Concrete Jersey Barriers + Steel W-Beam Guardrails */}
-      {[-9.2, 9.2].map((bx, idx) => (
-        <group key={idx} position={[bx, 0, 65]}>
-          <mesh position={[0, 0.44, 0]}>
-            <boxGeometry args={[0.55, 0.88, 240]} />
-            <meshStandardMaterial color="#2a303a" roughness={0.85} />
+      {/* Dynamic Curved Concrete Jersey Barriers + Glowing Amber Reflective Strips */}
+      <mesh geometry={curvedGeos.leftBarrier} frustumCulled={false}>
+        <meshStandardMaterial color="#2c3340" roughness={0.82} metalness={0.18} />
+      </mesh>
+      <mesh geometry={curvedGeos.rightBarrier} frustumCulled={false}>
+        <meshStandardMaterial color="#2c3340" roughness={0.82} metalness={0.18} />
+      </mesh>
+      <mesh geometry={curvedGeos.leftReflector} frustumCulled={false}>
+        <meshStandardMaterial
+          color="#ffd268"
+          emissive="#ffaa22"
+          emissiveIntensity={1.65}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh geometry={curvedGeos.rightReflector} frustumCulled={false}>
+        <meshStandardMaterial
+          color="#ffd268"
+          emissive="#ffaa22"
+          emissiveIntensity={1.65}
+          toneMapped={false}
+        />
+      </mesh>
+
+      {/* Dynamic Outside-Barrier Luminous Curve Direction Chevrons (<<< / >>>) */}
+      {Array.from({ length: CURVE_CHEVRON_SLOTS }).map((_, ci) => (
+        <group
+          key={`chev-${ci}`}
+          ref={(el) => {
+            chevronsRef.current[ci] = el;
+          }}
+          visible={false}
+        >
+          <mesh position={[0, 0.7, 0]} geometry={lampAssets.chevronPostGeo} material={lampAssets.poleMat} />
+          <mesh
+            position={[0, 1.38, -0.05]}
+            rotation={[0, Math.PI, 0]}
+            geometry={lampAssets.chevronBoardGeo}
+            material={lampAssets.chevronMat}
+          />
+        </group>
+      ))}
+
+      {/* Distant Oncoming Motorway Headlights Streaming Past Across Central Divider */}
+      {Array.from({ length: ONCOMING_CAR_SLOTS }).map((_, oi) => (
+        <group
+          key={`opp-${oi}`}
+          ref={(el) => {
+            oncomingRef.current[oi] = el;
+          }}
+        >
+          <mesh position={[0, 0.52, 0]} geometry={lampAssets.oncomingBodyGeo} material={lampAssets.oncomingBodyMat} />
+          <mesh position={[0, 0.98, -0.18]} geometry={lampAssets.oncomingCabinGeo} material={lampAssets.oncomingBodyMat} />
+          <mesh position={[-0.64, 0.56, 2.19]} geometry={lampAssets.oncomingBulbGeo} material={lampAssets.oncomingHeadMat} />
+          <mesh position={[0.64, 0.56, 2.19]} geometry={lampAssets.oncomingBulbGeo} material={lampAssets.oncomingHeadMat} />
+        </group>
+      ))}
+
+      {/* Curved Illuminated Motorway Tunnel Vault + LED Ceiling Strip + Entrance/Exit Portals */}
+      <group ref={tunnelGroupRef} visible={false}>
+        <mesh geometry={curvedGeos.tunnelVault} material={lampAssets.tunnelConcreteMat} frustumCulled={false} />
+        <mesh geometry={curvedGeos.tunnelLight} material={lampAssets.tunnelLedMat} frustumCulled={false} />
+        <group ref={tunnelEntranceRef} visible={false}>
+          <mesh position={[0, 7.6, 0]} material={lampAssets.tunnelConcreteMat}>
+            <boxGeometry args={[20.8, 1.4, 1.4]} />
           </mesh>
-          {/* Steel Guardrail Beam */}
-          <mesh position={[bx > 0 ? -0.32 : 0.32, 0.56, 0]}>
-            <boxGeometry args={[0.08, 0.24, 240]} />
-            <meshStandardMaterial color="#687382" metalness={0.75} roughness={0.35} />
+          <mesh position={[-10.0, 3.8, 0]} material={lampAssets.tunnelConcreteMat}>
+            <boxGeometry args={[1.1, 7.6, 1.4]} />
           </mesh>
-          {/* Retroreflective Side Barrier Strip */}
-          <mesh position={[bx > 0 ? -0.37 : 0.37, 0.62, 0]}>
-            <boxGeometry args={[0.02, 0.04, 240]} />
-            <meshStandardMaterial
-              color="#ffd268"
-              emissive="#ffaa22"
-              emissiveIntensity={1.6}
-              toneMapped={false}
-            />
+          <mesh position={[10.0, 3.8, 0]} material={lampAssets.tunnelConcreteMat}>
+            <boxGeometry args={[1.1, 7.6, 1.4]} />
+          </mesh>
+          <mesh position={[0, 7.45, -0.74]} material={lampAssets.tunnelLedMat}>
+            <boxGeometry args={[9.4, 0.32, 0.08]} />
+          </mesh>
+        </group>
+        <group ref={tunnelExitRef} visible={false}>
+          <mesh position={[0, 7.6, 0]} material={lampAssets.tunnelConcreteMat}>
+            <boxGeometry args={[20.8, 1.4, 1.4]} />
+          </mesh>
+        </group>
+      </group>
+
+      {/* Realistic Turkish Suspension & Cable-Stayed Bridge ("Yavuz Sultan Selim / Osmangazi Köprüsü") */}
+      {[0, 1].map((pi) => (
+        <group
+          key={`bridge-pylon-${pi}`}
+          ref={(el) => {
+            bridgePylonsRef.current[pi] = el;
+          }}
+          visible={false}
+        >
+          {/* Deep Bosphorus / Sea Dark Water Surface Below Bridge Deck */}
+          <mesh position={[0, -14, 0]} rotation={[-Math.PI / 2, 0, 0]} material={lampAssets.bridgeSeaMat}>
+            <planeGeometry args={[180, 210]} />
+          </mesh>
+
+          {/* Tapered Architectural A-Frame Concrete Towers (46m high + deep sea piers) */}
+          {[-1, 1].map((sideSign, tidx) => {
+            const baseX = sideSign * 11.4;
+            return (
+              <group key={tidx} position={[baseX, 0, 0]}>
+                {/* Submerged & Lower Concrete Foundation Pier */}
+                <mesh position={[0, -7.0, 0]} material={lampAssets.bridgeTowerMat}>
+                  <boxGeometry args={[3.0, 14.5, 4.2]} />
+                </mesh>
+                {/* Lower Tapered Tower Shaft (0m .. 24m) */}
+                <mesh
+                  position={[-sideSign * 0.45, 12.0, 0]}
+                  rotation={[0, 0, sideSign * 0.036]}
+                  material={lampAssets.bridgeTowerMat}
+                >
+                  <boxGeometry args={[2.1, 24.5, 3.0]} />
+                </mesh>
+                {/* Upper Tapered A-Frame Tower Spire (24m .. 46m) */}
+                <mesh
+                  position={[-sideSign * 1.45, 34.5, 0]}
+                  rotation={[0, 0, sideSign * 0.052]}
+                  material={lampAssets.bridgeTowerMat}
+                >
+                  <boxGeometry args={[1.55, 22.5, 2.3]} />
+                </mesh>
+                {/* Architectural Illuminated Tower Edge Uplight Strip */}
+                <mesh
+                  position={[-sideSign * 1.1, 23.0, -1.35]}
+                  rotation={[0, 0, sideSign * 0.044]}
+                  material={lampAssets.bridgeDeckLedMat}
+                >
+                  <boxGeometry args={[0.16, 42, 0.08]} />
+                </mesh>
+                {/* Cable Saddle Cap + Pulsing Red Aviation Beacon */}
+                <mesh position={[-sideSign * 2.05, 46.0, 0]} material={lampAssets.bridgeSteelMat}>
+                  <boxGeometry args={[1.9, 1.1, 2.6]} />
+                </mesh>
+                <mesh position={[-sideSign * 2.05, 47.0, 0]} material={lampAssets.bridgeBeaconMat}>
+                  <sphereGeometry args={[0.45, 10, 10]} />
+                </mesh>
+
+                {/* 16 Illuminated Steel Stay Cables Fanning Forward & Backward to Deck Edge */}
+                {[-1, 1].map((dirZ) =>
+                  [1, 2, 3, 4, 5, 6, 7, 8].map((ci) => {
+                    const deckZ = dirZ * ci * 11.2;
+                    const topY = 44.5 - ci * 2.25;
+                    const topX = -sideSign * (1.85 - ci * 0.14);
+                    const deckX = -sideSign * 1.65;
+                    const dx = deckX - topX;
+                    const dy = 1.15 - topY;
+                    const dz = deckZ;
+                    const len = Math.hypot(dx, dy, dz);
+                    const pitch = Math.atan2(dz, -dy);
+                    return (
+                      <mesh
+                        key={`${dirZ}-${ci}`}
+                        position={[(topX + deckX) * 0.5, (topY + 1.15) * 0.5, deckZ * 0.5]}
+                        rotation={[pitch, 0, 0]}
+                        material={lampAssets.bridgeCableMat}
+                      >
+                        <cylinderGeometry args={[0.065, 0.065, len, 6]} />
+                      </mesh>
+                    );
+                  }),
+                )}
+
+                {/* Steel Side Bridge Truss Railings & Continuous Warm LED Deck Illumination */}
+                <mesh position={[-sideSign * 1.75, 1.55, 0]} material={lampAssets.bridgeSteelMat}>
+                  <boxGeometry args={[0.26, 1.1, 182]} />
+                </mesh>
+                <mesh position={[-sideSign * 1.62, 1.98, 0]} material={lampAssets.bridgeDeckLedMat}>
+                  <boxGeometry args={[0.1, 0.1, 182]} />
+                </mesh>
+              </group>
+            );
+          })}
+
+          {/* 3 Architectural Horizontal Cross-Bracing Struts (16m, 29m, 42m) */}
+          <mesh position={[0, 16.5, 0]} material={lampAssets.bridgeTowerMat}>
+            <boxGeometry args={[21.8, 1.65, 2.1]} />
+          </mesh>
+          <mesh position={[0, 29.5, 0]} material={lampAssets.bridgeTowerMat}>
+            <boxGeometry args={[20.2, 1.55, 1.95]} />
+          </mesh>
+          <mesh position={[0, 42.5, 0]} material={lampAssets.bridgeTowerMat}>
+            <boxGeometry args={[18.8, 1.85, 2.2]} />
+          </mesh>
+          {/* Illuminated Architectural Bridge Arch Accent Bars */}
+          <mesh position={[0, 42.5, -1.14]} material={lampAssets.bridgeCableMat}>
+            <boxGeometry args={[16.8, 0.32, 0.08]} />
+          </mesh>
+          <mesh position={[0, 29.5, -1.02]} material={lampAssets.bridgeDeckLedMat}>
+            <boxGeometry args={[18.2, 0.22, 0.08]} />
           </mesh>
         </group>
       ))}
 
-      {/* Repeating High-Mast Highway LED Street Lamps Streaming Past */}
+      {/* Roadside Single-Camera Speed Radar + Turkish Traffic Police Patrol Car (Right Shoulder) */}
+      {Array.from({ length: RADAR_CAMERA_SLOTS }).map((_, ri) => (
+        <group
+          key={`radar-${ri}`}
+          ref={(el) => {
+            radarUnitsRef.current[ri] = el;
+          }}
+          visible={false}
+        >
+          {/* 1 Single-Camera Roadside Speed Radar Tripod Unit right in front of Police Car */}
+          <group position={[0.72, 0, -1.6]}>
+            <mesh position={[0, 1.05, 0]} material={lampAssets.poleMat}>
+              <cylinderGeometry args={[0.045, 0.06, 2.1, 8]} />
+            </mesh>
+            <mesh position={[0, 0.78, 0]} material={lampAssets.radarStripeMat}>
+              <cylinderGeometry args={[0.064, 0.064, 0.28, 8]} />
+            </mesh>
+            <group position={[0.12, 2.08, 0]} rotation={[0, -0.26, 0]}>
+              <mesh material={lampAssets.radarHousingMat}>
+                <boxGeometry args={[0.46, 0.44, 0.5]} />
+              </mesh>
+              {/* Single Prominent Optical Radar Camera Lens + Flash Ring */}
+              <mesh position={[0, 0, -0.26]} rotation={[Math.PI / 2, 0, 0]} material={lampAssets.radarFlashMat}>
+                <cylinderGeometry args={[0.165, 0.165, 0.04, 20]} />
+              </mesh>
+              <mesh position={[0, 0, -0.28]} rotation={[Math.PI / 2, 0, 0]} material={lampAssets.radarLensMat}>
+                <cylinderGeometry args={[0.115, 0.115, 0.05, 18]} />
+              </mesh>
+              <mesh position={[0.16, 0.14, -0.26]} material={lampAssets.radarLedMat}>
+                <sphereGeometry args={[0.028, 8, 8]} />
+              </mesh>
+            </group>
+          </group>
+
+          {/* Parked Turkish Traffic Police Patrol Car ("TRAFİK POLİSİ · 112") on Right Emergency Shoulder */}
+          <group position={[0, 0, 2.6]} rotation={[0, 0.08, 0]}>
+            {/* Lower Sedan Body + Blue Front/Rear Bumper Trim */}
+            <mesh position={[0, 0.52, 0]} material={lampAssets.policeWhiteMat}>
+              <boxGeometry args={[1.82, 0.54, 4.46]} />
+            </mesh>
+            <mesh position={[0, 0.36, 0]} material={lampAssets.policeBlueMat}>
+              <boxGeometry args={[1.84, 0.18, 4.48]} />
+            </mesh>
+            {/* Side Door "TRAFİK POLİSİ 112" Livery Panels */}
+            <mesh position={[0.925, 0.54, 0]} rotation={[0, Math.PI / 2, 0]} material={lampAssets.policeSideMat}>
+              <planeGeometry args={[2.9, 0.48]} />
+            </mesh>
+            <mesh position={[-0.925, 0.54, 0]} rotation={[0, -Math.PI / 2, 0]} material={lampAssets.policeSideMat}>
+              <planeGeometry args={[2.9, 0.48]} />
+            </mesh>
+            {/* Cabin Greenhouse & Tinted Glass */}
+            <mesh position={[0, 1.02, -0.18]} material={lampAssets.policeWhiteMat}>
+              <boxGeometry args={[1.48, 0.44, 2.08]} />
+            </mesh>
+            <mesh position={[0, 1.0, -0.18]} material={lampAssets.policeGlassMat}>
+              <boxGeometry args={[1.5, 0.32, 1.98]} />
+            </mesh>
+            {/* Roof-Mounted Alternating Red / Blue Police Lightbar (Çakar) */}
+            <group position={[0, 1.32, -0.12]}>
+              <mesh material={lampAssets.poleMat}>
+                <boxGeometry args={[1.18, 0.08, 0.24]} />
+              </mesh>
+              <mesh position={[0.34, 0.07, 0]} material={lampAssets.policeRedBarMat}>
+                <boxGeometry args={[0.44, 0.12, 0.22]} />
+              </mesh>
+              <mesh position={[-0.34, 0.07, 0]} material={lampAssets.policeBlueBarMat}>
+                <boxGeometry args={[0.44, 0.12, 0.22]} />
+              </mesh>
+            </group>
+            {/* Front Headlights (facing oncoming traffic -Z) + Rear Taillights & Shoulder Hazards */}
+            <mesh position={[0.62, 0.54, -2.24]} material={lampAssets.oncomingHeadMat}>
+              <boxGeometry args={[0.34, 0.12, 0.04]} />
+            </mesh>
+            <mesh position={[-0.62, 0.54, -2.24]} material={lampAssets.oncomingHeadMat}>
+              <boxGeometry args={[0.34, 0.12, 0.04]} />
+            </mesh>
+            <mesh position={[0.64, 0.56, 2.24]} material={lampAssets.policeTailMat}>
+              <boxGeometry args={[0.36, 0.12, 0.04]} />
+            </mesh>
+            <mesh position={[-0.64, 0.56, 2.24]} material={lampAssets.policeTailMat}>
+              <boxGeometry args={[0.36, 0.12, 0.04]} />
+            </mesh>
+            <mesh position={[0.84, 0.54, -2.24]} material={lampAssets.policeHazardMat}>
+              <boxGeometry args={[0.1, 0.1, 0.05]} />
+            </mesh>
+            <mesh position={[-0.84, 0.54, -2.24]} material={lampAssets.policeHazardMat}>
+              <boxGeometry args={[0.1, 0.1, 0.05]} />
+            </mesh>
+            {/* 4 Wheels */}
+            {[
+              [0.88, 0.31, 1.34],
+              [-0.88, 0.31, 1.34],
+              [0.88, 0.31, -1.34],
+              [-0.88, 0.31, -1.34],
+            ].map(([wx, wy, wz], wi) => (
+              <mesh key={wi} position={[wx, wy, wz]} rotation={[0, 0, Math.PI / 2]} material={lampAssets.policeTireMat}>
+                <cylinderGeometry args={[0.31, 0.31, 0.24, 14]} />
+              </mesh>
+            ))}
+          </group>
+        </group>
+      ))}
+
+      {/* Repeating High-Mast Highway LED Street Lamps Sweeping Around Curves */}
       {Array.from({ length: LAMP_SLOTS }).map((_, i) => (
         <group
           key={i}
@@ -686,10 +1764,45 @@ function NightHighwayVenue({ weatherMode, active }: { weatherMode: WeatherMode; 
         );
       })}
 
-      {/* Roadside Turkish Highway Signs: 130 Speed Limit / Radar, Exit Countdowns (300/200/100m), SOS Boxes & Delineators */}
+      {/* Dedicated 130 RADAR KONTROL Warning Signs (160m ahead of each 4 km Radar Unit!) */}
+      <group ref={radarWarningRef} visible={false}>
+        <group position={[-9.85, 0, 0]}>
+          <mesh position={[0, 1.45, 0]}>
+            <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
+            <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
+          </mesh>
+          <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
+            <planeGeometry args={[1.22, 1.82]} />
+            <meshStandardMaterial
+              map={radarTex}
+              emissive="#ffffff"
+              emissiveMap={radarTex}
+              emissiveIntensity={0.78}
+              roughness={0.35}
+            />
+          </mesh>
+        </group>
+        <group position={[9.85, 0, 0]}>
+          <mesh position={[0, 1.45, 0]}>
+            <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
+            <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
+          </mesh>
+          <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
+            <planeGeometry args={[1.22, 1.82]} />
+            <meshStandardMaterial
+              map={radarTex}
+              emissive="#ffffff"
+              emissiveMap={radarTex}
+              emissiveIntensity={0.78}
+              roughness={0.35}
+            />
+          </mesh>
+        </group>
+      </group>
+
+      {/* Roadside Turkish Highway Signs: Exit Countdowns (300/200/100m), SOS Boxes & Delineators */}
       {Array.from({ length: ROADSIDE_SIGN_SLOTS }).map((_, si) => {
-        const isRadar = si % 3 === 0;
-        const exitTex = si % 3 === 1 ? exitTex3 : si % 6 === 2 ? exitTex2 : exitTex1;
+        const exitTex = si % 3 === 0 ? exitTex3 : si % 3 === 1 ? exitTex2 : exitTex1;
         return (
           <group
             key={si}
@@ -698,61 +1811,40 @@ function NightHighwayVenue({ weatherMode, active }: { weatherMode: WeatherMode; 
             }}
             position={[0, 0, si * ROADSIDE_SIGN_SPACING + 16]}
           >
-            {/* Right Shoulder (-X) Sign Post: alternating 130 RADAR KONTROL & Exit Countdown Chevron */}
+            {/* Right Shoulder (-X) Sign Post: Exit Countdown Chevron */}
             <group position={[-9.85, 0, 0]}>
               <mesh position={[0, 1.45, 0]}>
                 <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
                 <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
               </mesh>
               <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
-                <planeGeometry args={isRadar ? [1.22, 1.82] : [0.85, 1.68]} />
+                <planeGeometry args={[0.85, 1.68]} />
                 <meshStandardMaterial
-                  map={isRadar ? radarTex : exitTex}
+                  map={exitTex}
                   emissive="#ffffff"
-                  emissiveMap={isRadar ? radarTex : exitTex}
+                  emissiveMap={exitTex}
                   emissiveIntensity={0.72}
                   roughness={0.35}
                 />
               </mesh>
             </group>
 
-            {/* Left Shoulder (+X) Sign: Speed Limit mirror on Radar slots OR Orange Emergency SOS Callbox */}
+            {/* Left Shoulder (+X) Sign: Orange Emergency SOS Callbox */}
             <group position={[9.85, 0, 0]}>
-              {isRadar ? (
-                <>
-                  <mesh position={[0, 1.45, 0]}>
-                    <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
-                    <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
-                  </mesh>
-                  <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
-                    <planeGeometry args={[1.22, 1.82]} />
-                    <meshStandardMaterial
-                      map={radarTex}
-                      emissive="#ffffff"
-                      emissiveMap={radarTex}
-                      emissiveIntensity={0.72}
-                      roughness={0.35}
-                    />
-                  </mesh>
-                </>
-              ) : (
-                <>
-                  {/* Orange Turkish Motorway SOS Emergency Callbox */}
-                  <mesh position={[0, 1.05, 0]}>
-                    <boxGeometry args={[0.42, 2.1, 0.36]} />
-                    <meshStandardMaterial color="#e85d12" roughness={0.42} metalness={0.25} />
-                  </mesh>
-                  <mesh position={[0, 2.18, 0]}>
-                    <boxGeometry args={[0.32, 0.14, 0.28]} />
-                    <meshStandardMaterial
-                      color="#ffd028"
-                      emissive="#ff9c14"
-                      emissiveIntensity={2.8}
-                      toneMapped={false}
-                    />
-                  </mesh>
-                </>
-              )}
+              {/* Orange Turkish Motorway SOS Emergency Callbox */}
+              <mesh position={[0, 1.05, 0]}>
+                <boxGeometry args={[0.42, 2.1, 0.36]} />
+                <meshStandardMaterial color="#e85d12" roughness={0.42} metalness={0.25} />
+              </mesh>
+              <mesh position={[0, 2.18, 0]}>
+                <boxGeometry args={[0.32, 0.14, 0.28]} />
+                <meshStandardMaterial
+                  color="#ffd028"
+                  emissive="#ff9c14"
+                  emissiveIntensity={2.8}
+                  toneMapped={false}
+                />
+              </mesh>
             </group>
 
             {/* Reflective Guardrail Delineator Posts */}
@@ -777,11 +1869,11 @@ function NightHighwayVenue({ weatherMode, active }: { weatherMode: WeatherMode; 
         );
       })}
 
-      {/* Realistic 3-Lane Night Highway AI Traffic & Real-Time Collision System */}
-      <HighwayTraffic3D />
+      {/* Realistic 3-Lane Night Highway AI Traffic (mounted once, toggled via active -> 0ms re-entry!) */}
+      <HighwayTraffic3D active={active} />
     </group>
   );
-}
+});
 
 // ==================== 3. 4WD CHASSIS DYNAMOMETER (DYNO BAY) ====================
 function buildKnurledRollerTexture(): THREE.CanvasTexture | null {
@@ -887,10 +1979,12 @@ function paintDynoScreenCanvas(
   }
 }
 
-function DynoBayVenue({ carKey, active }: { carKey: string; active: boolean }) {
-  const tuningStage = useConfiguratorStore((s) => s.tuningStage);
-  const varexOpen = useConfiguratorStore((s) => s.varexOpen);
-  const car = getCarById(carKey as Parameters<typeof getCarById>[0]);
+const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean }) {
+  // Selectors freeze to defaults while Dyno is hidden so car/tuning changes never re-render inactive Dyno!
+  const activeCarId = useConfiguratorStore((s) => (active ? s.activeCarId : 'e60-m5'));
+  const tuningStage = useConfiguratorStore((s) => (active ? s.tuningStage : 'stock'));
+  const varexOpen = useConfiguratorStore((s) => (active ? s.varexOpen : false));
+  const car = getCarById(activeCarId);
   const tuned = useMemo(
     () => computeTunedPerformance(car, getCarDrivetrain(car.id), tuningStage),
     [car, tuningStage],
@@ -1104,10 +2198,10 @@ function DynoBayVenue({ carKey, active }: { carKey: string; active: boolean }) {
       ))}
     </group>
   );
-}
+});
 
 // ==================== 4. MINIMALIST WHITE CYC-WALL PHOTO STUDIO ====================
-function WhitePhotoStudioVenue({ carKey, active }: { carKey: string; active: boolean }) {
+const WhitePhotoStudioVenue = memo(function WhitePhotoStudioVenue({ active }: { active: boolean }) {
   return (
     <group name="venue_white_studio" visible={active}>
       {/* Seamless Matte Pearl Infinity Floor */}
@@ -1115,7 +2209,7 @@ function WhitePhotoStudioVenue({ carKey, active }: { carKey: string; active: boo
         <planeGeometry args={[90, 90]} />
         <meshStandardMaterial color="#edf1f6" roughness={0.62} metalness={0.02} />
       </mesh>
-      <GroundContactShadow carKey={carKey} opacity={0.58} />
+      <GroundContactShadow opacity={0.58} />
       {/* Seamless Infinity Cyclorama Backdrop Dome */}
       <mesh>
         <sphereGeometry args={[42, 32, 24]} />
@@ -1134,13 +2228,19 @@ function WhitePhotoStudioVenue({ carKey, active }: { carKey: string; active: boo
       </group>
     </group>
   );
-}
+});
 
 /**
  * Persistent 3-Light Venue Lighting Rig: keeps scene NUM_POINT_LIGHTS 100% constant across all 5 venues
  * and Day/Night transitions -> ZERO WebGL shader recompilations or frame freezes when switching scenes!
  */
-function VenueLightRig({ venueId, nightMode }: { venueId: VenueId; nightMode: boolean }) {
+const VenueLightRig = memo(function VenueLightRig({
+  venueId,
+  nightMode,
+}: {
+  venueId: VenueId;
+  nightMode: boolean;
+}) {
   let l1: { pos: [number, number, number]; int: number; dist: number; col: string } = {
     pos: [-10.4, 5.1, -4.4],
     int: 0,
@@ -1181,15 +2281,13 @@ function VenueLightRig({ venueId, nightMode }: { venueId: VenueId; nightMode: bo
       <pointLight position={l3.pos} intensity={l3.int} distance={l3.dist} color={l3.col} />
     </group>
   );
-}
+});
 
-export function StudioVenues({
+export const StudioVenues = memo(function StudioVenues({
   venueId,
   weatherMode,
   nightMode,
   qualityMode,
-  modelReady,
-  carKey,
 }: StudioVenuesProps) {
   // Lazy-mount each venue ONCE on first visit, then toggle visibility -> instant (<1ms) venue switches!
   const [mounted, setMounted] = useState<Record<VenueId, boolean>>({
@@ -1204,6 +2302,55 @@ export function StudioVenues({
     setMounted((prev) => (prev[venueId] ? prev : { ...prev, [venueId]: true }));
   }, [venueId]);
 
+  // Quietly pre-warm ALL 4 non-default venues one-by-one during browser idle slices via startTransition
+  // so neither initial tab clicks nor first-time venue visits (including Otoyol & Dyno) stall!
+  useEffect(() => {
+    let cancelled = false;
+    const queue: VenueId[] = ['studio', 'parking', 'dyno', 'highway'];
+    let idx = 0;
+    let timerId = 0;
+    let idleId = 0;
+
+    const scheduleIdle =
+      typeof window !== 'undefined' && 'requestIdleCallback' in window
+        ? (cb: () => void) =>
+            (
+              window as Window & {
+                requestIdleCallback: (fn: () => void, opts?: { timeout: number }) => number;
+              }
+            ).requestIdleCallback(cb, { timeout: 2200 })
+        : (cb: () => void) => window.setTimeout(cb, 120);
+
+    const cancelIdle =
+      typeof window !== 'undefined' && 'cancelIdleCallback' in window
+        ? (id: number) =>
+            (window as Window & { cancelIdleCallback: (handle: number) => void }).cancelIdleCallback(
+              id,
+            )
+        : (id: number) => window.clearTimeout(id);
+
+    const pumpNext = () => {
+      if (cancelled || idx >= queue.length) return;
+      const nextId = queue[idx++];
+      idleId = scheduleIdle(() => {
+        if (cancelled) return;
+        startTransition(() => {
+          setMounted((prev) => (prev[nextId] ? prev : { ...prev, [nextId]: true }));
+        });
+        if (idx < queue.length) {
+          timerId = window.setTimeout(pumpNext, 550);
+        }
+      });
+    };
+
+    timerId = window.setTimeout(pumpNext, 1600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+      cancelIdle(idleId);
+    };
+  }, []);
+
   return (
     <>
       <VenueLightRig venueId={venueId} nightMode={nightMode} />
@@ -1211,8 +2358,6 @@ export function StudioVenues({
         <BorusanShowroom
           nightMode={nightMode}
           qualityMode={qualityMode}
-          modelReady={modelReady}
-          carKey={carKey}
           wetFloor={weatherMode === 'rain'}
           active={venueId === 'borusan'}
         />
@@ -1221,15 +2366,14 @@ export function StudioVenues({
         <UndergroundParkingVenue
           weatherMode={weatherMode}
           qualityMode={qualityMode}
-          carKey={carKey}
           active={venueId === 'parking'}
         />
       )}
       {mounted.highway && (
         <NightHighwayVenue weatherMode={weatherMode} active={venueId === 'highway'} />
       )}
-      {mounted.dyno && <DynoBayVenue carKey={carKey} active={venueId === 'dyno'} />}
-      {mounted.studio && <WhitePhotoStudioVenue carKey={carKey} active={venueId === 'studio'} />}
+      {mounted.dyno && <DynoBayVenue active={venueId === 'dyno'} />}
+      {mounted.studio && <WhitePhotoStudioVenue active={venueId === 'studio'} />}
     </>
   );
-}
+});

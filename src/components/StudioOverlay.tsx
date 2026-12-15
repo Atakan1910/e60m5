@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useGLTF } from '@react-three/drei';
 import {
   Activity,
@@ -9,16 +9,15 @@ import {
   Bell,
   Building2,
   Camera,
-  CarFront,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CloudRain,
   Disc,
   DoorOpen,
   Download,
   Flame,
-  Gauge,
-  Lamp,
   LogOut,
   MapPin,
   Moon,
@@ -43,7 +42,7 @@ import {
   getCarBrand,
   getCarById,
   getCarPaintById,
-  type BmwSeriesGroup,
+  type BmwCarId,
 } from '../config/bmwFleet';
 import { getCarDrivetrain } from '../config/carDrivetrains';
 import {
@@ -62,6 +61,7 @@ import {
 } from '../config/e60Config';
 import {
   areAnyDoorsOpen,
+  liveDriveMotion,
   useConfiguratorStore,
   type DrivingMode,
   type VenueId,
@@ -74,6 +74,15 @@ import {
 import { v10Audio } from '../audio/v10EngineAudio';
 import { requestGlbPreload } from '../scene/carResourceCache';
 import { BrandGaugeCluster } from './BrandGaugeCluster';
+import {
+  BrandEmblemSvg,
+  CarSilhouetteSvg,
+  SHOWROOM_BRAND_GROUPS,
+  getBrandCountryTheme,
+  getShowroomBrandKey,
+  type ShowroomBrandKey,
+} from './BrandEmblems';
+import { ShowroomTelemetryCard } from './ShowroomTelemetryCard';
 
 /** Isolated 20-Hz telemetry badge so StudioOverlay (1,500+ lines) NEVER re-renders on RPM/speed ticks! */
 const LiveDriveStatusPill = memo(function LiveDriveStatusPill() {
@@ -88,6 +97,114 @@ const LiveDriveStatusPill = memo(function LiveDriveStatusPill() {
   );
 });
 
+/** Isolated 10-Hz Highway Curve Signpost & Lateral G-Force Readout (zero store re-render churn!) */
+const HighwayCurveHud = memo(function HighwayCurveHud() {
+  const [cue, setCue] = useState<{
+    dir: -1 | 0 | 1;
+    severity: 0 | 1 | 2 | 3;
+    chicane: boolean;
+    gText: string;
+    gSigned: number;
+    scrape: boolean;
+  }>({
+    dir: 0,
+    severity: 0,
+    chicane: false,
+    gText: '0.0G',
+    gSigned: 0,
+    scrape: false,
+  });
+
+  useEffect(() => {
+    const poll = () => {
+      const dir = liveDriveMotion.upcomingCurveDir;
+      const severity = liveDriveMotion.upcomingCurveSeverity;
+      const chicane = liveDriveMotion.upcomingCurveChicane;
+      const rawG = liveDriveMotion.lateralG;
+      const absG = Math.abs(rawG);
+      const gText = `${absG.toFixed(1)}G`;
+      const gSigned = Math.round(rawG * 10) / 10;
+      const scrape = liveDriveMotion.barrierScrape > 0.14;
+      setCue((prev) =>
+        prev.dir === dir &&
+        prev.severity === severity &&
+        prev.chicane === chicane &&
+        prev.gText === gText &&
+        prev.gSigned === gSigned &&
+        prev.scrape === scrape
+          ? prev
+          : { dir, severity, chicane, gText, gSigned, scrape },
+      );
+    };
+    poll();
+    const id = window.setInterval(poll, 100);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const label = cue.scrape
+    ? 'BARİYER TEMASI'
+    : cue.chicane
+      ? 'S-VİRAJ'
+      : cue.dir > 0
+        ? cue.severity >= 3
+          ? 'KESKİN SOL'
+          : 'SOL VİRAJ'
+        : cue.dir < 0
+          ? cue.severity >= 3
+            ? 'KESKİN SAĞ'
+            : 'SAĞ VİRAJ'
+          : 'DÜZ OTOYOL';
+
+  const arrow = cue.scrape
+    ? '!'
+    : cue.chicane
+      ? '⇄'
+      : cue.dir > 0
+        ? '↶'
+        : cue.dir < 0
+          ? '↷'
+          : '↑';
+
+  const sevClass = cue.scrape
+    ? 'scrape'
+    : cue.severity >= 3
+      ? 'sev-3'
+      : cue.severity === 2
+        ? 'sev-2'
+        : cue.severity === 1
+          ? 'sev-1'
+          : 'sev-0';
+
+  const gPct = Math.min(100, (Math.abs(cue.gSigned) / 1.35) * 100);
+
+  return (
+    <div className={`highway-curve-pill ${sevClass}`} aria-label="Yaklaşan viraj ve yanal G-kuvveti">
+      <span className="highway-curve-arrow" aria-hidden="true">
+        {arrow}
+      </span>
+      <span className="highway-curve-label">{label}</span>
+      <span className="highway-curve-bars" aria-hidden="true">
+        {[1, 2, 3].map((lvl) => (
+          <i key={lvl} className={cue.severity >= lvl ? 'lit' : ''} />
+        ))}
+      </span>
+      <span className="highway-g-sep" aria-hidden="true" />
+      <span className="highway-g-readout">
+        <span className="highway-g-val">{cue.gText}</span>
+        <span className="highway-g-meter" aria-hidden="true">
+          <span
+            className="highway-g-fill"
+            style={{
+              width: `${Math.round(gPct * 0.5)}%`,
+              left: cue.gSigned >= 0 ? '50%' : `${50 - Math.round(gPct * 0.5)}%`,
+            }}
+          />
+        </span>
+      </span>
+    </div>
+  );
+});
+
 /** Isolated Highway MAKAS Combo Score, Record & Floating Near-Miss Toast */
 const MakasHudOverlay = memo(function MakasHudOverlay() {
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
@@ -97,6 +214,8 @@ const MakasHudOverlay = memo(function MakasHudOverlay() {
   const makasCombo = useConfiguratorStore((s) => s.makasCombo);
   const bestMakasScore = useConfiguratorStore((s) => s.bestMakasScore);
   const makasToast = useConfiguratorStore((s) => s.makasToast);
+  const radarTicketCount = useConfiguratorStore((s) => s.radarTicketCount);
+  const totalFineTl = useConfiguratorStore((s) => s.totalFineTl);
   const [visibleToastId, setVisibleToastId] = useState<number | null>(null);
 
   useEffect(() => {
@@ -127,7 +246,15 @@ const MakasHudOverlay = memo(function MakasHudOverlay() {
           </span>
           <span className="makas-stat-val record">{TR_INT_FMT.format(bestMakasScore)}</span>
         </div>
+        {radarTicketCount > 0 && (
+          <div className="makas-stat radar-fine-stat" title="Toplam EDS Radar Cezası">
+            <span className="makas-stat-label">RADAR CEZA ({radarTicketCount})</span>
+            <span className="makas-stat-val fine">{TR_INT_FMT.format(totalFineTl)} TL</span>
+          </div>
+        )}
       </div>
+
+      <HighwayCurveHud />
 
       {makasToast && visibleToastId === makasToast.id && (
         <div key={makasToast.id} className="makas-toast">
@@ -137,6 +264,84 @@ const MakasHudOverlay = memo(function MakasHudOverlay() {
         </div>
       )}
     </div>
+  );
+});
+
+/** Isolated EDS Roadside Speed Radar Ticket ("Ceza Makbuzu") + Strobe Flash Overlay */
+const RadarTicketOverlay = memo(function RadarTicketOverlay() {
+  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const photoMode = useConfiguratorStore((s) => s.photoMode);
+  const activeRadarTicket = useConfiguratorStore((s) => s.activeRadarTicket);
+  const radarFlashNonce = useConfiguratorStore((s) => s.radarFlashNonce);
+  const dismissRadarTicket = useConfiguratorStore((s) => s.dismissRadarTicket);
+  const [flashVisible, setFlashVisible] = useState(false);
+
+  useEffect(() => {
+    if (radarFlashNonce === 0) return;
+    setFlashVisible(true);
+    const t = window.setTimeout(() => setFlashVisible(false), 320);
+    return () => window.clearTimeout(t);
+  }, [radarFlashNonce]);
+
+  useEffect(() => {
+    if (!activeRadarTicket) return;
+    const t = window.setTimeout(() => dismissRadarTicket(), 5000);
+    return () => window.clearTimeout(t);
+  }, [activeRadarTicket, dismissRadarTicket]);
+
+  if (drivingMode !== 'highway' || photoMode) return null;
+
+  return (
+    <>
+      {flashVisible && <div key={radarFlashNonce} className="radar-camera-flash" aria-hidden="true" />}
+      {activeRadarTicket && (
+        <aside
+          key={activeRadarTicket.id}
+          className="radar-ticket-card"
+          role="status"
+          aria-live="assertive"
+          aria-label="EDS Radar Hız Cezası Makbuzu"
+        >
+          <div className="radar-ticket-head">
+            <span className="radar-ticket-badge">EDS RADAR CEZASI</span>
+            <span className="radar-ticket-code">{activeRadarTicket.ticketCode}</span>
+            <button
+              type="button"
+              className="radar-ticket-close"
+              onClick={dismissRadarTicket}
+              aria-label="Ceza makbuzunu kapat"
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <div className="radar-ticket-meta">
+            <strong>{activeRadarTicket.carName}</strong>
+            <span>TEM OTOYOLU · {activeRadarTicket.kmMark}</span>
+          </div>
+          <div className="radar-ticket-speed-row">
+            <div className="radar-speed-box measured">
+              <span className="radar-speed-lbl">ÖLÇÜLEN</span>
+              <span className="radar-speed-num">{activeRadarTicket.speedKmh} KM/H</span>
+            </div>
+            <div className="radar-speed-box limit">
+              <span className="radar-speed-lbl">LİMİT</span>
+              <span className="radar-speed-num">{activeRadarTicket.limitKmh}</span>
+            </div>
+            <div className="radar-speed-box excess">
+              <span className="radar-speed-lbl">AŞIM</span>
+              <span className="radar-speed-num">+{activeRadarTicket.excessKmh}</span>
+            </div>
+          </div>
+          <div className="radar-ticket-footer">
+            <span className="radar-ticket-tier">{activeRadarTicket.tierLabel}</span>
+            <span className="radar-ticket-fine">
+              {TR_INT_FMT.format(activeRadarTicket.fineTl)} TL
+            </span>
+          </div>
+          <div className="radar-ticket-timer" aria-hidden="true" />
+        </aside>
+      )}
+    </>
   );
 });
 
@@ -371,19 +576,6 @@ const HighwayDriveDock = memo(function HighwayDriveDock({
   );
 });
 
-const SERIES_TABS: { id: BmwSeriesGroup; label: string; wide?: boolean }[] = [
-  { id: '3_4', label: 'M3 (6)' },
-  { id: '5', label: 'M5 (4)' },
-  { id: 'bmw_csl', label: 'M Coupe (4)' },
-  { id: 'mb_e', label: 'E-Serisi (6)' },
-  { id: 'mb_amg', label: 'AMG (4)' },
-  { id: 'audi_rs6', label: 'RS6 (4)' },
-  { id: 'porsche_911', label: '911 (5)' },
-  { id: 'jdm', label: 'JDM (6)' },
-  { id: 'tr_icons', label: 'TR Efsane (4)' },
-  { id: 'super_hyper', label: 'Süper & Muscle (5)', wide: true },
-];
-
 const VENUE_OPTIONS: { id: VenueId; label: string }[] = [
   { id: 'borusan', label: 'Borusan' },
   { id: 'parking', label: 'Otopark' },
@@ -392,17 +584,254 @@ const VENUE_OPTIONS: { id: VenueId; label: string }[] = [
   { id: 'studio', label: 'Stüdyo' },
 ];
 
-const AMBIENT_PRESETS = [
-  { id: 'ice', name: 'Buz Mavisi', hex: '#38a3ff' },
-  { id: 'red', name: 'Kırmızı', hex: '#ff243c' },
-  { id: 'amber', name: 'Amber', hex: '#ff8c1a' },
-  { id: 'emerald', name: 'Zümrüt', hex: '#10b981' },
-  { id: 'violet', name: 'Mor', hex: '#a855f7' },
-  { id: 'warm', name: 'Sıcak Beyaz', hex: '#ffe2b0' },
+type ShowroomTabId = 'garage' | 'modify' | 'parts' | 'seats' | 'venue' | 'camera' | 'settings';
+type ModifySubTabId = 'motor' | 'exterior';
+
+interface GarageDockSectionProps {
+  activeCarId: BmwCarId;
+  activeCarFullName: string;
+  brandTab: ShowroomBrandKey;
+  onSelectBrand: (brand: ShowroomBrandKey) => void;
+  onSelectCar: (id: BmwCarId) => void;
+  onPreloadUrl: (url: string | undefined) => void;
+}
+
+/** Memoized Garage brand strip + car carousel so paint/engine/door/light state changes never re-reconcile 26+ SVGs! */
+const GarageDockSection = memo(function GarageDockSection({
+  activeCarId,
+  activeCarFullName,
+  brandTab,
+  onSelectBrand,
+  onSelectCar,
+  onPreloadUrl,
+}: GarageDockSectionProps) {
+  const carouselRef = useRef<HTMLDivElement>(null);
+  const activeBrandGroup = useMemo(
+    () => SHOWROOM_BRAND_GROUPS.find((g) => g.id === brandTab) ?? SHOWROOM_BRAND_GROUPS[0],
+    [brandTab],
+  );
+
+  // Smoothly center the currently selected car card inside the horizontal garage carousel
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      const activeEl = carouselRef.current?.querySelector<HTMLElement>('.carousel-car-card.active');
+      activeEl?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeCarId, brandTab]);
+
+  // Proactively pre-fetch immediate ±1 neighboring cars in the visible brand after user settles (never blocks active clicks!)
+  useEffect(() => {
+    const cars = activeBrandGroup.cars;
+    if (cars.length === 0) return;
+    const activeIdx = Math.max(
+      0,
+      cars.findIndex((c) => c.id === activeCarId),
+    );
+    const neighborOffsets = [1, -1];
+    const urls: string[] = [];
+    for (const off of neighborOffsets) {
+      const idx = activeIdx + off;
+      if (idx >= 0 && idx < cars.length) {
+        const u = cars[idx].modelCandidates[0]?.url;
+        if (u) urls.push(u);
+      }
+    }
+    if (urls.length === 0) return;
+
+    let cancelled = false;
+    let idx = 0;
+    let timerId = 0;
+    let idleId = 0;
+
+    const scheduleIdle =
+      typeof window !== 'undefined' && 'requestIdleCallback' in window
+        ? (cb: () => void) =>
+            (
+              window as Window & {
+                requestIdleCallback: (fn: () => void, opts?: { timeout: number }) => number;
+              }
+            ).requestIdleCallback(cb, { timeout: 3000 })
+        : (cb: () => void) => window.setTimeout(cb, 300);
+
+    const cancelIdle =
+      typeof window !== 'undefined' && 'cancelIdleCallback' in window
+        ? (id: number) =>
+            (window as Window & { cancelIdleCallback: (handle: number) => void }).cancelIdleCallback(
+              id,
+            )
+        : (id: number) => window.clearTimeout(id);
+
+    const pump = () => {
+      if (cancelled || idx >= urls.length) return;
+      const nextUrl = urls[idx++];
+      idleId = scheduleIdle(() => {
+        if (cancelled) return;
+        onPreloadUrl(nextUrl);
+        if (idx < urls.length) {
+          timerId = window.setTimeout(pump, 900);
+        }
+      });
+    };
+
+    timerId = window.setTimeout(pump, 2200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+      cancelIdle(idleId);
+    };
+  }, [activeBrandGroup, activeCarId, onPreloadUrl]);
+
+  const scrollCarousel = (dir: -1 | 1) => {
+    carouselRef.current?.scrollBy({ left: dir * 380, behavior: 'smooth' });
+  };
+
+  return (
+    <div key="dock-garage" className="dock-tab-pane dock-garage-pane">
+      <div className="dock-section-heading">
+        <span>MARKALAR / BRANDS</span>
+        <span className="dock-heading-meta">
+          {BMW_FLEET.length} MODEL · AKTİF: {activeCarFullName}
+        </span>
+      </div>
+
+      <div className="brand-logo-strip" role="tablist" aria-label="Marka seçimi">
+        {SHOWROOM_BRAND_GROUPS.map((group) => {
+          const active = brandTab === group.id;
+          const [c1, c2, c3] = group.country.stripes;
+          return (
+            <button
+              key={group.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`brand-tile-btn ${active ? 'active' : ''}`}
+              onPointerEnter={() => onPreloadUrl(group.cars[0]?.modelCandidates[0]?.url)}
+              onClick={() => onSelectBrand(group.id)}
+              title={`${group.label} · ${group.country.countryLabel}`}
+            >
+              <span className="brand-tile-logo">
+                <BrandEmblemSvg brand={group.id} size={26} />
+              </span>
+              <span className="brand-tile-name">{group.label}</span>
+              <span className="brand-tile-count">{group.cars.length}</span>
+              <span className="brand-tile-country-bar" aria-hidden="true">
+                <i style={{ background: c1 }} />
+                <i style={{ background: c2 }} />
+                <i style={{ background: c3 }} />
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="dock-section-heading" style={{ marginTop: 8 }}>
+        <span className="dock-brand-country-heading">
+          <span>
+            {activeBrandGroup.label} MODELLERİ / {activeBrandGroup.division}
+          </span>
+          <span className="country-flag-pill">
+            <span className="m-tri-stripes country-mini-stripes" aria-hidden="true">
+              <i style={{ background: activeBrandGroup.country.stripes[0] }} />
+              <i style={{ background: activeBrandGroup.country.stripes[1] }} />
+              <i style={{ background: activeBrandGroup.country.stripes[2] }} />
+            </span>
+            <span>{activeBrandGroup.country.countryLabel}</span>
+          </span>
+        </span>
+        <span className="dock-heading-meta">{activeBrandGroup.cars.length} ARAÇ</span>
+      </div>
+
+      <div className="car-carousel-wrap">
+        <button
+          type="button"
+          className="carousel-arrow-btn"
+          onClick={() => scrollCarousel(-1)}
+          aria-label="Sola kaydır"
+        >
+          <ChevronLeft size={18} />
+        </button>
+        <div
+          ref={carouselRef}
+          className="car-carousel-track"
+          role="listbox"
+          aria-label={`${activeBrandGroup.label} araç modelleri`}
+        >
+          {activeBrandGroup.cars.map((car) => {
+            const selected = car.id === activeCarId;
+            const primaryPaint = car.paints[0]?.hex ?? '#2563eb';
+            const carCountry = getBrandCountryTheme(getShowroomBrandKey(car));
+            const cardThemeVars = {
+              '--country-border': carCountry.border,
+              '--country-glow': carCountry.glow,
+              '--country-bg': carCountry.cardBg,
+              '--country-ribbon': carCountry.ribbonBg,
+              '--country-tag': carCountry.tagColor,
+            } as CSSProperties;
+            return (
+              <button
+                key={car.id}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                data-country={carCountry.countryCode}
+                className={`carousel-car-card ${selected ? 'active' : ''}`}
+                style={cardThemeVars}
+                onPointerEnter={() => onPreloadUrl(car.modelCandidates[0]?.url)}
+                onFocus={() => onPreloadUrl(car.modelCandidates[0]?.url)}
+                onClick={() => onSelectCar(car.id)}
+                title={`${car.year} ${car.fullName} — ${carCountry.countryLabel} · ${car.engineLabel} (${car.horsepower} HP)`}
+              >
+                {selected && <span className="carousel-m-glow" aria-hidden="true" />}
+                <div className="carousel-card-top">
+                  <span className="carousel-hp-tag">{car.horsepower} HP</span>
+                  <span className="carousel-code-tag">{car.chassisCode}</span>
+                </div>
+                <div className="carousel-svg-wrap">
+                  <CarSilhouetteSvg
+                    car={car}
+                    paintHex={primaryPaint}
+                    active={selected}
+                    floorGlow={carCountry.floorGlow}
+                  />
+                </div>
+                <div className="carousel-card-foot">
+                  {selected && <span className="carousel-selected-tag">[SEÇİLEN]</span>}
+                  <span className="carousel-car-name">
+                    {car.shortLabel} ({car.year})
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className="carousel-arrow-btn"
+          onClick={() => scrollCarousel(1)}
+          aria-label="Sağa kaydır"
+        >
+          <ChevronRight size={18} />
+        </button>
+      </div>
+    </div>
+  );
+});
+
+const SHOWROOM_TABS: Array<{ id: ShowroomTabId; label: string; headerTitle: string; breadcrumb: string }> = [
+  { id: 'garage', label: 'GARAJ', headerTitle: 'ARAÇ SEÇİMİ', breadcrumb: 'GARAJ > ARAÇ SHOWROOM > MARKA & MODELLER' },
+  { id: 'modify', label: 'MODİFİYE', headerTitle: 'MODİFİYE (CUSTOMIZE)', breadcrumb: 'GARAJ > ARAÇ SHOWROOM > MODİFİYE' },
+  { id: 'parts', label: 'AÇILIR PARÇALAR', headerTitle: 'KAPUT, KAPILAR & BAGAJ', breadcrumb: 'GARAJ > GÖVDE > AÇILIR PARÇALAR' },
+  { id: 'seats', label: 'KOLTUKLAR', headerTitle: 'İÇ KABİN & KOLTUKLAR', breadcrumb: 'GARAJ > İÇ MEKAN > KOLTUĞA OTUR' },
+  { id: 'venue', label: 'MEKAN & SÜRÜŞ', headerTitle: 'MEKAN & OTOYOL', breadcrumb: 'GARAJ > SAHNE > SÜRÜŞ & HAVA' },
+  { id: 'camera', label: 'KAMERA', headerTitle: 'KAMERA AÇILARI', breadcrumb: 'GARAJ > GÖRÜNÜM > KAMERA & TUR' },
+  { id: 'settings', label: 'AYARLAR', headerTitle: 'SİSTEM & MEDYA', breadcrumb: 'GARAJ > STÜDYO > GRAFİK & DOSYA' },
 ];
 
 export function StudioOverlay() {
-  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [showroomTab, setShowroomTab] = useState<ShowroomTabId>('garage');
+  const [modifySubTab, setModifySubTab] = useState<ModifySubTabId>('motor');
+  const [dockCollapsed, setDockCollapsed] = useState(false);
 
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const paintId = useConfiguratorStore((s) => s.paintId);
@@ -421,13 +850,12 @@ export function StudioOverlay() {
   const angelEyesEffect = useConfiguratorStore((s) => s.angelEyesEffect);
   const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
   const signalMode = useConfiguratorStore((s) => s.signalMode);
-  const ambientLightOn = useConfiguratorStore((s) => s.ambientLightOn);
-  const ambientLightColor = useConfiguratorStore((s) => s.ambientLightColor);
   const venueId = useConfiguratorStore((s) => s.venueId);
   const weatherMode = useConfiguratorStore((s) => s.weatherMode);
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
   const crashed = useConfiguratorStore((s) => s.crashed);
   const crashInfo = useConfiguratorStore((s) => s.crashInfo);
+  const bestMakasScore = useConfiguratorStore((s) => s.bestMakasScore);
   const exhaustFlamesOn = useConfiguratorStore((s) => s.exhaustFlamesOn);
   const showGaugeCluster = useConfiguratorStore((s) => s.showGaugeCluster);
   const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
@@ -462,8 +890,6 @@ export function StudioOverlay() {
   const setAngelEyesEffect = useConfiguratorStore((s) => s.setAngelEyesEffect);
   const toggleHeadlights = useConfiguratorStore((s) => s.toggleHeadlights);
   const setSignalMode = useConfiguratorStore((s) => s.setSignalMode);
-  const setAmbientLightOn = useConfiguratorStore((s) => s.setAmbientLightOn);
-  const setAmbientLightColor = useConfiguratorStore((s) => s.setAmbientLightColor);
   const setVenueId = useConfiguratorStore((s) => s.setVenueId);
   const setWeatherMode = useConfiguratorStore((s) => s.setWeatherMode);
   const setDrivingMode = useConfiguratorStore((s) => s.setDrivingMode);
@@ -490,7 +916,7 @@ export function StudioOverlay() {
   const handleGlbFile = (file: File | undefined) => {
     if (!file) return;
     if (!/\.(glb|gltf)$/i.test(file.name)) {
-      setGlbError('Lütfen .glb veya .gltf formatında bir 3D E60 modeli seçin.');
+      setGlbError('Lütfen .glb veya .gltf formatında bir 3D model seçin.');
       return;
     }
     const prevUrl = useConfiguratorStore.getState().glbUrl;
@@ -517,7 +943,7 @@ export function StudioOverlay() {
       setCustomAudioName(file.name);
       setGlbError(null);
     } catch {
-      setGlbError('Ses dosyası çözümlenemedi. MP3 veya WAV dosyası deneyin.');
+      setGlbError('Ses dosyası çözümlenemedi. MP3, WAV veya OPUS dosyası deneyin.');
     }
   };
 
@@ -528,25 +954,61 @@ export function StudioOverlay() {
     [activeCar, activeDrivetrain, tuningStage],
   );
   const activeBrand = getCarBrand(activeCar);
-  const [seriesTab, setSeriesTab] = useState<BmwSeriesGroup>(activeCar.seriesGroup);
+  const activeBrandKey = getShowroomBrandKey(activeCar);
+  const activeCountry = getBrandCountryTheme(activeBrandKey);
+  const [brandTab, setBrandTab] = useState<ShowroomBrandKey>(activeBrandKey);
   const activePaint = getCarPaintById(activeCar, paintId);
   const anyDoorOpen = areAnyDoorsOpen(doors);
   const isCoupe = activeCar.bodyStyle === 'coupe';
-  const fleetInSeries = BMW_FLEET.filter((c) => c.seriesGroup === seriesTab);
 
-  const preloadByUrl = (url: string | undefined) => {
+  const preloadByUrl = useCallback((url: string | undefined) => {
     if (url) requestGlbPreload(url, (u) => useGLTF.preload(u));
-  };
+  }, []);
 
-  // Keep series tab aligned when cycling cars via arrows
+  // Do NOT wrap selectCar in startTransition: ActiveCarStage already uses useDeferredValue so the
+  // UI card & telemetry highlight in 1 frame while the previous 3D car stays at 60 FPS during GLB load!
+  const handleSelectCar = useCallback(
+    (id: BmwCarId) => {
+      selectCar(id);
+    },
+    [selectCar],
+  );
+
+  const handleSelectBrand = useCallback((brand: ShowroomBrandKey) => {
+    startTransition(() => {
+      setBrandTab(brand);
+    });
+  }, []);
+
+  // Keep brand tab aligned when cycling cars
   useEffect(() => {
-    setSeriesTab(activeCar.seriesGroup);
-  }, [activeCar.seriesGroup]);
+    setBrandTab(activeBrandKey);
+  }, [activeBrandKey]);
+
+  // Auto-collapse big bottom dock when actively driving on Highway so road stays 100% clear!
+  useEffect(() => {
+    if (drivingMode === 'highway') {
+      setDockCollapsed(true);
+    } else if (drivingMode === 'static' && seatedSeat === 'none') {
+      setDockCollapsed(false);
+    }
+  }, [drivingMode, seatedSeat]);
 
   const handleCycleCar = (dir: -1 | 1) => {
     const idx = BMW_FLEET.findIndex((c) => c.id === activeCarId);
     const nextIdx = (idx + dir + BMW_FLEET.length) % BMW_FLEET.length;
-    selectCar(BMW_FLEET[nextIdx].id);
+    handleSelectCar(BMW_FLEET[nextIdx].id);
+  };
+
+  const handleCycleTab = (dir: -1 | 1) => {
+    startTransition(() => {
+      setShowroomTab((cur) => {
+        const idx = SHOWROOM_TABS.findIndex((t) => t.id === cur);
+        const next = SHOWROOM_TABS[(idx + dir + SHOWROOM_TABS.length) % SHOWROOM_TABS.length];
+        return next.id;
+      });
+      setDockCollapsed(false);
+    });
   };
 
   // Sync document theme attribute
@@ -554,8 +1016,7 @@ export function StudioOverlay() {
     document.documentElement.setAttribute('data-theme', nightMode ? 'dark' : 'light');
   }, [nightMode]);
 
-  // Multi-key keyboard driving controls:
-  // Space / W / ArrowUp = Gas | S / ArrowDown = Brake (all cars!) | A/ArrowLeft & D/ArrowRight = Steer (Highway)
+  // Multi-key keyboard driving + showroom navigation controls
   const heldKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -619,8 +1080,35 @@ export function StudioOverlay() {
         return;
       }
 
-      // VAREX Exhaust Valve Toggle (V), Selektör High-Beam Flash (F), Car Horn (H)
+      // LB/RB-style Tab Cycle (Q / E) & Dock Toggle (M) + VAREX (V) + Selektör (F) + Horn (H)
       if (!e.repeat) {
+        if (e.code === 'KeyQ') {
+          e.preventDefault();
+          startTransition(() => {
+            setShowroomTab((cur) => {
+              const idx = SHOWROOM_TABS.findIndex((t) => t.id === cur);
+              return SHOWROOM_TABS[(idx - 1 + SHOWROOM_TABS.length) % SHOWROOM_TABS.length].id;
+            });
+            setDockCollapsed(false);
+          });
+          return;
+        }
+        if (e.code === 'KeyE') {
+          e.preventDefault();
+          startTransition(() => {
+            setShowroomTab((cur) => {
+              const idx = SHOWROOM_TABS.findIndex((t) => t.id === cur);
+              return SHOWROOM_TABS[(idx + 1) % SHOWROOM_TABS.length].id;
+            });
+            setDockCollapsed(false);
+          });
+          return;
+        }
+        if (e.code === 'KeyM') {
+          e.preventDefault();
+          setDockCollapsed((c) => !c);
+          return;
+        }
         if (e.code === 'KeyV') {
           e.preventDefault();
           const nextVarex = !st.varexOpen;
@@ -713,10 +1201,15 @@ export function StudioOverlay() {
   };
 
   const handleVenueSelect = (id: VenueId) => {
-    setVenueId(id);
+    startTransition(() => {
+      setVenueId(id);
+    });
     if (id === 'dyno' || id === 'highway') {
-      v10Audio.setVolume(volume);
-      v10Audio.start();
+      // Defer WebAudio graph start by 1 animation frame so the venue swap paints with zero main-thread audio stall
+      window.requestAnimationFrame(() => {
+        v10Audio.setVolume(volume);
+        v10Audio.start();
+      });
     }
   };
 
@@ -773,18 +1266,21 @@ export function StudioOverlay() {
   const venueLabel =
     VENUE_OPTIONS.find((v) => v.id === venueId)?.label ?? 'Borusan';
 
+  const activeTabMeta =
+    SHOWROOM_TABS.find((t) => t.id === showroomTab) ?? SHOWROOM_TABS[0];
+
   const renderVenueIcon = (id: VenueId) => {
     switch (id) {
       case 'borusan':
-        return <Building2 size={12} />;
+        return <Building2 size={13} />;
       case 'parking':
-        return <Warehouse size={12} />;
+        return <Warehouse size={13} />;
       case 'highway':
-        return <Route size={12} />;
+        return <Route size={13} />;
       case 'dyno':
-        return <Activity size={12} />;
+        return <Activity size={13} />;
       case 'studio':
-        return <Camera size={12} />;
+        return <Camera size={13} />;
     }
   };
 
@@ -819,901 +1315,166 @@ export function StudioOverlay() {
     );
   }
 
+  const showSpecCard = !dockCollapsed && drivingMode !== 'highway' && seatedSeat === 'none';
+
   return (
-    <>
-      {/* Top-Left Brand Header + Instant Prev/Next Car Switcher */}
-      <header className="studio-header">
-        <div className="studio-brand-row">
-          <div className="studio-brand">
-            <span className={`brand-emblem brand-${activeBrand}`} aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </span>
-            <span>{activeCar.shortLabel}</span>
-            <span className="studio-brand-divider">/</span>
-            <span className="studio-brand-sub">STUDIO</span>
+    <div className={`showroom-hud-shell ${dockCollapsed ? 'dock-collapsed' : 'dock-open'}`}>
+      {/* TOP AAA SHOWROOM HEADER BAR */}
+      <header className="showroom-topbar">
+        <div className="topbar-left">
+          <div className="topbar-emblem-wrap">
+            <BrandEmblemSvg brand={activeBrandKey} size={34} />
+            {activeBrandKey === 'bmw' && (
+              <span className="topbar-m-mark" aria-hidden="true">
+                <i className="s1" />
+                <i className="s2" />
+                <i className="s3" />
+                <b>M</b>
+              </span>
+            )}
           </div>
-          <div className="car-cycle-group" role="group" aria-label="Hızlı araç değiştir">
-            <button
-              type="button"
-              className="car-cycle-btn"
-              onClick={() => handleCycleCar(-1)}
-              aria-label="Önceki araç"
-              title="Önceki araç"
-            >
-              <ChevronLeft size={14} />
-            </button>
-            <button
-              type="button"
-              className="car-cycle-btn"
-              onClick={() => handleCycleCar(1)}
-              aria-label="Sonraki araç"
-              title="Sonraki araç"
-            >
-              <ChevronRight size={14} />
-            </button>
+          <div className="topbar-divider" aria-hidden="true" />
+          <div className="topbar-titles">
+            <div className="topbar-title-row">
+              <h1 className="topbar-main-title">
+                {activeCar.fullName.toUpperCase()} <span className="topbar-pipe">|</span>{' '}
+                <span className="topbar-section-accent">{activeTabMeta.headerTitle}</span>
+              </h1>
+              <div className="car-cycle-group" role="group" aria-label="Hızlı araç değiştir">
+                <button
+                  type="button"
+                  className="car-cycle-btn"
+                  onClick={() => handleCycleCar(-1)}
+                  aria-label="Önceki araç"
+                  title="Önceki araç"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="car-cycle-btn"
+                  onClick={() => handleCycleCar(1)}
+                  aria-label="Sonraki araç"
+                  title="Sonraki araç"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+            <div className="topbar-breadcrumb">
+              <span>{activeTabMeta.breadcrumb}</span>
+              <LiveDriveStatusPill />
+              {varexOpen && <span className="status-mini-pill varex-pill">VAREX AÇIK</span>}
+            </div>
           </div>
         </div>
-        <div className="studio-spec-line">
-          {activeCar.year} · {activeCar.engineLabel} · {tunedPerf.horsepower} HP ({tunedPerf.torqueNm} Nm) ·{' '}
-          {tunedPerf.drivetrain.transmissionLabel} · {tunedPerf.drivetrain.topSpeedKmh} km/h
-        </div>
-        <div className="studio-status-pills">
-          <span className="status-mini-pill">{venueLabel}</span>
-          {tuningStage !== 'stock' && (
-            <span className="status-mini-pill stage-pill">{tunedPerf.stageTag}</span>
-          )}
-          {varexOpen && <span className="status-mini-pill varex-pill">VAREX AÇIK</span>}
-          <LiveDriveStatusPill />
+
+        {/* Top-Right Profile / Live Telemetry Box (RACER / CR / REP style!) */}
+        <div className="topbar-right">
+          <div className="topbar-profile-box">
+            <div className="profile-stat">
+              <span className="profile-stat-label">GÜÇ / STAGE</span>
+              <span className="profile-stat-val accent-gold">
+                {tunedPerf.horsepower} HP {tuningStage !== 'stock' ? `· ${tunedPerf.stageTag}` : ''}
+              </span>
+            </div>
+            <div className="profile-stat-sep" />
+            <div className="profile-stat">
+              <span className="profile-stat-label">MAKAS REKOR</span>
+              <span className="profile-stat-val">{bestMakasScore.toLocaleString('tr-TR')}</span>
+            </div>
+            <div className="profile-stat-sep" />
+            <div className="profile-stat">
+              <span className="profile-stat-label">MEKAN</span>
+              <span className="profile-stat-val accent-cyan">{venueLabel.toUpperCase()}</span>
+            </div>
+          </div>
+
           <button
             type="button"
-            className="status-mini-pill photo-pill-btn"
+            className="topbar-icon-btn"
             onClick={togglePhotoMode}
-            title="Fotoğraf Modu (P) — Arayüzü gizle ve PNG indir"
+            title="Fotoğraf Modu (P)"
           >
-            <Camera size={11} style={{ marginRight: 4 }} />
-            <span>Fotoğraf (P)</span>
+            <Camera size={14} />
+            <span>Fotoğraf</span>
+          </button>
+          <button
+            type="button"
+            className={`topbar-icon-btn ${dockCollapsed ? 'accent' : ''}`}
+            onClick={() => setDockCollapsed((c) => !c)}
+            title="Alt menüyü gizle / göster (M)"
+            aria-expanded={!dockCollapsed}
+          >
+            {dockCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            <span>{dockCollapsed ? 'Menüyü Aç' : 'Gizle'}</span>
           </button>
         </div>
       </header>
 
-      {/* Highway MAKAS Near-Miss Score, Record & Combo Toast */}
-      <MakasHudOverlay />
-
-      {/* Mobile Panel Toggle */}
-      <button
-        type="button"
-        className="mobile-panel-toggle"
-        onClick={() => setMobilePanelOpen((o) => !o)}
-        aria-expanded={mobilePanelOpen}
-        aria-label="Konfigüratör panelini aç veya kapat"
-      >
-        {mobilePanelOpen ? <X size={16} /> : <SlidersHorizontal size={16} />}
-        <span>{mobilePanelOpen ? 'Kapat' : 'Ayarlar'}</span>
-      </button>
-
-      {/* Right Configurator Control Panel */}
-      <aside
-        className={`studio-panel ${mobilePanelOpen ? 'mobile-open' : ''}`}
-        aria-label="BMW M Konfigürasyon Paneli"
-      >
-        {/* 0. Multi-Brand 37-Car Performance Garage Selector */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">
-              <CarFront size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-              Performans Garajı ({BMW_FLEET.length})
-            </span>
-            <span className="section-meta">{activeCar.fullName}</span>
-          </div>
-          <div className="series-tab-grid" role="tablist" aria-label="Araç serisi grubu">
-            {SERIES_TABS.map((tab) => (
+      {/* HORIZONTAL AAA NAVIGATION BAR (LB/Q — TABS — RB/E) */}
+      <nav className="showroom-nav-bar" role="tablist" aria-label="Showroom ana navigasyon">
+        <button
+          type="button"
+          className="nav-bumper-btn"
+          onClick={() => handleCycleTab(-1)}
+          title="Önceki sekme (Q)"
+          aria-label="Önceki sekme"
+        >
+          Q
+        </button>
+        <div className="showroom-nav-tabs">
+          {SHOWROOM_TABS.map((tab) => {
+            const active = showroomTab === tab.id && !dockCollapsed;
+            return (
               <button
                 key={tab.id}
                 type="button"
                 role="tab"
-                aria-selected={seriesTab === tab.id}
-                className={`studio-chip series-tab-btn ${tab.wide ? 'series-tab-wide' : ''} ${
-                  seriesTab === tab.id ? 'active' : ''
-                }`}
-                onClick={() => setSeriesTab(tab.id)}
+                aria-selected={active}
+                className={`showroom-nav-tab ${active ? 'active' : ''}`}
+                onClick={() => {
+                  startTransition(() => {
+                    setShowroomTab(tab.id);
+                    setDockCollapsed(false);
+                  });
+                }}
               >
                 {tab.label}
               </button>
-            ))}
-          </div>
-          <div className="garage-car-grid" role="listbox" aria-label="Performans araç seçimi">
-            {fleetInSeries.map((car) => {
-              const selected = car.id === activeCarId;
-              return (
-                <button
-                  key={car.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  className={`garage-car-btn ${selected ? 'active' : ''}`}
-                  onPointerEnter={() => preloadByUrl(car.modelCandidates[0]?.url)}
-                  onFocus={() => preloadByUrl(car.modelCandidates[0]?.url)}
-                  onClick={() => selectCar(car.id)}
-                  title={`${car.year} ${car.fullName} — ${car.engineLabel} (${car.horsepower} HP)`}
-                >
-                  <span className="garage-car-code">{car.chassisCode}</span>
-                  <span className="garage-car-sub">
-                    {car.shortLabel.replace(`${car.chassisCode} `, '')}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className="nav-bumper-btn"
+          onClick={() => handleCycleTab(1)}
+          title="Sonraki sekme (E)"
+          aria-label="Sonraki sekme"
+        >
+          E
+        </button>
+      </nav>
 
-        {/* 0B. Venues, Dynamic Driving (Dyno / Night Highway) & Weather */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">
-              <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-              Mekan, Sürüş &amp; Hava
-            </span>
-            <span className="section-meta">
-              {venueLabel} · {weatherMode === 'clear' ? 'Açık' : weatherMode === 'rain' ? 'Yağmur' : 'Kar'}
-            </span>
-          </div>
-          <div className="venue-grid" role="group" aria-label="Mekan seçimi">
-            {VENUE_OPTIONS.map((v) => (
-              <button
-                key={v.id}
-                type="button"
-                className={`studio-chip venue-chip ${venueId === v.id ? 'active' : ''}`}
-                onClick={() => handleVenueSelect(v.id)}
-                aria-pressed={venueId === v.id}
-              >
-                {renderVenueIcon(v.id)}
-                <span>{v.label}</span>
-              </button>
-            ))}
-          </div>
-          <div className="chip-grid-3" role="group" aria-label="Dinamik sürüş ve dyno modu">
-            <button
-              type="button"
-              className={`studio-chip ${drivingMode === 'static' ? 'active' : ''}`}
-              onClick={() => handleDrivingModeSelect('static')}
-              aria-pressed={drivingMode === 'static'}
-            >
-              Statik
-            </button>
-            <button
-              type="button"
-              className={`studio-chip ${drivingMode === 'dyno' ? 'drive-active' : ''}`}
-              onClick={() => handleDrivingModeSelect('dyno')}
-              aria-pressed={drivingMode === 'dyno'}
-            >
-              <Activity size={13} />
-              <span>Dyno</span>
-            </button>
-            <button
-              type="button"
-              className={`studio-chip ${drivingMode === 'highway' ? 'drive-active' : ''}`}
-              onClick={() => handleDrivingModeSelect('highway')}
-              aria-pressed={drivingMode === 'highway'}
-            >
-              <Route size={13} />
-              <span>Gece Otoyolu</span>
-            </button>
-          </div>
-          <div className="chip-grid-3" role="group" aria-label="Hava durumu">
-            {(
-              [
-                { id: 'clear', label: 'Açık', icon: <Sun size={13} /> },
-                { id: 'rain', label: 'Yağmur', icon: <CloudRain size={13} /> },
-                { id: 'snow', label: 'Kar', icon: <Snowflake size={13} /> },
-              ] as { id: WeatherMode; label: string; icon: ReactNode }[]
-            ).map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                className={`studio-chip ${weatherMode === w.id ? 'active' : ''}`}
-                onClick={() => setWeatherMode(w.id)}
-                aria-pressed={weatherMode === w.id}
-              >
-                {w.icon}
-                <span>{w.label}</span>
-              </button>
-            ))}
-          </div>
-        </section>
+      {/* FLOATING LEFT TELEMETRY & PENTAGON RADAR CARD (Exact Forza/GT Mockup Style!) */}
+      {showSpecCard && (
+        <ShowroomTelemetryCard
+          car={activeCar}
+          stockDrivetrain={activeDrivetrain}
+          tunedPerf={tunedPerf}
+          stage={tuningStage}
+        />
+      )}
 
-        {/* 0C. Stage 1/2/3 Chip Tuning & VAREX Valved Exhaust */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">
-              <Zap size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-              Stage Yazılım &amp; VAREX
-            </span>
-            <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
-              {tunedPerf.horsepower} HP · {tunedPerf.drivetrain.topSpeedKmh} km/h
-            </span>
-          </div>
-          <div className="chip-grid-4" role="radiogroup" aria-label="Motor Stage Tuning Yazılımı">
-            {TUNING_STAGES.map((stg) => (
-              <button
-                key={stg.id}
-                type="button"
-                role="radio"
-                aria-checked={tuningStage === stg.id}
-                className={`studio-chip stage-chip ${tuningStage === stg.id ? 'active' : ''} stage-${stg.id}`}
-                onClick={() => setTuningStage(stg.id)}
-                title={stg.description}
-              >
-                {stg.shortLabel}
-              </button>
-            ))}
-          </div>
-          <div className="tuning-stats-strip">
-            <span>
-              <strong>{tunedPerf.horsepower}</strong> HP
-              {tunedPerf.horsepower > activeCar.horsepower && (
-                <em className="tuning-delta">+{tunedPerf.horsepower - activeCar.horsepower}</em>
-              )}
-            </span>
-            <span>
-              <strong>{tunedPerf.torqueNm}</strong> Nm
-            </span>
-            <span>
-              0-100: <strong>{tunedPerf.drivetrain.zeroToHundredSec}s</strong>
-            </span>
-            {tunedPerf.hasTurboBov && <span className="bov-badge">BOV ÇUF</span>}
-          </div>
-          <button
-            type="button"
-            className={`varex-toggle-btn ${varexOpen ? 'open' : ''}`}
-            onClick={handleVarexToggle}
-            aria-pressed={varexOpen}
-            title="VAREX Vanalı Egzoz (V tuşu) — Açıkken düz boru sesi ve sert alev patlamaları!"
-          >
-            <Wind size={15} />
-            <span>{varexOpen ? 'VAREX EGZOZ AÇIK (DÜZ BORU)' : 'VAREX Egzoz Kapalı (V)'}</span>
-            <kbd>V</kbd>
-          </button>
-        </section>
+      {/* Highway MAKAS Near-Miss Score, Record & Combo Toast */}
+      <MakasHudOverlay />
 
-        {/* 1. Paint Selection (OEM Palette + Finish + Custom Color Picker + Window Tint) */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">Boya, Kaplama &amp; Cam Filmi</span>
-            <span className="section-meta">
-              {customPaintHex ? customPaintHex.toUpperCase() : activePaint.name}
-            </span>
-          </div>
-          <div className="paint-grid" role="radiogroup" aria-label="Araç boya rengi">
-            {activeCar.paints.map((p) => {
-              const isSelected = !customPaintHex && p.id === paintId;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  className={`paint-swatch-btn ${isSelected ? 'active' : ''}`}
-                  onClick={() => setPaintId(p.id)}
-                  title={`${p.name} — ${p.oemName}`}
-                >
-                  <span
-                    className="paint-dot"
-                    style={{ background: p.hex, borderColor: p.swatchBorder }}
-                  />
-                  <span className="paint-label">{p.name}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="paint-custom-row">
-            <span className="paint-sub-label">Boya Kaplama</span>
-            <label className="paint-color-pill" title="Serbest özel boya rengi seç">
-              <input
-                type="color"
-                value={customPaintHex ?? activePaint.hex}
-                aria-label="Serbest araç boya rengi seç"
-                onChange={(e) => setCustomPaintHex(e.target.value)}
-              />
-              <span>Özel Renk</span>
-            </label>
-          </div>
-          <div className="chip-grid-4" role="radiogroup" aria-label="Boya yüzey kaplaması">
-            {PAINT_FINISH_OPTIONS.map((fin) => (
-              <button
-                key={fin.id}
-                type="button"
-                role="radio"
-                aria-checked={paintFinish === fin.id}
-                className={`studio-chip ${paintFinish === fin.id ? 'active' : ''}`}
-                onClick={() => setPaintFinish(fin.id)}
-              >
-                {fin.label}
-              </button>
-            ))}
-          </div>
-          <div className="paint-custom-row" style={{ marginTop: 4 }}>
-            <span className="paint-sub-label">Cam Filmi</span>
-          </div>
-          <div className="chip-grid-4" role="radiogroup" aria-label="Cam filmi koyuluğu">
-            {WINDOW_TINT_OPTIONS.map((tint) => (
-              <button
-                key={tint.id}
-                type="button"
-                role="radio"
-                aria-checked={windowTint === tint.id}
-                className={`studio-chip ${windowTint === tint.id ? 'active' : ''}`}
-                onClick={() => setWindowTint(tint.id)}
-              >
-                {tint.label}
-              </button>
-            ))}
-          </div>
-        </section>
+      {/* Highway EDS Roadside Speed Radar Ticket & Camera Strobe Flash */}
+      <RadarTicketOverlay />
 
-        {/* 2. Angel Eyes & Headlights */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">Angel Eyes Farlar</span>
-            <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
-              {angelEyesEffect === 'static'
-                ? angelEyesColor.toUpperCase()
-                : getAngelEyesEffectLabel(angelEyesEffect)}
-            </span>
-          </div>
-
-          <div className="toggle-row">
-            <span>Angel Eyes Halka</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={angelEyesOn}
-              className={`toggle-switch ${angelEyesOn ? 'on' : ''}`}
-              onClick={() => setAngelEyesOn(!angelEyesOn)}
-            >
-              <span className="toggle-thumb" />
-            </button>
-          </div>
-
-          <div className="angel-row" role="group" aria-label="Angel Eyes renk seçenekleri">
-            {ANGEL_EYE_PRESETS.map((preset) => {
-              const active = angelEyesColor.toLowerCase() === preset.hex.toLowerCase();
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`angel-dot-btn ${active ? 'active' : ''}`}
-                  style={{
-                    background: preset.hex,
-                    boxShadow: active ? `0 0 12px ${preset.hex}` : 'none',
-                  }}
-                  title={preset.name}
-                  aria-label={`Angel Eyes rengi: ${preset.name}`}
-                  onClick={() => setAngelEyesColor(preset.hex)}
-                />
-              );
-            })}
-            <label className="angel-custom-picker" title="Özel renk seç">
-              <input
-                type="color"
-                value={angelEyesColor}
-                aria-label="Özel Angel Eyes rengi seç"
-                onChange={(e) => setAngelEyesColor(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="angel-effect-header">
-            <Sparkles size={11} />
-            <span>Angel Efekti</span>
-          </div>
-          <div className="angel-effect-grid" role="group" aria-label="Angel Eyes efekt modları">
-            {ANGEL_EYES_EFFECTS.map((ef) => {
-              const active = angelEyesOn && angelEyesEffect === ef.id;
-              return (
-                <button
-                  key={ef.id}
-                  type="button"
-                  className={`angel-effect-btn ${active ? 'active' : ''} effect-${ef.id}`}
-                  aria-pressed={active}
-                  title={ef.description}
-                  onClick={() => setAngelEyesEffect(ef.id)}
-                >
-                  {ef.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="toggle-row">
-            <span>Kısa Xenon Farlar</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={headlightsOn}
-              className={`toggle-switch ${headlightsOn ? 'on' : ''}`}
-              onClick={toggleHeadlights}
-            >
-              <span className="toggle-thumb" />
-            </button>
-          </div>
-
-          {/* Cabin Interior Ambient Lighting ONLY — strictly NO underglow! */}
-          <div className="toggle-row" style={{ marginTop: 4 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Lamp size={13} /> İç Ambiyans Işığı
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={ambientLightOn}
-              className={`toggle-switch ${ambientLightOn ? 'on' : ''}`}
-              onClick={() => setAmbientLightOn(!ambientLightOn)}
-            >
-              <span className="toggle-thumb" />
-            </button>
-          </div>
-          {ambientLightOn && (
-            <div className="angel-row" role="group" aria-label="Kabin içi ambiyans ışık rengi">
-              {AMBIENT_PRESETS.map((preset) => {
-                const active = ambientLightColor.toLowerCase() === preset.hex.toLowerCase();
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`angel-dot-btn ${active ? 'active' : ''}`}
-                    style={{
-                      background: preset.hex,
-                      boxShadow: active ? `0 0 10px ${preset.hex}` : 'none',
-                    }}
-                    title={`Kabin Ambiyans: ${preset.name}`}
-                    aria-label={`Kabin ambiyans rengi: ${preset.name}`}
-                    onClick={() => setAmbientLightColor(preset.hex)}
-                  />
-                );
-              })}
-              <label className="angel-custom-picker" title="Özel kabin ambiyans rengi">
-                <input
-                  type="color"
-                  value={ambientLightColor}
-                  aria-label="Özel kabin ambiyans rengi"
-                  onChange={(e) => setAmbientLightColor(e.target.value)}
-                />
-              </label>
-            </div>
-          )}
-        </section>
-
-        {/* 2B. Brand Gauge Cluster Toggle */}
-        <section className="panel-section">
-          <div className="toggle-row">
-            <span>Marka Devir Göstergesi</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={showGaugeCluster}
-              className={`toggle-switch ${showGaugeCluster ? 'on' : ''}`}
-              onClick={toggleGaugeCluster}
-            >
-              <span className="toggle-thumb" />
-            </button>
-          </div>
-        </section>
-
-        {/* 3. Turn Signals (Sol / Dörtlü / Sağ) */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">Sinyal &amp; Flaşör</span>
-            <span className="section-meta">
-              {signalMode === 'off'
-                ? 'Kapalı'
-                : signalMode === 'hazard'
-                  ? 'Dörtlü Aktif'
-                  : signalMode === 'left'
-                    ? 'Sol Sinyal'
-                    : 'Sağ Sinyal'}
-            </span>
-          </div>
-          <div className="chip-grid-3">
-            <button
-              type="button"
-              className={`studio-chip ${signalMode === 'left' ? 'signal-active' : ''}`}
-              onClick={() => setSignalMode('left')}
-              aria-pressed={signalMode === 'left'}
-            >
-              <ArrowLeft size={14} />
-              <span>Sol</span>
-            </button>
-            <button
-              type="button"
-              className={`studio-chip ${signalMode === 'hazard' ? 'signal-active' : ''}`}
-              onClick={() => setSignalMode('hazard')}
-              aria-pressed={signalMode === 'hazard'}
-            >
-              <TriangleAlert size={14} />
-              <span>Dörtlü</span>
-            </button>
-            <button
-              type="button"
-              className={`studio-chip ${signalMode === 'right' ? 'signal-active' : ''}`}
-              onClick={() => setSignalMode('right')}
-              aria-pressed={signalMode === 'right'}
-            >
-              <span>Sağ</span>
-              <ArrowRight size={14} />
-            </button>
-          </div>
-        </section>
-
-        {/* 4. Articulated Body Panels (Kaput, Bagaj, 4 Kapı) */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">Açılır Parçalar</span>
-            <span className="section-meta">3D tıklanabilir</span>
-          </div>
-          <div className="chip-grid-3">
-            <button
-              type="button"
-              className={`studio-chip ${hoodOpen ? 'active' : ''}`}
-              onClick={toggleHood}
-              aria-pressed={hoodOpen}
-            >
-              Kaput
-            </button>
-            <button
-              type="button"
-              className={`studio-chip ${anyDoorOpen ? 'active' : ''}`}
-              onClick={toggleAllDoors}
-              aria-pressed={anyDoorOpen}
-            >
-              <DoorOpen size={14} />
-              <span>Kapılar</span>
-            </button>
-            <button
-              type="button"
-              className={`studio-chip ${trunkOpen ? 'active' : ''}`}
-              onClick={toggleTrunk}
-              aria-pressed={trunkOpen}
-            >
-              Bagaj
-            </button>
-          </div>
-          <div className="chip-grid-2">
-            <button
-              type="button"
-              className={`studio-chip ${doors.frontLeft ? 'active' : ''}`}
-              onClick={() => toggleDoor('frontLeft')}
-            >
-              {isCoupe ? 'Sol Kapı' : 'Sol Ön Kapı'}
-            </button>
-            <button
-              type="button"
-              className={`studio-chip ${doors.frontRight ? 'active' : ''}`}
-              onClick={() => toggleDoor('frontRight')}
-            >
-              {isCoupe ? 'Sağ Kapı' : 'Sağ Ön Kapı'}
-            </button>
-            {!isCoupe && (
-              <>
-                <button
-                  type="button"
-                  className={`studio-chip ${doors.rearLeft ? 'active' : ''}`}
-                  onClick={() => toggleDoor('rearLeft')}
-                >
-                  Sol Arka Kapı
-                </button>
-                <button
-                  type="button"
-                  className={`studio-chip ${doors.rearRight ? 'active' : ''}`}
-                  onClick={() => toggleDoor('rearRight')}
-                >
-                  Sağ Arka Kapı
-                </button>
-              </>
-            )}
-          </div>
-        </section>
-
-        {/* 5. Air Suspension / Lowering (Arabayı Basma) */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">
-              <ArrowDownToLine size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-              Süspansiyon / Basıklık
-            </span>
-            <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
-              {rideHeightMm === 0 ? 'Stok (0 mm)' : `${rideHeightMm} mm`}
-            </span>
-          </div>
-          <div className="chip-grid-4">
-            {SUSPENSION_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className={`studio-chip ${rideHeightMm === preset.mm ? 'active' : ''}`}
-                onClick={() => setRideHeightMm(preset.mm)}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-          <input
-            type="range"
-            min={-80}
-            max={0}
-            step={5}
-            value={rideHeightMm}
-            aria-label="Araç süspansiyon basıklık ayarı (mm)"
-            onChange={(e) => setRideHeightMm(Number(e.target.value))}
-            style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
-          />
-        </section>
-
-        {/* 6. Sit Inside Cabin (4 Koltuğa Otur) */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">
-              <Armchair size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-              Koltuklara Otur
-            </span>
-            <span className="section-meta">
-              {seatedSeat === 'none' ? 'Dış Görünüm' : getSeatPreset(seatedSeat).shortLabel}
-            </span>
-          </div>
-          <div className="chip-grid-2">
-            {SEAT_PRESETS.map((seat) => (
-              <button
-                key={seat.id}
-                type="button"
-                className={`studio-chip ${seatedSeat === seat.id ? 'active' : ''}`}
-                onClick={() => setSeatedSeat(seat.id)}
-                aria-pressed={seatedSeat === seat.id}
-              >
-                <Armchair size={13} />
-                <span>{seat.shortLabel}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* 7. Wheels */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">Jant Seçimi</span>
-          </div>
-          <div className="chip-grid-3">
-            {WHEEL_OPTIONS.map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                className={`studio-chip ${wheelId === w.id ? 'active' : ''}`}
-                onClick={() => setWheelId(w.id)}
-                title={`${w.name} — ${w.finish}`}
-              >
-                {w.name}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* 6. Dynamic BMW M Engine Sound Synthesizer */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">{activeCar.engineLabel} Sesi</span>
-            <span className="section-meta">
-              <Gauge size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              {engineRunning ? 'Çalışıyor' : 'Kapalı'}
-            </span>
-          </div>
-
-          <div className="engine-card">
-            <EngineRpmBar redlineRpm={activeCar.redlineRpm} />
-
-            <EnginePedalControls
-              engineCode={activeCar.engineCode}
-              onEngineToggle={handleEngineToggle}
-            />
-
-            <div className="chip-grid-2">
-              <button
-                type="button"
-                className="studio-chip"
-                onClick={triggerSelektorFlash}
-                title="Selektör çak (F tuşu — otoyolda öndeki araç yol verir!)"
-              >
-                <Sparkles size={13} />
-                <span>Selektör (F)</span>
-              </button>
-              <button
-                type="button"
-                className="studio-chip"
-                onClick={handleHornPress}
-                title="Korna çal (H tuşu)"
-              >
-                <Bell size={13} />
-                <span>Korna (H)</span>
-              </button>
-            </div>
-
-            <div className="toggle-row" style={{ fontSize: '0.76rem' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Flame size={13} color="#ff6a1a" /> Alev Egzozu (Pops &amp; Bangs)
-              </span>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <button
-                  type="button"
-                  className="flame-pop-btn"
-                  onClick={handleExhaustPopBurst}
-                  title="Egzozdan anlık alev patlat"
-                >
-                  Patlat
-                </button>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={exhaustFlamesOn}
-                  className={`toggle-switch ${exhaustFlamesOn ? 'on' : ''}`}
-                  onClick={toggleExhaustFlames}
-                >
-                  <span className="toggle-thumb" />
-                </button>
-              </div>
-            </div>
-
-            <label className="toggle-row" style={{ fontSize: '0.74rem' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Volume2 size={14} /> Ses Seviyesi
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={volume}
-                aria-label="Motor ses seviyesi"
-                onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                style={{ width: 112, accentColor: 'var(--accent-primary)' }}
-              />
-            </label>
-          </div>
-        </section>
-
-        {/* 7. Real Car GLB Model & Custom Audio Loader */}
-        <section className="panel-section">
-          <div className="section-header">
-            <span className="section-title">Gerçek 3D .GLB &amp; Ses</span>
-            <span className="section-meta">{glbName ? 'CAD .GLB Aktif' : 'Stüdyo 3D'}</span>
-          </div>
-
-          <div className="chip-grid-2">
-            <label className="studio-chip" style={{ cursor: 'pointer' }}>
-              <Upload size={13} />
-              <span>{activeCar.chassisCode} .GLB</span>
-              <input
-                type="file"
-                accept=".glb,.gltf"
-                style={{ display: 'none' }}
-                onChange={(e) => handleGlbFile(e.target.files?.[0])}
-              />
-            </label>
-            <label className="studio-chip" style={{ cursor: 'pointer' }}>
-              <Volume2 size={13} />
-              <span>Motor .MP3</span>
-              <input
-                type="file"
-                accept=".mp3,.wav,.ogg,audio/*"
-                style={{ display: 'none' }}
-                onChange={(e) => void handleAudioFile(e.target.files?.[0])}
-              />
-            </label>
-          </div>
-
-          {!glbName && !glbReport && (
-            <div className="rig-status-box">
-              <span className="section-meta">
-                Otomatik yükleme için <strong>public/models/{activeCar.modelCandidates[0].name}</strong> ekle
-                veya ekrana sürükle-bırak.
-              </span>
-            </div>
-          )}
-
-          {glbReport && (
-            <div className="rig-status-box">
-              <div className="rig-status-row">
-                <strong>{glbReport.fileName}</strong>
-                <button type="button" className="rig-clear-btn" onClick={handleClearGlb}>
-                  Kaldır
-                </button>
-              </div>
-              <span className="section-meta">
-                Boya: {glbReport.paintMeshes} · Far: {glbReport.lightMeshes} · Sinyal:{' '}
-                {glbReport.signalMeshes}
-                {glbReport.movableParts.length > 0
-                  ? ` · Hareketli: ${glbReport.movableParts.join(', ')}`
-                  : ''}
-              </span>
-            </div>
-          )}
-
-          {customAudioName && (
-            <div className="rig-status-box">
-              <div className="rig-status-row">
-                <span>Gerçek Ses: {customAudioName}</span>
-                <button
-                  type="button"
-                  className="rig-clear-btn"
-                  onClick={() => {
-                    v10Audio.clearCustomAudio();
-                    setCustomAudioName(null);
-                  }}
-                >
-                  Senteze Dön
-                </button>
-              </div>
-            </div>
-          )}
-
-          {glbError && (
-            <div className="rig-error-box" role="alert">
-              {glbError}
-            </div>
-          )}
-        </section>
-
-        {/* 8. Environment & Graphics Quality */}
-        <section className="panel-section">
-          <div className="toggle-row">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-              {nightMode ? <Moon size={15} /> : <Sun size={15} />}
-              {nightMode ? `Gece (${venueLabel})` : `Gündüz (${venueLabel})`}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={nightMode}
-              className={`toggle-switch ${nightMode ? 'on' : ''}`}
-              onClick={toggleNightMode}
-            >
-              <span className="toggle-thumb" />
-            </button>
-          </div>
-          <div className="section-header" style={{ marginTop: 10 }}>
-            <span className="section-title">Grafik / FPS Modu</span>
-            <span className="section-meta">
-              {qualityMode === 'balanced' ? 'Akıcı (60 FPS)' : 'Ultra Yansıma'}
-            </span>
-          </div>
-          <div className="chip-grid-2">
-            <button
-              type="button"
-              className={`studio-chip ${qualityMode === 'balanced' ? 'active' : ''}`}
-              onClick={() => setQualityMode('balanced')}
-              aria-pressed={qualityMode === 'balanced'}
-            >
-              Akıcı (Yüksek FPS)
-            </button>
-            <button
-              type="button"
-              className={`studio-chip ${qualityMode === 'ultra' ? 'active' : ''}`}
-              onClick={() => setQualityMode('ultra')}
-              aria-pressed={qualityMode === 'ultra'}
-            >
-              Ultra Kalite
-            </button>
-          </div>
-        </section>
-      </aside>
-
-      {/* Live Highway & Dyno Driving Controls Bar (isolated memo leaf -> 0 StudioOverlay re-renders on W/A/S/D!) */}
-      <HighwayDriveDock
-        onSelektor={triggerSelektorFlash}
-        onHorn={handleHornPress}
-      />
-
-      {/* Bottom Camera Presets & Showroom Tour Bar */}
-      <nav className="studio-bottom-bar" aria-label="Kamera açıları ve showroom turu">
-        {seatedSeat !== 'none' && (
+      {/* Seated Quick Exit Pill (always visible when seated inside cabin) */}
+      {seatedSeat !== 'none' && dockCollapsed && (
+        <div className="seated-quick-bar">
           <button
             type="button"
             className="bottom-pill-btn exit-seat-btn"
@@ -1722,32 +1483,1020 @@ export function StudioOverlay() {
             <LogOut size={14} />
             <span>Dışarı Çık</span>
           </button>
-        )}
-        {CAMERA_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            className={`bottom-pill-btn ${
-              seatedSeat === 'none' && cameraView === preset.id && !showroomTour ? 'active' : ''
-            }`}
-            onClick={() => setCameraView(preset.id)}
-          >
-            {preset.id === 'engine' ? `${activeCar.engineCode} Motor` : preset.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          className={`bottom-pill-btn ${showroomTour ? 'active' : ''}`}
-          onClick={toggleShowroomTour}
-          aria-pressed={showroomTour}
-        >
-          <RotateCw size={14} />
-          <span>Showroom Turu</span>
-        </button>
-      </nav>
+          {drivingMode === 'highway' && (
+            <button
+              type="button"
+              className="bottom-pill-btn"
+              onClick={() => startTransition(() => handleVenueSelect('borusan'))}
+            >
+              <Building2 size={14} />
+              <span>Borusan Showroom</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* FULL-WIDTH BOTTOM CINEMATIC DOCK (Matches all 3 Mockups!) */}
+      {!dockCollapsed && (
+        <section className="showroom-bottom-dock" aria-label="Showroom alt kontrol güvertesi">
+          {/* ============ TAB 1: GARAJ (MARKALAR + ARAÇ KARUSELİ) ============ */}
+          {showroomTab === 'garage' && (
+            <GarageDockSection
+              activeCarId={activeCarId}
+              activeCarFullName={activeCar.fullName}
+              brandTab={brandTab}
+              onSelectBrand={handleSelectBrand}
+              onSelectCar={handleSelectCar}
+              onPreloadUrl={preloadByUrl}
+            />
+          )}
+
+          {/* ============ TAB 2: MODİFİYE (EXACT MOCKUP 1: MOTOR / DIŞ GÖRÜNÜM + 4-COL DECK) ============ */}
+          {showroomTab === 'modify' && (
+            <div key="dock-modify" className="dock-tab-pane dock-modify-pane">
+              {/* Centered Twin Sub-Mode Cards (MOTOR vs DIŞ GÖRÜNÜM) */}
+              <div className="modify-subtabs" role="tablist" aria-label="Modifiye alt kategorisi">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={modifySubTab === 'motor'}
+                  className={`modify-subtab-card ${modifySubTab === 'motor' ? 'active' : ''}`}
+                  onClick={() => startTransition(() => setModifySubTab('motor'))}
+                >
+                  <span className="modify-subtab-icon">
+                    <span className="m-tri-stripes" aria-hidden="true">
+                      <i style={{ background: activeCountry.stripes[0] }} />
+                      <i style={{ background: activeCountry.stripes[1] }} />
+                      <i style={{ background: activeCountry.stripes[2] }} />
+                    </span>
+                    <Zap size={17} />
+                  </span>
+                  <span className="modify-subtab-copy">
+                    <strong>MOTOR</strong>
+                    <small>(MEKANİK &amp; GÜÇ)</small>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={modifySubTab === 'exterior'}
+                  className={`modify-subtab-card ${modifySubTab === 'exterior' ? 'active' : ''}`}
+                  onClick={() => startTransition(() => setModifySubTab('exterior'))}
+                >
+                  <span className="modify-subtab-icon">
+                    <Sparkles size={17} />
+                  </span>
+                  <span className="modify-subtab-copy">
+                    <strong>DIŞ GÖRÜNÜM</strong>
+                    <small>(TASARIM &amp; DIŞ AKSAM)</small>
+                  </span>
+                </button>
+              </div>
+
+              {/* SUBTAB A: MOTOR (CLEAN 3-COLUMN MECHANICAL & AUDIO DECK) */}
+              {modifySubTab === 'motor' && (
+                <div className="mod-deck-grid mod-deck-3">
+                  {/* Col 1: STAGE YAZILIM & VAREX */}
+                  <div className="mod-deck-col">
+                    <div className="section-header">
+                      <span className="section-title">
+                        <Zap size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                        STAGE YAZILIM &amp; VAREX
+                      </span>
+                      <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
+                        {tunedPerf.horsepower} HP · {tunedPerf.drivetrain.topSpeedKmh} km/h
+                      </span>
+                    </div>
+                    <div className="chip-grid-4" role="radiogroup" aria-label="Motor Stage Tuning Yazılımı">
+                      {TUNING_STAGES.map((stg) => (
+                        <button
+                          key={stg.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={tuningStage === stg.id}
+                          className={`studio-chip stage-chip ${tuningStage === stg.id ? 'active' : ''} stage-${stg.id}`}
+                          onClick={() => setTuningStage(stg.id)}
+                          title={stg.description}
+                        >
+                          {stg.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="tuning-stats-strip">
+                      <span>
+                        <strong>{tunedPerf.horsepower}</strong> HP
+                        {tunedPerf.horsepower > activeCar.horsepower && (
+                          <em className="tuning-delta">+{tunedPerf.horsepower - activeCar.horsepower}</em>
+                        )}
+                      </span>
+                      <span>
+                        <strong>{tunedPerf.torqueNm}</strong> Nm
+                      </span>
+                      <span>
+                        0-100: <strong>{tunedPerf.drivetrain.zeroToHundredSec}s</strong>
+                      </span>
+                      {tunedPerf.hasTurboBov && <span className="bov-badge">BOV</span>}
+                    </div>
+                    <button
+                      type="button"
+                      className={`varex-toggle-btn ${varexOpen ? 'open' : ''}`}
+                      onClick={handleVarexToggle}
+                      aria-pressed={varexOpen}
+                      title="VAREX Vanalı Egzoz (V tuşu)"
+                    >
+                      <Wind size={14} />
+                      <span>{varexOpen ? 'VAREX Egzoz Açık (Düz Boru)' : 'VAREX Egzoz Kapalı (V)'}</span>
+                      <kbd>V</kbd>
+                    </button>
+                  </div>
+
+                  {/* Col 2: EGZOZ, ALEV & HIZLI AKSİYON */}
+                  <div className="mod-deck-col">
+                    <div className="section-header">
+                      <span className="section-title">
+                        <Flame size={12} style={{ verticalAlign: 'middle', marginRight: 5, color: '#ff6a1a' }} />
+                        EGZOZ &amp; ALEV SİSTEMİ
+                      </span>
+                      <span className="section-meta">{exhaustFlamesOn ? 'Alev Aktif' : 'Kapalı'}</span>
+                    </div>
+                    <div className="toggle-row compact-toggle-row">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Flame size={12} color="#ff6a1a" /> Alev Egzozu (Backfire)
+                      </span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="flame-pop-btn"
+                          onClick={handleExhaustPopBurst}
+                        >
+                          Patlat
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={exhaustFlamesOn}
+                          className={`toggle-switch ${exhaustFlamesOn ? 'on' : ''}`}
+                          onClick={toggleExhaustFlames}
+                        >
+                          <span className="toggle-thumb" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="chip-grid-2">
+                      <button
+                        type="button"
+                        className="studio-chip"
+                        onClick={triggerSelektorFlash}
+                        title="Selektör çak (F)"
+                      >
+                        <Sparkles size={13} />
+                        <span>Selektör (F)</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="studio-chip"
+                        onClick={handleHornPress}
+                        title="Korna çal (H)"
+                      >
+                        <Bell size={13} />
+                        <span>Korna (H)</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Col 3: MOTOR SESİ & KONTROL */}
+                  <div className="mod-deck-col">
+                    <div className="section-header">
+                      <span className="section-title">
+                        <Volume2 size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                        {activeCar.engineLabel} SESİ
+                      </span>
+                      <span className="section-meta">
+                        {engineRunning ? 'Çalışıyor' : 'Kapalı'}
+                      </span>
+                    </div>
+                    <EngineRpmBar redlineRpm={activeCar.redlineRpm} />
+                    <EnginePedalControls
+                      engineCode={activeCar.engineCode}
+                      onEngineToggle={handleEngineToggle}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* SUBTAB B: DIŞ GÖRÜNÜM (4-COLUMN EXTERIOR DECK) */}
+              {modifySubTab === 'exterior' && (
+                <div className="mod-deck-grid">
+                  {/* Col 1: BOYA & KAPLAMA */}
+                  <div className="mod-deck-col">
+                    <div className="section-header">
+                      <span className="section-title">BOYA &amp; KAPLAMA</span>
+                      <span className="section-meta">
+                        {customPaintHex ? customPaintHex.toUpperCase() : activePaint.name}
+                      </span>
+                    </div>
+                    <div className="paint-grid compact-paint-grid" role="radiogroup" aria-label="Araç boya rengi">
+                      {activeCar.paints.map((p) => {
+                        const isSelected = !customPaintHex && p.id === paintId;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            className={`paint-swatch-btn ${isSelected ? 'active' : ''}`}
+                            onClick={() => setPaintId(p.id)}
+                            title={`${p.name} — ${p.oemName}`}
+                          >
+                            <span
+                              className="paint-dot"
+                              style={{ background: p.hex, borderColor: p.swatchBorder }}
+                            />
+                            <span className="paint-label">{p.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="paint-custom-row">
+                      <div className="chip-grid-4" style={{ flex: 1 }}>
+                        {PAINT_FINISH_OPTIONS.map((fin) => (
+                          <button
+                            key={fin.id}
+                            type="button"
+                            className={`studio-chip ${paintFinish === fin.id ? 'active' : ''}`}
+                            onClick={() => setPaintFinish(fin.id)}
+                          >
+                            {fin.label}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="paint-color-pill" title="Serbest özel boya rengi seç">
+                        <input
+                          type="color"
+                          value={customPaintHex ?? activePaint.hex}
+                          aria-label="Serbest araç boya rengi seç"
+                          onChange={(e) => setCustomPaintHex(e.target.value)}
+                        />
+                        <span>Özel</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Col 2: ANGEL EYES & FARLAR */}
+                  <div className="mod-deck-col">
+                    <div className="section-header">
+                      <span className="section-title">ANGEL EYES &amp; FARLAR</span>
+                      <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
+                        {angelEyesEffect === 'static'
+                          ? angelEyesColor.toUpperCase()
+                          : getAngelEyesEffectLabel(angelEyesEffect)}
+                      </span>
+                    </div>
+                    <div className="toggle-pair-row">
+                      <div className="toggle-row compact-toggle-row">
+                        <span>Angel Eyes</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={angelEyesOn}
+                          className={`toggle-switch ${angelEyesOn ? 'on' : ''}`}
+                          onClick={() => setAngelEyesOn(!angelEyesOn)}
+                        >
+                          <span className="toggle-thumb" />
+                        </button>
+                      </div>
+                      <div className="toggle-row compact-toggle-row">
+                        <span>Xenon Far</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={headlightsOn}
+                          className={`toggle-switch ${headlightsOn ? 'on' : ''}`}
+                          onClick={toggleHeadlights}
+                        >
+                          <span className="toggle-thumb" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="angel-row" role="group" aria-label="Angel Eyes renk seçenekleri">
+                      {ANGEL_EYE_PRESETS.map((preset) => {
+                        const active = angelEyesColor.toLowerCase() === preset.hex.toLowerCase();
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={`angel-dot-btn ${active ? 'active' : ''}`}
+                            style={{
+                              background: preset.hex,
+                              boxShadow: active ? `0 0 12px ${preset.hex}` : 'none',
+                            }}
+                            title={preset.name}
+                            aria-label={`Angel Eyes rengi: ${preset.name}`}
+                            onClick={() => setAngelEyesColor(preset.hex)}
+                          />
+                        );
+                      })}
+                      <label className="angel-custom-picker" title="Özel renk seç">
+                        <input
+                          type="color"
+                          value={angelEyesColor}
+                          aria-label="Özel Angel Eyes rengi seç"
+                          onChange={(e) => setAngelEyesColor(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <div className="angel-effect-grid compact-effect-grid">
+                      {ANGEL_EYES_EFFECTS.map((ef) => {
+                        const active = angelEyesOn && angelEyesEffect === ef.id;
+                        return (
+                          <button
+                            key={ef.id}
+                            type="button"
+                            className={`angel-effect-btn ${active ? 'active' : ''} effect-${ef.id}`}
+                            aria-pressed={active}
+                            onClick={() => setAngelEyesEffect(ef.id)}
+                          >
+                            {ef.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Col 3: JANT & SÜSPANSİYON */}
+                  <div className="mod-deck-col">
+                    <div className="section-header">
+                      <span className="section-title">
+                        <ArrowDownToLine size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                        JANT &amp; SÜSPANSİYON
+                      </span>
+                      <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
+                        {rideHeightMm === 0 ? 'Stok' : `${rideHeightMm} mm`}
+                      </span>
+                    </div>
+                    <div className="chip-grid-3">
+                      {WHEEL_OPTIONS.map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          className={`studio-chip ${wheelId === w.id ? 'active' : ''}`}
+                          onClick={() => setWheelId(w.id)}
+                          title={`${w.name} — ${w.finish}`}
+                        >
+                          {w.name}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="chip-grid-4">
+                      {SUSPENSION_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={`studio-chip ${rideHeightMm === preset.mm ? 'active' : ''}`}
+                          onClick={() => setRideHeightMm(preset.mm)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="range"
+                      min={-80}
+                      max={0}
+                      step={5}
+                      value={rideHeightMm}
+                      aria-label="Araç süspansiyon basıklık ayarı (mm)"
+                      onChange={(e) => setRideHeightMm(Number(e.target.value))}
+                      style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
+                    />
+                  </div>
+
+                  {/* Col 4: CAM FİLMİ & SİNYAL */}
+                  <div className="mod-deck-col">
+                    <div className="section-header">
+                      <span className="section-title">CAM FİLMİ &amp; SİNYAL</span>
+                      <span className="section-meta">
+                        {signalMode === 'off'
+                          ? 'Sinyal Kapalı'
+                          : signalMode === 'hazard'
+                            ? 'Dörtlü Aktif'
+                            : signalMode === 'left'
+                              ? 'Sol Sinyal'
+                              : 'Sağ Sinyal'}
+                      </span>
+                    </div>
+                    <div className="chip-grid-4" role="radiogroup" aria-label="Cam filmi koyuluğu">
+                      {WINDOW_TINT_OPTIONS.map((tint) => (
+                        <button
+                          key={tint.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={windowTint === tint.id}
+                          className={`studio-chip ${windowTint === tint.id ? 'active' : ''}`}
+                          onClick={() => setWindowTint(tint.id)}
+                        >
+                          {tint.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="chip-grid-3">
+                      <button
+                        type="button"
+                        className={`studio-chip ${signalMode === 'left' ? 'signal-active' : ''}`}
+                        onClick={() => setSignalMode('left')}
+                        aria-pressed={signalMode === 'left'}
+                      >
+                        <ArrowLeft size={13} />
+                        <span>Sol</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`studio-chip ${signalMode === 'hazard' ? 'signal-active' : ''}`}
+                        onClick={() => setSignalMode('hazard')}
+                        aria-pressed={signalMode === 'hazard'}
+                      >
+                        <TriangleAlert size={13} />
+                        <span>Dörtlü</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`studio-chip ${signalMode === 'right' ? 'signal-active' : ''}`}
+                        onClick={() => setSignalMode('right')}
+                        aria-pressed={signalMode === 'right'}
+                      >
+                        <span>Sağ</span>
+                        <ArrowRight size={13} />
+                      </button>
+                    </div>
+                    <div className="toggle-row compact-toggle-row">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Flame size={12} color="#ff6a1a" /> Alev Egzozu
+                      </span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="flame-pop-btn"
+                          onClick={handleExhaustPopBurst}
+                        >
+                          Patlat
+                        </button>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={exhaustFlamesOn}
+                          className={`toggle-switch ${exhaustFlamesOn ? 'on' : ''}`}
+                          onClick={toggleExhaustFlames}
+                        >
+                          <span className="toggle-thumb" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ============ TAB 3: AÇILIR PARÇALAR (AYRI MENÜ) ============ */}
+          {showroomTab === 'parts' && (
+            <div key="dock-parts" className="dock-tab-pane">
+              <div className="mod-deck-grid mod-deck-2">
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <DoorOpen size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      KAPUT, BAGAJ &amp; TOPLU KONTROL
+                    </span>
+                    <span className="section-meta">3D model üzerinden de tıklanabilir</span>
+                  </div>
+                  <div className="chip-grid-3">
+                    <button
+                      type="button"
+                      className={`studio-chip ${hoodOpen ? 'active' : ''}`}
+                      onClick={toggleHood}
+                      aria-pressed={hoodOpen}
+                    >
+                      Kaput ({hoodOpen ? 'Açık' : 'Kapalı'})
+                    </button>
+                    <button
+                      type="button"
+                      className={`studio-chip ${trunkOpen ? 'active' : ''}`}
+                      onClick={toggleTrunk}
+                      aria-pressed={trunkOpen}
+                    >
+                      Bagaj ({trunkOpen ? 'Açık' : 'Kapalı'})
+                    </button>
+                    <button
+                      type="button"
+                      className={`studio-chip ${anyDoorOpen ? 'active' : ''}`}
+                      onClick={toggleAllDoors}
+                      aria-pressed={anyDoorOpen}
+                    >
+                      <DoorOpen size={13} />
+                      <span>{anyDoorOpen ? 'Kapıları Kapat' : 'Tüm Kapıları Aç'}</span>
+                    </button>
+                  </div>
+                  <div className="chip-grid-2">
+                    <button
+                      type="button"
+                      className="studio-chip"
+                      onClick={() => {
+                        if (!hoodOpen) toggleHood();
+                        if (!trunkOpen) toggleTrunk();
+                        if (!anyDoorOpen) toggleAllDoors();
+                      }}
+                    >
+                      Tüm Parçaları Aç
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-chip"
+                      onClick={() => {
+                        if (hoodOpen) toggleHood();
+                        if (trunkOpen) toggleTrunk();
+                        if (anyDoorOpen) toggleAllDoors();
+                      }}
+                    >
+                      Tüm Parçaları Kapat
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <DoorOpen size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      KAPI KONTROLLERİ
+                    </span>
+                    <span className="section-meta">{isCoupe ? '2 Kapılı Coupe' : '4 Kapılı Gövde'}</span>
+                  </div>
+                  <div className="chip-grid-2">
+                    <button
+                      type="button"
+                      className={`studio-chip ${doors.frontLeft ? 'active' : ''}`}
+                      onClick={() => toggleDoor('frontLeft')}
+                      aria-pressed={doors.frontLeft}
+                    >
+                      {isCoupe ? 'Sol Kapı' : 'Sol Ön Kapı'}
+                    </button>
+                    <button
+                      type="button"
+                      className={`studio-chip ${doors.frontRight ? 'active' : ''}`}
+                      onClick={() => toggleDoor('frontRight')}
+                      aria-pressed={doors.frontRight}
+                    >
+                      {isCoupe ? 'Sağ Kapı' : 'Sağ Ön Kapı'}
+                    </button>
+                    {!isCoupe && (
+                      <>
+                        <button
+                          type="button"
+                          className={`studio-chip ${doors.rearLeft ? 'active' : ''}`}
+                          onClick={() => toggleDoor('rearLeft')}
+                          aria-pressed={doors.rearLeft}
+                        >
+                          Sol Arka Kapı
+                        </button>
+                        <button
+                          type="button"
+                          className={`studio-chip ${doors.rearRight ? 'active' : ''}`}
+                          onClick={() => toggleDoor('rearRight')}
+                          aria-pressed={doors.rearRight}
+                        >
+                          Sağ Arka Kapı
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ============ TAB 4: KOLTUKLAR / İÇ KABİN (AYRI MENÜ) ============ */}
+          {showroomTab === 'seats' && (
+            <div key="dock-seats" className="dock-tab-pane">
+              <div className="mod-deck-grid mod-deck-2">
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <Armchair size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      KOLTUĞA OTUR (İÇ KAMERA)
+                    </span>
+                    <span className="section-meta">
+                      {seatedSeat === 'none' ? 'Dış Görünüm' : getSeatPreset(seatedSeat).shortLabel}
+                    </span>
+                  </div>
+                  <div className="chip-grid-4">
+                    {SEAT_PRESETS.map((seat) => (
+                      <button
+                        key={seat.id}
+                        type="button"
+                        className={`studio-chip ${seatedSeat === seat.id ? 'active' : ''}`}
+                        onClick={() => setSeatedSeat(seat.id)}
+                        aria-pressed={seatedSeat === seat.id}
+                      >
+                        <Armchair size={13} />
+                        <span>{seat.shortLabel}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {seatedSeat !== 'none' && (
+                    <button
+                      type="button"
+                      className="studio-chip exit-seat-inline"
+                      onClick={() => setSeatedSeat('none')}
+                    >
+                      <LogOut size={13} />
+                      <span>Araçtan Çık (Dış Kamera)</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <Zap size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      KOKPİT HIZLI KONTROLLER
+                    </span>
+                    <span className="section-meta">{engineRunning ? 'Kontak Açık' : 'Kontak Kapalı'}</span>
+                  </div>
+                  <div className="chip-grid-4">
+                    <button
+                      type="button"
+                      className={`studio-chip ${engineRunning ? 'active' : ''}`}
+                      onClick={handleEngineToggle}
+                      aria-pressed={engineRunning}
+                    >
+                      <Volume2 size={13} />
+                      <span>{engineRunning ? 'Stop' : 'Çalıştır'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`studio-chip ${headlightsOn ? 'active' : ''}`}
+                      onClick={toggleHeadlights}
+                      aria-pressed={headlightsOn}
+                    >
+                      <Sparkles size={13} />
+                      <span>Farlar</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-chip"
+                      onClick={triggerSelektorFlash}
+                    >
+                      <span>Selektör (F)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-chip"
+                      onClick={handleHornPress}
+                    >
+                      <Bell size={13} />
+                      <span>Korna (H)</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ============ TAB 5: MEKAN & SÜRÜŞ ============ */}
+          {showroomTab === 'venue' && (
+            <div key="dock-venue" className="dock-tab-pane">
+              <div className="mod-deck-grid mod-deck-3">
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      MEKAN SEÇİMİ
+                    </span>
+                    <span className="section-meta">{venueLabel}</span>
+                  </div>
+                  <div className="venue-grid-flat" role="group" aria-label="Mekan seçimi">
+                    {VENUE_OPTIONS.map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        className={`studio-chip venue-chip ${venueId === v.id ? 'active' : ''}`}
+                        onClick={() => startTransition(() => handleVenueSelect(v.id))}
+                        aria-pressed={venueId === v.id}
+                      >
+                        {renderVenueIcon(v.id)}
+                        <span>{v.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <Route size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      SÜRÜŞ &amp; DYNO MODU
+                    </span>
+                    <span className="section-meta">
+                      {drivingMode === 'static' ? 'Statik' : drivingMode === 'dyno' ? '4WD Dyno' : 'Gece Otoyolu'}
+                    </span>
+                  </div>
+                  <div className="chip-grid-3" role="group" aria-label="Dinamik sürüş ve dyno modu">
+                    <button
+                      type="button"
+                      className={`studio-chip ${drivingMode === 'static' ? 'active' : ''}`}
+                      onClick={() => startTransition(() => handleDrivingModeSelect('static'))}
+                      aria-pressed={drivingMode === 'static'}
+                    >
+                      Statik
+                    </button>
+                    <button
+                      type="button"
+                      className={`studio-chip ${drivingMode === 'dyno' ? 'drive-active' : ''}`}
+                      onClick={() => startTransition(() => handleDrivingModeSelect('dyno'))}
+                      aria-pressed={drivingMode === 'dyno'}
+                    >
+                      <Activity size={13} />
+                      <span>Dyno</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`studio-chip ${drivingMode === 'highway' ? 'drive-active' : ''}`}
+                      onClick={() => startTransition(() => handleDrivingModeSelect('highway'))}
+                      aria-pressed={drivingMode === 'highway'}
+                    >
+                      <Route size={13} />
+                      <span>Gece Otoyolu</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">HAVA &amp; AYDINLATMA</span>
+                    <span className="section-meta">
+                      {weatherMode === 'clear' ? 'Açık' : weatherMode === 'rain' ? 'Yağmur' : 'Kar'}
+                    </span>
+                  </div>
+                  <div className="chip-grid-3" role="group" aria-label="Hava durumu">
+                    {(
+                      [
+                        { id: 'clear', label: 'Açık', icon: <Sun size={13} /> },
+                        { id: 'rain', label: 'Yağmur', icon: <CloudRain size={13} /> },
+                        { id: 'snow', label: 'Kar', icon: <Snowflake size={13} /> },
+                      ] as { id: WeatherMode; label: string; icon: ReactNode }[]
+                    ).map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        className={`studio-chip ${weatherMode === w.id ? 'active' : ''}`}
+                        onClick={() => setWeatherMode(w.id)}
+                        aria-pressed={weatherMode === w.id}
+                      >
+                        {w.icon}
+                        <span>{w.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="toggle-row compact-toggle-row">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      {nightMode ? <Moon size={13} /> : <Sun size={13} />}
+                      {nightMode ? 'Gece Modu' : 'Gündüz Modu'}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={nightMode}
+                      className={`toggle-switch ${nightMode ? 'on' : ''}`}
+                      onClick={toggleNightMode}
+                    >
+                      <span className="toggle-thumb" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ============ TAB 6: KAMERA ============ */}
+          {showroomTab === 'camera' && (
+            <div key="dock-camera" className="dock-tab-pane">
+              <div className="mod-deck-grid mod-deck-1">
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <Camera size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      KAMERA AÇILARI &amp; SHOWROOM TURU
+                    </span>
+                    <span className="section-meta">{showroomTour ? 'Tur Aktif' : 'Serbest Orbit'}</span>
+                  </div>
+                  <div className="camera-chips-row">
+                    {CAMERA_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`studio-chip ${
+                          seatedSeat === 'none' && cameraView === preset.id && !showroomTour ? 'active' : ''
+                        }`}
+                        onClick={() => setCameraView(preset.id)}
+                      >
+                        {preset.id === 'engine' ? `${activeCar.engineCode} Motor` : preset.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={`studio-chip ${showroomTour ? 'active' : ''}`}
+                      onClick={toggleShowroomTour}
+                      aria-pressed={showroomTour}
+                    >
+                      <RotateCw size={13} />
+                      <span>Showroom Turu</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ============ TAB 5: AYARLAR ============ */}
+          {showroomTab === 'settings' && (
+            <div key="dock-settings" className="dock-tab-pane">
+              <div className="mod-deck-grid mod-deck-3">
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <SlidersHorizontal size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      GRAFİK &amp; GÖSTERGE
+                    </span>
+                    <span className="section-meta">
+                      {qualityMode === 'balanced' ? 'Akıcı (60 FPS)' : 'Ultra'}
+                    </span>
+                  </div>
+                  <div className="chip-grid-2">
+                    <button
+                      type="button"
+                      className={`studio-chip ${qualityMode === 'balanced' ? 'active' : ''}`}
+                      onClick={() => setQualityMode('balanced')}
+                      aria-pressed={qualityMode === 'balanced'}
+                    >
+                      Akıcı (Yüksek FPS)
+                    </button>
+                    <button
+                      type="button"
+                      className={`studio-chip ${qualityMode === 'ultra' ? 'active' : ''}`}
+                      onClick={() => setQualityMode('ultra')}
+                      aria-pressed={qualityMode === 'ultra'}
+                    >
+                      Ultra Kalite
+                    </button>
+                  </div>
+                  <div className="toggle-row compact-toggle-row">
+                    <span>Marka Devir Göstergesi</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={showGaugeCluster}
+                      className={`toggle-switch ${showGaugeCluster ? 'on' : ''}`}
+                      onClick={toggleGaugeCluster}
+                    >
+                      <span className="toggle-thumb" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <Volume2 size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      SES SEVİYESİ &amp; ÖZEL SES
+                    </span>
+                    <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
+                      {Math.round(volume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={volume}
+                    aria-label="Motor ses seviyesi"
+                    onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                    style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
+                  />
+                  <div className="chip-grid-2">
+                    <label className="studio-chip" style={{ cursor: 'pointer' }}>
+                      <Volume2 size={13} />
+                      <span>Özel Ses Yükle</span>
+                      <input
+                        type="file"
+                        accept=".mp3,.wav,.ogg,.opus,audio/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => void handleAudioFile(e.target.files?.[0])}
+                      />
+                    </label>
+                    {customAudioName ? (
+                      <button
+                        type="button"
+                        className="studio-chip"
+                        onClick={() => {
+                          v10Audio.clearCustomAudio();
+                          setCustomAudioName(null);
+                        }}
+                      >
+                        Varsayılana Dön
+                      </button>
+                    ) : (
+                      <span className="section-meta" style={{ alignSelf: 'center', textAlign: 'center' }}>
+                        {activeCar.id === 'e60-m5' ? 'Gerçek E60 S85 Aktif' : `${activeCar.engineCode} Sentez`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mod-deck-col">
+                  <div className="section-header">
+                    <span className="section-title">
+                      <Upload size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      GERÇEK 3D .GLB MODEL
+                    </span>
+                    <span className="section-meta">{glbName ? 'CAD .GLB Aktif' : 'Stüdyo 3D'}</span>
+                  </div>
+                  <div className="chip-grid-2">
+                    <label className="studio-chip" style={{ cursor: 'pointer' }}>
+                      <Upload size={13} />
+                      <span>{activeCar.chassisCode} .GLB Yükle</span>
+                      <input
+                        type="file"
+                        accept=".glb,.gltf"
+                        style={{ display: 'none' }}
+                        onChange={(e) => handleGlbFile(e.target.files?.[0])}
+                      />
+                    </label>
+                    {glbReport && (
+                      <button type="button" className="studio-chip" onClick={handleClearGlb}>
+                        Kaldır
+                      </button>
+                    )}
+                  </div>
+                  {glbReport && (
+                    <div className="rig-status-box">
+                      <span className="section-meta">
+                        <strong>{glbReport.fileName}</strong> · Boya: {glbReport.paintMeshes} · Far: {glbReport.lightMeshes}
+                      </span>
+                    </div>
+                  )}
+                  {glbError && (
+                    <div className="rig-error-box" role="alert">
+                      {glbError}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* BOTTOM INTERACTIVE SHORTCUT LEGEND BAR (EXACT MOCKUP 1, 2, 3 FOOTER!) */}
+          <footer className="showroom-footer-bar" aria-label="Kısayol çubuğu">
+            <button type="button" className="footer-hint-btn" onClick={() => handleCycleTab(1)}>
+              <span className="hint-key green">Q/E</span>
+              <span>SEKME DEĞİŞTİR</span>
+            </button>
+            <button type="button" className="footer-hint-btn" onClick={() => setShowroomTab('modify')}>
+              <span className="hint-key blue">X</span>
+              <span>MODİFİYE &amp; BOYA</span>
+            </button>
+            <button type="button" className="footer-hint-btn" onClick={handleEngineToggle}>
+              <span className="hint-key amber">Y</span>
+              <span>{engineRunning ? 'MOTORU DURDUR' : 'MOTORU ÇALIŞTIR'}</span>
+            </button>
+            <button type="button" className="footer-hint-btn" onClick={handleVarexToggle}>
+              <span className="hint-key">V</span>
+              <span>VAREX {varexOpen ? 'AÇIK' : 'KAPALI'}</span>
+            </button>
+            <button type="button" className="footer-hint-btn" onClick={togglePhotoMode}>
+              <span className="hint-key">P</span>
+              <span>FOTOĞRAF MODU</span>
+            </button>
+            <button
+              type="button"
+              className="footer-hint-btn"
+              onClick={() => setDockCollapsed(true)}
+            >
+              <span className="hint-key red">M</span>
+              <span>MENÜYÜ GİZLE</span>
+            </button>
+          </footer>
+        </section>
+      )}
+
+      {/* Live Highway & Dyno Driving Controls Bar (isolated memo leaf -> 0 StudioOverlay re-renders on W/A/S/D!) */}
+      <HighwayDriveDock
+        onSelektor={triggerSelektorFlash}
+        onHorn={handleHornPress}
+      />
 
       {/* Brand-Authentic Live RPM / Speed / Gear / Boost HUD Gauge Cluster */}
-      <BrandGaugeCluster />
+      {(dockCollapsed || drivingMode !== 'static') && <BrandGaugeCluster />}
 
       {/* Highway Crash Screen ("ÇARPTIN!") with Impact Telemetry & Instant Restart */}
       {crashed && crashInfo && drivingMode === 'highway' && (
@@ -1805,7 +2554,7 @@ export function StudioOverlay() {
               <button
                 type="button"
                 className="crash-exit-btn"
-                onClick={() => handleDrivingModeSelect('static')}
+                onClick={() => startTransition(() => handleDrivingModeSelect('static'))}
               >
                 Showroom&apos;a Dön
               </button>
@@ -1813,15 +2562,6 @@ export function StudioOverlay() {
           </div>
         </div>
       )}
-
-      {/* Subtle Interaction Hint (only shown when gauge cluster is hidden) */}
-      {!showGaugeCluster && (
-        <div className="studio-hint">
-          {seatedSeat !== 'none'
-            ? 'İçeride etrafa bakmak için sürükle · Gaz için Space'
-            : 'Döndürmek için sürükle · Kaput / kapı / bagaj aç · Gaz için Space'}
-        </div>
-      )}
-    </>
+    </div>
   );
 }
