@@ -146,4 +146,52 @@ describe('Wheel Rotating vs Stationary Caliper Classifier', () => {
       isStationaryWheelCaliper('Object_952', 'brakelogop', 'GLTF_SceneRootNode/Plane005_474'),
     ).toBe(true);
   });
+
+  it('correctly classifies and rigs VW Arteon 2.0 TDI and VW Passat CC 2.0 TDI materials and wheels', () => {
+    // VW Arteon: rims, tires, front rotors & rear "Rotators" spin; calipers stay stationary
+    expect(classifyMeshRole('Ext_Body#Car_Paint_CarPaint_0', 'CarPaint')).toBe('paint');
+    expect(classifyMeshRole('Ext_Taillight#Glow_Red_glow_Red_0', 'glow_Red')).toBe('taillight');
+    expect(classifyMeshRole('Cockpit#IP_Screen_1_diaply_0', 'diaply')).toBe('gauge');
+    expect(
+      isStationaryWheelCaliper(
+        'Rim Montevideo 20 FL#Material Atlas_Atlas_0',
+        'Atlas',
+        'RootNode/WHEELS/MONTEVIDEO 20/MONTEVIDEO 20 FL',
+      ),
+    ).toBe(false);
+    expect(
+      isStationaryWheelCaliper(
+        'Ext_Brake_Rear_Rotators#Material_Atlas_Atlas_0_wheel_rl',
+        'Atlas',
+        'RootNode/EXTERIOR/BRAKES/BRAKE_REAR',
+      ),
+    ).toBe(false);
+    expect(
+      isStationaryWheelCaliper(
+        'Ext_Brake_FL_Caliper#Material_Atlas_Atlas_0',
+        'Atlas',
+        'RootNode/EXTERIOR/BRAKES/BRAKE_FL',
+      ),
+    ).toBe(true);
+    expect(
+      isStationaryWheelCaliper(
+        'Ext_Brake_Rear_Calipers#Material_Atlas_Atlas_0_wheel_rl',
+        'Atlas',
+        'RootNode/EXTERIOR/BRAKES/BRAKE_REAR',
+      ),
+    ).toBe(true);
+
+    // VW Passat CC: paint, rims, tires, taillights, glass & spinning brake disks
+    expect(classifyMeshRole('Object_4', 'carpaint.068')).toBe('paint');
+    expect(classifyMeshRole('Object_15', 'rim.063')).toBe('wheel');
+    expect(classifyMeshRole('Object_17', 'tire.068')).toBe('tire');
+    expect(classifyMeshRole('Object_9', 'redglass.067')).toBe('taillight');
+    expect(classifyMeshRole('Object_6', 'windowglass.064')).toBe('glass');
+    expect(
+      isStationaryWheelCaliper('Object_14_wheel_fl', 'brakedisk.045', 'Volkswagen_Passat_CC_2009_0'),
+    ).toBe(false);
+    expect(
+      isStationaryWheelCaliper('Object_15_wheel_fl', 'rim.063', 'Volkswagen_Passat_CC_2009_0'),
+    ).toBe(false);
+  });
 });

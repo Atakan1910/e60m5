@@ -3,9 +3,9 @@ import { BMW_FLEET, getCarBrand, getCarById, getCarExhaustTips } from './bmwFlee
 import { computeEngineFiringFrequency } from '../audio/v10EngineAudio';
 import { useConfiguratorStore } from '../store/useConfiguratorStore';
 
-describe('48-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', () => {
-  it('contains all 48 cars across 10 series (BMW, Mercedes, Audi, Porsche, JDM, TR Icons, Super & Muscle)', () => {
-    expect(BMW_FLEET).toHaveLength(48);
+describe('50-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', () => {
+  it('contains all 50 cars across 10 series (BMW, Mercedes, Audi, Porsche, JDM, TR Icons, Super & Muscle)', () => {
+    expect(BMW_FLEET).toHaveLength(50);
     const ids = BMW_FLEET.map((c) => c.id);
     expect(ids).toEqual([
       'e30-m3',
@@ -50,6 +50,8 @@ describe('48-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', (
       'tofas-sahin',
       'vw-t5',
       'vw-golf7',
+      'vw-arteon',
+      'vw-cc',
       'clio-13tce',
       'lambo-svj',
       'ferrari-488',
@@ -76,6 +78,12 @@ describe('48-Car Multi-Brand Performance Garage Registry & Multi-Engine Math', (
     expect(getCarBrand(getCarById('tofas-sahin'))).toBe('tofas');
     expect(getCarBrand(getCarById('vw-t5'))).toBe('vw');
     expect(getCarBrand(getCarById('vw-golf7'))).toBe('vw');
+    expect(getCarBrand(getCarById('vw-arteon'))).toBe('vw');
+    expect(getCarBrand(getCarById('vw-cc'))).toBe('vw');
+    expect(getCarById('vw-arteon').horsepower).toBe(240);
+    expect(getCarById('vw-arteon').redlineRpm).toBe(5000);
+    expect(getCarById('vw-cc').horsepower).toBe(170);
+    expect(getCarById('vw-cc').redlineRpm).toBe(5000);
     expect(getCarBrand(getCarById('clio-13tce'))).toBe('renault');
     expect(getCarBrand(getCarById('lambo-svj'))).toBe('lambo');
     expect(getCarBrand(getCarById('ferrari-488'))).toBe('ferrari');

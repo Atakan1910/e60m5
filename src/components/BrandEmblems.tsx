@@ -152,7 +152,7 @@ const BRAND_ORDER: Array<{ id: ShowroomBrandKey; label: string; division: string
   { id: 'audi', label: 'AUDI', division: 'AUDI SPORT' },
   { id: 'jdm', label: 'JDM', division: 'JAPAN LEGENDS' },
   { id: 'renault', label: 'RENAULT', division: 'RENAULT SPORT' },
-  { id: 'vw', label: 'VOLKSWAGEN', division: 'GTI & T5' },
+  { id: 'vw', label: 'VOLKSWAGEN', division: 'TDI & GTI' },
   { id: 'tofas', label: 'TOFAŞ', division: 'TR EFSANE' },
   { id: 'ferrari', label: 'FERRARI', division: 'MARANELLO' },
   { id: 'lambo', label: 'LAMBORGHINI', division: 'SANT’AGATA' },

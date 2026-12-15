@@ -625,7 +625,13 @@ function VwTransporterGauge({ car, rpm, speedKmh, gear, revving }: DialProps) {
           );
         })}
         <text x="110" y="74" textAnchor="middle" fontSize="7.4" fontWeight="800" fill={isGti ? '#ff4c58' : '#6cb4ff'} letterSpacing="1.3">
-          {isGti ? 'GTI · 2.0 TSI' : 'VW BiTDI'}
+          {isGti
+            ? 'GTI · 2.0 TSI'
+            : car.id === 'vw-arteon'
+              ? 'BiTDI · 4MOTION'
+              : car.id === 'vw-cc'
+                ? 'CC · 2.0 TDI'
+                : 'VW BiTDI'}
         </text>
         {/* Iconic VW Glowing Crimson Needle */}
         <g transform={`rotate(${needleDeg} 110 95)`}>

@@ -68,30 +68,30 @@ export type MeshRole =
   | 'other';
 
 const EXACT_PAINT_MAT_RE =
-  /^(body|body_2|body2|body3|body_color|paint|paint2|car_?paint|carpaint|body_paint|exterior_paint|chassis_paint|paint_main|primary|wigeon|m3phong5SG1|mat_237_41|Vehicle_Exterior_mm_ext|e50MI_1241010001_002|M_2022_Mercedes_Benz_E_Class_AMG_Line_Diamond_White_Metallic|tMAT_Porsche_964_Turbo_Base1|PPorsche_911GT2_1993Paint_Material1|991_2phong2SG1|Porsche_911GT3RS992Tribute_2023Paint_Material|NNissan_GTRNismoNRewardRecycled_2017Paint_Material1|mazdaM_CarPaint_Max_018|mazdaM_CarPaintNormal_Max1|c63MAT_AMG_C63_Base_004|untitledMercedesAMG_GTRRewardHalloween_2017Paint_Material1|MMercedesAMG_G63SUVRewardRecycled_2020Paint_Material1|bM_CarPaint_Max1|BMW_M4CSLRewardRecycled_2022Paint_Material|m8f92_CarPaint|m8f92_CarPaint2|RED_PAINT|Ferrari_488Pista_2019_Modified__CSB_Paint1|FFerrari_F40RewardRecycled_1987Paint_Material1|csBugatti_ChironSuperSport_2022Paint_Material1|fFord_MustangShelbyGT500RewardRecycled_2019Paint_Material1|GTIVolkswagen_GolfGTI_2014Paint_Material1|mM_CarPaint_Max_002|mM_CarPaintNormal_Max1|Honda_CivicTypeRRewardRecycled_2023Paint_Material)$/i;
+  /^(body|body_2|body2|body3|body_color|paint|paint2|car_?paint|carpaint|carpaint\.068|body_paint|exterior_paint|chassis_paint|paint_main|primary|wigeon|m3phong5SG1|mat_237_41|Vehicle_Exterior_mm_ext|e50MI_1241010001_002|M_2022_Mercedes_Benz_E_Class_AMG_Line_Diamond_White_Metallic|tMAT_Porsche_964_Turbo_Base1|PPorsche_911GT2_1993Paint_Material1|991_2phong2SG1|Porsche_911GT3RS992Tribute_2023Paint_Material|NNissan_GTRNismoNRewardRecycled_2017Paint_Material1|mazdaM_CarPaint_Max_018|mazdaM_CarPaintNormal_Max1|c63MAT_AMG_C63_Base_004|untitledMercedesAMG_GTRRewardHalloween_2017Paint_Material1|MMercedesAMG_G63SUVRewardRecycled_2020Paint_Material1|bM_CarPaint_Max1|BMW_M4CSLRewardRecycled_2022Paint_Material|m8f92_CarPaint|m8f92_CarPaint2|RED_PAINT|Ferrari_488Pista_2019_Modified__CSB_Paint1|FFerrari_F40RewardRecycled_1987Paint_Material1|csBugatti_ChironSuperSport_2022Paint_Material1|fFord_MustangShelbyGT500RewardRecycled_2019Paint_Material1|GTIVolkswagen_GolfGTI_2014Paint_Material1|mM_CarPaint_Max_002|mM_CarPaintNormal_Max1|Honda_CivicTypeRRewardRecycled_2023Paint_Material)$/i;
 const XENON_MAT_RE = /(head_?light|projector|xenon|m8f92_(low|high)beam)/i;
 const TAIL_MAT_RE =
-  /(tail_?light|detail_glass_red|brake_?light|lights_brakes|reartail|rearred|rearligh|REAR_TAIL_LIGHT|BrakeLightsMain|svetzad|REARLIGHT|rearled2|rear22|Red_glass|GlassRed|GlassRedMtl|red_glas|RED_GLASS|PRed_glass|M_LightGlassNormal_Red|M_LGlass_OuterRed|M_LightGlass_Red|m8f92_glass_red|m8f92_taillight|991_2phong12SG1|M_0021_DarkRed|_Red[12]$|^r_lights$|^r_glass$|^d_red$)/i;
+  /(tail_?light|detail_glass_red|brake_?light|lights_brakes|reartail|rearred|rearligh|REAR_TAIL_LIGHT|BrakeLightsMain|svetzad|REARLIGHT|rearled2|rear22|Red_glass|GlassRed|GlassRedMtl|red_glas|RED_GLASS|PRed_glass|redglass\.067|glow_Red|M_LightGlassNormal_Red|M_LGlass_OuterRed|M_LightGlass_Red|m8f92_glass_red|m8f92_taillight|991_2phong12SG1|M_0021_DarkRed|_Red[12]$|^r_lights$|^r_glass$|^d_red$)/i;
 const AMBER_REFLECTOR_RE = /(detail_glass_amber)/i;
 const WHEEL_MAT_RE =
-  /(outer_rim|inner_rim|m_rim_main|rim_blurred_0|(?<![a-z])rim(?!_holes|badge|logo|_notint)|alloy|spoke|felge|jant|m3phong8SG1|mat_237_71|Vehicle_Exterior_mm_wheel|amg63rim|e50MI_ChangeA_Rim1|RIM_MAT|M_0131_Silver|RIM\.00[13]|(?<![a-z])Rims[12]|(?<![a-z])rim2|rimsiulver|991_2phong21SG1|m8f92_Rim2A|mazdaM_Rim_Main|bM_Rim_Main|mM_Rim_Main|Wheel1A|Wheel2A|DISK1|tMAT_Hub1|3DWheel[12][ABG]_Material|^wheel\.1$)/i;
-const GAUGE_MAT_RE = /(gauge_emissive|digital_gauge|dash_light|DASHLED)/i;
+  /(outer_rim|inner_rim|m_rim_main|rim_blurred_0|(?<![a-z])rim(?!_holes|badge|logo|_notint)|alloy|spoke|felge|jant|m3phong8SG1|mat_237_71|Vehicle_Exterior_mm_wheel|amg63rim|e50MI_ChangeA_Rim1|RIM_MAT|M_0131_Silver|RIM\.00[13]|rim\.063|(?<![a-z])Rims[12]|(?<![a-z])rim2|rimsiulver|991_2phong21SG1|m8f92_Rim2A|mazdaM_Rim_Main|bM_Rim_Main|mM_Rim_Main|Wheel1A|Wheel2A|DISK1|tMAT_Hub1|3DWheel[12][ABG]_Material|^wheel\.1$)/i;
+const GAUGE_MAT_RE = /(gauge_emissive|digital_gauge|dash_light|DASHLED|^diaply$|ip_screen_1)/i;
 const GLASS_MAT_RE =
-  /(glass|window|windshield|windscreen|lens|transparent|lighhglass|Translucent_Glass_Gray|blackGlass|navglass|glass_blue|m3phong4SG1|m3phong6SG1|m3phong14SG1|Vehicle_Exterior_mm_windows|GlassMtl|wigeon_glass|991_2phong13SG1|991_2phong18SG1|m8f92_glass|WindowDark|M_LGlass_OuterClear|M_LightGlassNormal_Clear)/i;
+  /(glass|window|windshield|windscreen|lens|transparent|lighhglass|Translucent_Glass_Gray|blackGlass|navglass|glass_blue|m3phong4SG1|m3phong6SG1|m3phong14SG1|Vehicle_Exterior_mm_windows|GlassMtl|wigeon_glass|991_2phong13SG1|991_2phong18SG1|m8f92_glass|WindowDark|M_LGlass_OuterClear|M_LightGlassNormal_Clear|^D_glass$|windowglass\.064|darkglass\.007)/i;
 const TIRE_MAT_RE =
   /(tire(?!_?(brake|hub|disk))|tyre|(?<!engine_)rubber(?!_?trim)|tread|lastik|m3phong11SG1|Vehicle_Exterior_mm_tyre|TIREEES|Material_152|^gum(\.\d+)?$|Gar_gum1|m8f92_Tire1A|TireBlur|^wheel\.0$)/i;
 const CLEAR_HEADLIGHT_GLASS_RE =
-  /(glass_hl|glass_lights|glass_ridges|glass_squares|glass_lens|lighhglass|Glass_Thin_wall|glass_clear|HeadLightsGlass|Taillight_Glass|BrakeLightsGlass|MI_Glass_Light|glass_blue|light_glass|M_LGlass_OuterClear|M_LightGlassNormal_Clear|991_2phong13SG1|^d_glass$)/i;
+  /(glass_hl|glass_lights|glass_ridges|glass_squares|glass_lens|lighhglass|Glass_Thin_wall|glass_clear|HeadLightsGlass|Taillight_Glass|BrakeLightsGlass|MI_Glass_Light|glass_blue|light_glass|Light_glass|clearglass\.068|M_LGlass_OuterClear|M_LightGlassNormal_Clear|991_2phong13SG1|^d_glass$)/i;
 const DARK_TRIM_MAT_RE =
   /(black|plasticblack|extblack|grille|grills|carbon|undercar|charcoal|carpet|leather|alcantara|int_alc|puzo|sery|salon|torpeda|reflectDark|interiorbase|hoodliner|wiper|rubbertrim|frame_ext|plastic_smooth|plastic_gloss|Base$)/i;
 
 const HOOD_NODE_RE =
   /^(?!.*stiv_r34_hood_Toyota_Supra_Badge).*(hooda|detach_hood|LOD_A_HOOD|SK_Hood|SM_Hood_|Hood(Paint|Carbon|Coloured|Grille)|Hood6_|m8f92_hood|stiv_r34_hood|bonnet_ok1|etk800_hood|(^|\/)HOOD(\/|$)|hood|bonnet|kaput)/i;
-// Attach trunk lid + spoiler while excluding static interior trunk liners & stray RS6 C8 Trunk_Badge outlier
+// Attach trunk lid + spoiler while excluding static interior trunk liners, hydraulic struts & stray RS6 C8 Trunk_Badge outlier
 const TRUNK_NODE_RE =
-  /^(?!.*(trunk_seat|Trunk_Badge|AlcantaraMainRearTrunk|MetalBodyRearTrunk|PlasticRearTrunkInt|GrillsNetsTrunk|LeatherThirdTrunk|int_carpet_trunk)).*(trunk|winga|detach_trunk|LOD_A_BOOT|SK_Trunk|boot_ok1|Boot6_|Boot_Glass4_|etk800_tailgate|stiv_r34_tailgate|stiv_r34_hood_Toyota_Supra_Badge|Trunk_Paint|Trunk_Coloured|TRUNK_C|TRUNK_CARBON|TrunkGlass|TrunkLight|TrunkDuckTail|m8f92_trunk|lokiu_01_292|lights_016_283|Object1134_317|Object1459_385|Object18269_457|Object18270_458|boot|bagaj|tailgate)/i;
+  /^(?!.*(trunk_seat|Trunk_Badge|AlcantaraMainRearTrunk|MetalBodyRearTrunk|PlasticRearTrunkInt|GrillsNetsTrunk|LeatherThirdTrunk|int_carpet_trunk|INT_BACK_SHELF|Int_Trunk#|Sealing_-_Body_Trunk|Ext_Trunk_Lid_Hyd_)).*(trunk|winga|detach_trunk|LOD_A_BOOT|SK_Trunk|boot_ok1|Boot6_|Boot_Glass4_|etk800_tailgate|stiv_r34_tailgate|stiv_r34_hood_Toyota_Supra_Badge|Trunk_Paint|Trunk_Coloured|TRUNK_C|TRUNK_CARBON|TrunkGlass|TrunkLight|TrunkDuckTail|m8f92_trunk|lokiu_01_292|lights_016_283|Object1134_317|Object1459_385|Object18269_457|Object18270_458|boot|bagaj|tailgate)/i;
 const UNSPRUNG_NODE_RE =
-  /^(?!.*steering_wheel).*(wheel_wheel|(^|\/)wheel\.?(00[1-3])?(\/|$)|lod0_wheel_rim|mer_c63amg_12_wheel_inner_rim_|wheel(FL|FR|BL|BR)_pivot|LOD_A_BRAKE_CALIPER|LOD_A_TYRE_|TYRE_(LF|LR|RF|RR)|RIM_(LF|LR|RF|RR)|Ani_Wheel_|Ani_Disc_|SK_Brake_101|(^|\/)wheel[1-4](\/|$)|Wheel[1-4]|3DWheel|Calliper|SM_Disk_|SM_Hub_|SM_Brake_|WHEEL_(FL|FR|RL|RR|LF|LR|RF|RR)|CALIPER_(FL|FR|RL|RR)|Etrier(Fata|Spate)|Wheel(FL|FR|RL|RR)|m8f92_Wheel_|M_Rim_Main_SetRS|M_RimBadge_SetRS|Brembo[1-4]|KPZ_inx|KLZ_inx|(^|\/)gum\.?\d+|competition_wheel|rs6c7_wheel_|g_Tyre_|Desirefx\.?me_|geo_disc_|GEO_DISC_|g_wheel_hub_|Circle0(06|10|11|12)|Plane00[5-8]|(^|\/)Object(1126|18296|18298|18300)_|caliper|rotor|brake_?dis[ck])/i;
+  /^(?!.*steering_wheel).*(wheel_wheel|(^|\/)wheel\.?(00[1-3])?(\/|$)|lod0_wheel_rim|mer_c63amg_12_wheel_inner_rim_|wheel(FL|FR|BL|BR)_pivot|LOD_A_BRAKE_CALIPER|LOD_A_TYRE_|TYRE_(LF|LR|RF|RR)|RIM_(LF|LR|RF|RR)|Ani_Wheel_|Ani_Disc_|SK_Brake_101|(^|\/)wheel[1-4](\/|$)|Wheel[1-4]|3DWheel|Calliper|SM_Disk_|SM_Hub_|SM_Brake_|WHEEL_(FL|FR|RL|RR|LF|LR|RF|RR)|CALIPER_(FL|FR|RL|RR)|Etrier(Fata|Spate)|Wheel(FL|FR|RL|RR)|m8f92_Wheel_|M_Rim_Main_SetRS|M_RimBadge_SetRS|Brembo[1-4]|KPZ_inx|KLZ_inx|(^|\/)gum\.?\d+|competition_wheel|rs6c7_wheel_|g_Tyre_|Desirefx\.?me_|geo_disc_|GEO_DISC_|g_wheel_hub_|Circle0(06|10|11|12)|Plane00[5-8]|(^|\/)Object(1126|18296|18298|18300)_|MONTEVIDEO[\s_]+20|(Rim|Tire)[\s_]+Montevideo|Ext_Brake_|caliper|rotor|rotator|brake_?dis[ck])/i;
 
 const F90_SOUP_WHEEL_RE =
   /^(?!.*INT_TOPLEATHER).*(EXT_Tyre|M_Rim_Main_Max|M_Rim_Secondary|M_RimBadge|M_Rim_NoTint|rimsiulver|Rim_Blurred_0|Brake_Disk|Brake_Caliper)/i;
@@ -132,7 +132,7 @@ export function classifyMeshRole(meshName: string, materialName: string): MeshRo
 const STATIONARY_CALIPER_OWN_RE =
   /(caliper|calliper|calip_|brakelogop|Vehicle_Exterior_mm_misc|MAT_Tire_Brake|SK_Brake_101|KPZ_inx|KLZ_inx|Plane00[5-8]|brembo|Etrier)/i;
 const ROTATING_WHEEL_OWN_RE =
-  /(tire|tyre|(?<![a-z])rim|wheel|rotor|disc|disk|gum|hub|spoke|alu|pne|kryshka|puzo|Vehicle_Exterior_mm_(tyre|wheel|rotor)|M_Rim|3DWheel|TNRRims|991_2phong2[01]SG1|^wheel\.|Material\.01[02]|carbon_disk_brake|BrakeRotors)/i;
+  /(tire|tyre|(?<![a-z])rim|wheel|rotor|rotator|disc|disk|gum|hub|spoke|alu|pne|kryshka|puzo|Vehicle_Exterior_mm_(tyre|wheel|rotor)|M_Rim|3DWheel|TNRRims|991_2phong2[01]SG1|^wheel\.|Material\.01[02]|carbon_disk_brake|BrakeRotors|brakedisk)/i;
 const STATIONARY_CALIPER_NODE_RE =
   /(^|\/)(Calliper(Exotic\d*|Body|Zone)?\s+(Front|Rear)|Caliper\d|caliper(lf|lr|rf|rr)|CALIPER_(FL|FR|RL|RR)|SM_Brake_(FL|FR|RL|RR)|bone_caliper_|Etrier(Fata|Spate)|[^/]*Brembo[1-4]|[^/]*brakecaliper|Plane00[5-8])/i;
 
@@ -762,6 +762,59 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
           mat.metalness = 0.76;
           mat.roughness = 0.72;
           mat.envMapIntensity = 1.35;
+        }
+      }
+
+      // VW Passat CC (357): repair legacy 3DS exporter alpha=0.25/BLEND opacity bug across ALL solid materials!
+      if (car.id === 'vw-cc') {
+        const mNm = (origMat.name || '').toLowerCase();
+        if (
+          mNm !== 'windowglass.064' &&
+          mNm !== 'darkglass.007' &&
+          mNm !== 'clearglass.068' &&
+          mNm !== 'orangeglass.058'
+        ) {
+          mat.transparent = false;
+          mat.opacity = 1;
+          mat.depthWrite = true;
+        }
+        if (mNm === 'black.068') {
+          mat.color.set('#14171d');
+          mat.metalness = 0.2;
+          mat.roughness = 0.42;
+        } else if (mNm === 'chrome.068') {
+          mat.color.set('#dce4ee');
+          mat.metalness = 0.94;
+          mat.roughness = 0.12;
+        } else if (mNm === 'mattemetal.019') {
+          mat.color.set('#747e8c');
+          mat.metalness = 0.74;
+          mat.roughness = 0.34;
+        } else if (mNm === 'mirror.061') {
+          mat.color.set('#dce8f2');
+          mat.metalness = 0.98;
+          mat.roughness = 0.04;
+        } else if (mNm === 'interior.064') {
+          mat.color.set('#1a1e26');
+          mat.metalness = 0.06;
+          mat.roughness = 0.82;
+        } else if (mNm === 'brakedisk.045') {
+          mat.color.set('#8f99a8');
+          mat.metalness = 0.86;
+          mat.roughness = 0.26;
+        } else if (mNm === 'rim.063') {
+          mat.color.set('#c4ccd8');
+          mat.metalness = 0.86;
+          mat.roughness = 0.2;
+        } else if (mNm === 'tire.068') {
+          mat.color.set('#16181d');
+          mat.metalness = 0.04;
+          mat.roughness = 0.86;
+        } else if (mNm.startsWith('material__')) {
+          // Clean solid gloss-black EU show plate (eliminates raw HUMSTER3D watermark text!)
+          mat.color.set('#11151d');
+          mat.metalness = 0.32;
+          mat.roughness = 0.24;
         }
       }
 
@@ -2776,13 +2829,149 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         continue;
       }
 
-      // Multi-Brand 4-Corner Soup Wheel Material Upgrade (W213, W214, RS6 C8, R34 GT-R)
+      // VW Arteon 2.0 TDI R-Line: authentic wrap-around LED DRLs, world-space L/R amber signals, isolated 20" Montevideo rim materials & crisp clear lamp lenses!
+      if (car.id === 'vw-arteon' && !Array.isArray(obj.material)) {
+        if (/Ext_Headlight#Glow_DRL/i.test(ancestorPath)) {
+          obj.material = opticMaterials.angelRing;
+          obj.castShadow = false;
+          angelPartsCount += 4;
+          continue;
+        }
+        if (/Ext_Headlight#Reflector_Orange/i.test(ancestorPath) && obj.parent) {
+          obj.updateMatrixWorld(true);
+          const worldMat = obj.matrixWorld;
+          const parts = partitionGeometryByTriangleCentroid(obj.geometry, (cx, cy, cz) => {
+            tmpVert.set(cx, cy, cz).applyMatrix4(worldMat);
+            return tmpVert.x >= 0 ? 'signal_left' : 'signal_right';
+          });
+          for (const [sideKey, sGeo] of parts.entries()) {
+            splitGeometries.push(sGeo);
+            const sub = new THREE.Mesh(
+              sGeo,
+              sideKey === 'signal_left' ? opticMaterials.leftSignal : opticMaterials.rightSignal,
+            );
+            sub.position.copy(obj.position);
+            sub.rotation.copy(obj.rotation);
+            sub.scale.copy(obj.scale);
+            sub.castShadow = false;
+            sub.name = `${name}_${sideKey}`;
+            obj.parent.add(sub);
+            signalPartsCount++;
+          }
+          obj.visible = false;
+          continue;
+        }
+        if (/Rim[\s_]+Montevideo[\s_]+20/i.test(ancestorPath) && obj.material instanceof THREE.MeshStandardMaterial) {
+          // Clone Atlas material exclusively for the 20" Montevideo rims so wheel finishes never tint body trim!
+          const rimMat = obj.material.clone();
+          rimMat.metalness = 0.84;
+          rimMat.roughness = 0.22;
+          rimMat.envMapIntensity = 1.05;
+          clonedMaterials.add(rimMat);
+          wheelMats.push(rimMat);
+          obj.material = rimMat;
+          unsprungMeshes.push(obj);
+          continue;
+        }
+        if (/Tire[\s_]+Montevideo[\s_]+20/i.test(ancestorPath)) {
+          unsprungMeshes.push(obj);
+          continue;
+        }
+        if (/^Light_glass$/i.test(origMatName)) {
+          const clearLens = new THREE.MeshStandardMaterial({
+            color: '#dce8f6',
+            transparent: true,
+            opacity: 0.2,
+            roughness: 0.05,
+            metalness: 0.14,
+            depthWrite: false,
+          });
+          clonedMaterials.add(clearLens);
+          obj.material = clearLens;
+          obj.castShadow = false;
+          if (TRUNK_NODE_RE.test(`${ancestorPath}/${name}`)) trunkMeshes.push(obj);
+          else if (FL_ATTACH_RE.test(`${ancestorPath}/${name}`)) doorMeshes.fl.push(obj);
+          else if (FR_ATTACH_RE.test(`${ancestorPath}/${name}`)) doorMeshes.fr.push(obj);
+          continue;
+        }
+      }
+
+      // VW Passat CC 2.0 TDI (357): sample front-left headlamp lens bounds for Bi-Xenon/DRL optics,
+      // split world-space L/R amber turn signals, & enforce privacy-tinted luxury glass!
+      if (car.id === 'vw-cc' && !Array.isArray(obj.material)) {
+        if (/^clearglass\.068$/i.test(origMatName)) {
+          const posAttr = obj.geometry.getAttribute('position');
+          if (posAttr) {
+            obj.updateMatrixWorld(true);
+            for (let vi = 0; vi < posAttr.count; vi += Math.max(1, Math.floor(posAttr.count / 240))) {
+              tmpVert.fromBufferAttribute(posAttr, vi).applyMatrix4(obj.matrixWorld);
+              if (tmpVert.z > car.lengthMeters * 0.28 && tmpVert.x > 0.36 && tmpVert.y > 0.48) {
+                frontLeftLampBox.expandByPoint(tmpVert);
+              }
+            }
+          }
+          const clearLens = new THREE.MeshStandardMaterial({
+            color: '#dce8f6',
+            transparent: true,
+            opacity: 0.24,
+            roughness: 0.05,
+            metalness: 0.16,
+            depthWrite: false,
+          });
+          clonedMaterials.add(clearLens);
+          obj.material = clearLens;
+          obj.castShadow = false;
+          continue;
+        }
+        if (/^orangeglass\.058$/i.test(origMatName) && obj.parent) {
+          obj.updateMatrixWorld(true);
+          const worldMat = obj.matrixWorld;
+          const parts = partitionGeometryByTriangleCentroid(obj.geometry, (cx, cy, cz) => {
+            tmpVert.set(cx, cy, cz).applyMatrix4(worldMat);
+            return tmpVert.x >= 0 ? 'signal_left' : 'signal_right';
+          });
+          for (const [sideKey, sGeo] of parts.entries()) {
+            splitGeometries.push(sGeo);
+            const sub = new THREE.Mesh(
+              sGeo,
+              sideKey === 'signal_left' ? opticMaterials.leftSignal : opticMaterials.rightSignal,
+            );
+            sub.position.copy(obj.position);
+            sub.rotation.copy(obj.rotation);
+            sub.scale.copy(obj.scale);
+            sub.castShadow = false;
+            sub.name = `${name}_${sideKey}`;
+            obj.parent.add(sub);
+            signalPartsCount++;
+          }
+          obj.visible = false;
+          continue;
+        }
+        if (/^(windowglass\.064|darkglass\.007)$/i.test(origMatName)) {
+          const ccGlass = new THREE.MeshStandardMaterial({
+            color: '#080c14',
+            transparent: true,
+            opacity: 0.88,
+            roughness: 0.06,
+            metalness: 0.22,
+            envMapIntensity: 1.45,
+          });
+          clonedMaterials.add(ccGlass);
+          glassMats.push(ccGlass);
+          obj.material = ccGlass;
+          obj.castShadow = false;
+          continue;
+        }
+      }
+
+      // Multi-Brand 4-Corner Soup Wheel Material Upgrade (W213, W214, RS6 C8, R34 GT-R, VW Passat CC)
       // Actual per-corner splitting happens cleanly below in normalized world space (covers 2-wheel axle pairs & 4-wheel meshes!)
       const isMultiBrandSoupWheel =
         ((car.id === 'w213-e63' && /^(tire|TIREEES|RIM\.00[13]|carbon_disk_brake)$/i.test(origMatName)) ||
           (car.id === 'w214-e53' && /_(Tires|Rims[12]|Calipers|BrakeRotors)/i.test(origMatName)) ||
           (car.id === 'rs6-c8' && /^(Tyre|Brake_Disk|Brake_Caliper)$/i.test(origMatName)) ||
-          (car.id === 'gtr-r34' && /^Material\.01[02]$/i.test(origMatName))) &&
+          (car.id === 'gtr-r34' && /^Material\.01[02]$/i.test(origMatName)) ||
+          (car.id === 'vw-cc' && /^(brakedisk\.045|rim\.063|tire\.068)$/i.test(origMatName))) &&
         obj.parent &&
         !Array.isArray(obj.material);
       if (isMultiBrandSoupWheel && !Array.isArray(obj.material)) {
@@ -2810,27 +2999,27 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         hoodMeshes.push(obj);
       } else if (TRUNK_NODE_RE.test(matchKey)) {
         trunkMeshes.push(obj);
-        if (/Trunk_Paint_656/i.test(matchKey)) {
+        if (/(Trunk_Paint_656|Ext_Trunk_Lid#Car_Paint)/i.test(matchKey)) {
           trunkSkinMeshes.push(obj);
         }
       } else if (FL_ATTACH_RE.test(matchKey)) {
         doorMeshes.fl.push(obj);
-        if (/(LOD_A_DOOR_LEFT_mm_ext|SK_Door_FL|DoorLF_Paint|door_lf_ok1\/Mesh19_CarPaint|etk800_door_FL\/primary|body_lf_body)/i.test(matchKey)) {
+        if (/(LOD_A_DOOR_LEFT_mm_ext|SK_Door_FL|DoorLF_Paint|door_lf_ok1\/Mesh19_CarPaint|etk800_door_FL\/primary|body_lf_body|Ext_Door_FL#Car_Paint)/i.test(matchKey)) {
           doorSkinMeshes.fl.push(obj);
         }
       } else if (FR_ATTACH_RE.test(matchKey)) {
         doorMeshes.fr.push(obj);
-        if (/(LOD_A_DOOR_RIGHT_mm_ext|SK_Door_FR|DoorRF_Paint|door_rf_ok1\/Mesh23_CarPaint|etk800_door_FR\/primary|body_rf_body)/i.test(matchKey)) {
+        if (/(LOD_A_DOOR_RIGHT_mm_ext|SK_Door_FR|DoorRF_Paint|door_rf_ok1\/Mesh23_CarPaint|etk800_door_FR\/primary|body_rf_body|Ext_Door_FR#Car_Paint)/i.test(matchKey)) {
           doorSkinMeshes.fr.push(obj);
         }
       } else if (RL_ATTACH_RE.test(matchKey)) {
         doorMeshes.rl.push(obj);
-        if (/(SK_Door_BL|DoorLR_Paint|door_lr_ok1\/Mesh17_CarPaint|etk800_door_RL\/primary|body_lr_body)/i.test(matchKey)) {
+        if (/(SK_Door_BL|DoorLR_Paint|door_lr_ok1\/Mesh17_CarPaint|etk800_door_RL\/primary|body_lr_body|Ext_Door_RL#Car_Paint)/i.test(matchKey)) {
           doorSkinMeshes.rl.push(obj);
         }
       } else if (RR_ATTACH_RE.test(matchKey)) {
         doorMeshes.rr.push(obj);
-        if (/(SK_Door_BR|DoorRR_Paint|door_rr_ok1\/Mesh18_CarPaint|etk800_door_RR\/primary|body_rr_body)/i.test(matchKey)) {
+        if (/(SK_Door_BR|DoorRR_Paint|door_rr_ok1\/Mesh18_CarPaint|etk800_door_RR\/primary|body_rr_body|Ext_Door_RR#Car_Paint)/i.test(matchKey)) {
           doorSkinMeshes.rr.push(obj);
         }
       }
@@ -3055,14 +3244,43 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       const boundsList = measureList.map((m) => ({ mesh: m, b: computeExactVertexBounds(m) }));
 
       // Pick the largest circular (|sy - sz| / max <= 9%) tire/rim mesh as the exact hub center reference!
+      // For chunked 65k-vertex wheel soups (VW Passat CC), compute the EXACT union of all tire chunks in this corner
+      // so the complete 360° tire circle defines the axle hub to 0.0001m accuracy (ZERO wobble!).
       let refBound = boundsList[0].b;
       let bestDiam = -1;
-      for (const { b } of boundsList) {
-        const diam = Math.max(b.sy, b.sz);
-        const roundness = diam > 1e-4 ? Math.abs(b.sy - b.sz) / diam : 1;
-        if (diam >= 0.34 && roundness <= 0.09 && diam > bestDiam) {
-          bestDiam = diam;
-          refBound = b;
+      if (car.id === 'vw-cc') {
+        const tireChunks = boundsList.filter(({ mesh }) => {
+          const mn = !Array.isArray(mesh.material) ? mesh.material?.name || '' : '';
+          return /^tire\.068$/i.test(mn);
+        });
+        const unionSrc = tireChunks.length > 0 ? tireChunks : boundsList;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const { b } of unionSrc) {
+          if (b.minX < minX) minX = b.minX;
+          if (b.maxX > maxX) maxX = b.maxX;
+          if (b.minY < minY) minY = b.minY;
+          if (b.maxY > maxY) maxY = b.maxY;
+          if (b.minZ < minZ) minZ = b.minZ;
+          if (b.maxZ > maxZ) maxZ = b.maxZ;
+        }
+        refBound = {
+          minX, maxX, minY, maxY, minZ, maxZ,
+          cx: (minX + maxX) * 0.5,
+          cy: (minY + maxY) * 0.5,
+          cz: (minZ + maxZ) * 0.5,
+          sx: maxX - minX,
+          sy: maxY - minY,
+          sz: maxZ - minZ,
+        };
+        bestDiam = Math.max(refBound.sy, refBound.sz);
+      } else {
+        for (const { b } of boundsList) {
+          const diam = Math.max(b.sy, b.sz);
+          const roundness = diam > 1e-4 ? Math.abs(b.sy - b.sz) / diam : 1;
+          if (diam >= 0.34 && roundness <= 0.09 && diam > bestDiam) {
+            bestDiam = diam;
+            refBound = b;
+          }
         }
       }
       if (bestDiam < 0) {
@@ -3111,6 +3329,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         const distYZ = Math.hypot(b.cy - hubY, b.cz - hubZ);
         const meshSpan = Math.max(b.sy, b.sz);
         if (
+          car.id !== 'vw-cc' &&
           rotatingMeshes.includes(mesh) &&
           boundsList.length > 1 &&
           distYZ > 0.055 &&
@@ -3235,7 +3454,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
 
     // 4b. Cockpit Steering Wheel Pivot (PCA-aligned steering column axis + interior detection across all 48 cars!)
     const STEERING_WHEEL_RE =
-      /(steer(ing)?[_-]?wheel|steeringwheel|cockpit_steering|lod_a_steering|anc_steeringwheel|steer_hr|direksiyon|steer_embossed|batvolan|geo_steer|steerleather|m8f92_steer|etk800_steer|volan|swheel|steer_rim)/i;
+      /(steer(ing)?[_-]?wheel|steeringwheel|cockpit_steering|cockpit_-_sw|lod_a_steering|anc_steeringwheel|steer_hr|direksiyon|steer_embossed|batvolan|geo_steer|steerleather|m8f92_steer|etk800_steer|volan|swheel|steer_rim)/i;
     const STEERING_EXCLUDE_RE = /(steeringbox|steering_rack|bone_wheel)/i;
     const INTERIOR_DETECT_RE =
       /(interior|cockpit|dash|cabin|seat|koltuk|torpido|gauge|speedo|tacho|cluster|dial|instrument)/i;
@@ -3338,7 +3557,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         const isGaugeObj =
           mats.some((m) => m && gaugeMatSet.has(m)) ||
-          /gauge_emissive|digital_gauge|gauge_needle|interior_dials/i.test(obj.name);
+          /gauge_emissive|digital_gauge|gauge_needle|interior_dials|ip_screen_1/i.test(obj.name);
         if (!isGaugeObj) return;
         tmpBox.setFromObject(obj);
         if (tmpBox.isEmpty()) return;

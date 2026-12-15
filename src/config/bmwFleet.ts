@@ -43,6 +43,8 @@ export type BmwCarId =
   | 'tofas-sahin'
   | 'vw-t5'
   | 'vw-golf7'
+  | 'vw-arteon'
+  | 'vw-cc'
   | 'clio-13tce'
   | 'lambo-svj'
   | 'ferrari-488'
@@ -1572,6 +1574,68 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     defaultDrlHex: '#eef6ff',
   },
   {
+    id: 'vw-arteon',
+    seriesGroup: 'tr_icons',
+    chassisCode: '3H',
+    shortLabel: 'Arteon 2.0 BiTDI',
+    fullName: 'Volkswagen Arteon 2.0 BiTDI 4MOTION',
+    year: 2022,
+    bodyStyle: 'sedan',
+    engineCode: 'CUAA 2.0 BiTDI',
+    engineLabel: '2.0L BiTDI 4x4 Dizel I4',
+    engineLayout: 'i4_t',
+    horsepower: 240,
+    redlineRpm: 5000,
+    lengthMeters: 4.86,
+    proportions: { scaleX: 1.0, scaleY: 0.93, scaleZ: 1.0 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'dual_oval',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.02,
+    modelCandidates: [{ url: './models/vw_arteon_2022.glb', name: 'vw_arteon_2022.glb' }],
+    paints: makePalette(
+      { oemName: 'Deep Black Pearl', hex: '#0d1016' },
+      { name: 'Kırmızı', oemName: 'Kings Red Metallic', hex: '#b8181d' },
+      { name: 'Mavi', oemName: 'Lapiz Blue Metallic', hex: '#1544a4' },
+      { oemName: 'Oryx White Pearl', hex: '#eff3f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
+    id: 'vw-cc',
+    seriesGroup: 'tr_icons',
+    chassisCode: '357',
+    shortLabel: 'Passat CC 2.0 TDI',
+    fullName: 'Volkswagen Passat CC 2.0 TDI',
+    year: 2010,
+    bodyStyle: 'sedan',
+    engineCode: 'CBBB 2.0 TDI',
+    engineLabel: '2.0L TDI 170 HP Dizel I4',
+    engineLayout: 'i4_t',
+    horsepower: 170,
+    redlineRpm: 5000,
+    lengthMeters: 4.8,
+    proportions: { scaleX: 0.99, scaleY: 0.94, scaleZ: 0.99 },
+    headlightStyle: 'l_drl',
+    grilleStyle: 'modern_wide',
+    rearWingStyle: 'lip',
+    exhaustStyle: 'twin_left',
+    hoodPowerdome: false,
+    carbonRoof: false,
+    fenderFlareBoost: 0.02,
+    modelCandidates: [{ url: './models/vw_passat_cc.glb', name: 'vw_passat_cc.glb' }],
+    paints: makePalette(
+      { oemName: 'Deep Black Pearl', hex: '#0d1016' },
+      { name: 'Kırmızı', oemName: 'Tornado Red', hex: '#a8151d' },
+      { name: 'Lacivert', oemName: 'Night Blue Metallic', hex: '#142e5c' },
+      { oemName: 'Candy White', hex: '#f0f4f8' },
+    ),
+    defaultDrlHex: '#eef6ff',
+  },
+  {
     id: 'clio-13tce',
     seriesGroup: 'tr_icons',
     chassisCode: 'CLIO 5',
@@ -1767,7 +1831,7 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
 
 export function getCarBrand(car: BmwCarSpec): BrandId {
   if (car.id === 'tofas-sahin') return 'tofas';
-  if (car.id === 'vw-t5' || car.id === 'vw-golf7') return 'vw';
+  if (car.id.startsWith('vw-')) return 'vw';
   if (car.id === 'clio-13tce') return 'renault';
   if (car.id === 'lambo-svj') return 'lambo';
   if (car.id === 'ferrari-488' || car.id === 'ferrari-f40') return 'ferrari';

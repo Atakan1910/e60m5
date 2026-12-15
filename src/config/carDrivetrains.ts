@@ -285,6 +285,20 @@ export const CAR_DRIVETRAINS: Record<BmwCarId, CarDrivetrainSpec> = {
     topSpeedKmh: 250,
     zeroToHundredSec: 6.4,
   },
+  'vw-arteon': {
+    // 2022 VW Arteon 2.0 BiTDI 4MOTION R-Line (240 HP / 500 Nm 4x4): DQ500 7-speed wet DSG, 245 km/h Vmax, 0-100 in 6.5s
+    transmissionLabel: '7-İleri DSG · 4x4',
+    gearTopSpeeds: [50, 86, 124, 164, 202, 236, 254],
+    topSpeedKmh: 245,
+    zeroToHundredSec: 6.5,
+  },
+  'vw-cc': {
+    // 2010 VW Passat CC 2.0 TDI 170 HP (CBBB 350 Nm): DQ250 6-speed wet DSG, 224 km/h Vmax, 0-100 in 8.6s
+    transmissionLabel: '6-İleri DSG',
+    gearTopSpeeds: [46, 80, 116, 154, 192, 232],
+    topSpeedKmh: 224,
+    zeroToHundredSec: 8.6,
+  },
   'clio-13tce': {
     // 2020 Renault Clio V 1.3 TCe 130 Touch: Getrag 7DCT300 7-speed wet EDC, 240 Nm, 200 km/h, 0-100 in 9.0s
     transmissionLabel: '7-İleri EDC',

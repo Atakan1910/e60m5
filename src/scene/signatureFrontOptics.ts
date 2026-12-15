@@ -32,6 +32,7 @@ const SIGNATURE_DRL_CARS = new Set<BmwCarId>([
   'g63-amg',
   'f82-m4',
   'g82-m4',
+  'vw-cc',
 ]);
 
 export function needsSignatureFrontOptics(carId: BmwCarId): boolean {
@@ -262,6 +263,21 @@ export function buildSignatureFrontOptics(
       sig.position.set(side * 0.1, -0.01, -0.008);
       lampGroup.add(sig);
       signalPartsAdded++;
+    } else if (carId === 'vw-cc') {
+      // Iconic VW Passat CC Bi-Xenon Projector Halo + Sweeping Lower Chrome-Bezel DRL Strip!
+      const projGeo = new THREE.TorusGeometry(0.036, 0.0055, 12, 32);
+      geometries.push(projGeo);
+      const outerProj = new THREE.Mesh(projGeo, angelMat);
+      outerProj.position.set(side * 0.042, 0.004, 0.004);
+      const innerProj = new THREE.Mesh(projGeo, angelMat);
+      innerProj.position.set(-side * 0.056, -0.002, 0.01);
+      const drlPts = [
+        new THREE.Vector3(-side * 0.11, -0.036, 0.014),
+        new THREE.Vector3(-side * 0.01, -0.038, 0.008),
+        new THREE.Vector3(side * 0.095, -0.022, -0.008),
+      ];
+      lampGroup.add(outerProj, innerProj, new THREE.Mesh(makeTube(drlPts, 0.0068), angelMat));
+      angelPartsAdded += 3;
     } else if (carId === 'gtr-r35') {
       // Iconic Nissan GT-R R35 Nismo Jagged "Lightning Bolt" LED DRL Signature!
       const boltPts = [
