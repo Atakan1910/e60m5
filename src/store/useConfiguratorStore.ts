@@ -203,7 +203,6 @@ export interface ConfiguratorState {
   crashed: boolean;
   crashInfo: CrashInfo | null;
   highwayResetNonce: number;
-  exhaustFlamesOn: boolean;
   showGaugeCluster: boolean;
   photoMode: boolean;
 
@@ -289,7 +288,6 @@ export interface ConfiguratorState {
   setDrivingMode: (mode: DrivingMode) => void;
   triggerCrash: (info: CrashInfo) => void;
   restartHighway: () => void;
-  toggleExhaustFlames: () => void;
   toggleGaugeCluster: () => void;
   setGlbModel: (url: string | null, name: string | null) => void;
   setGlbReport: (report: GlbRigReport | null) => void;
@@ -340,7 +338,6 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   crashed: false,
   crashInfo: null,
   highwayResetNonce: 0,
-  exhaustFlamesOn: true,
   showGaugeCluster: true,
   photoMode: false,
 
@@ -713,7 +710,6 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
         highwayResetNonce: s.highwayResetNonce + 1,
       };
     }),
-  toggleExhaustFlames: () => set((s) => ({ exhaustFlamesOn: !s.exhaustFlamesOn })),
   toggleGaugeCluster: () => set((s) => ({ showGaugeCluster: !s.showGaugeCluster })),
   setGlbModel: (glbUrl, glbName) => set({ glbUrl, glbName, glbError: null }),
   setGlbReport: (glbReport) => set({ glbReport }),

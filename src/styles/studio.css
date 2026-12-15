@@ -534,27 +534,6 @@
   box-shadow: 0 0 12px rgba(230, 28, 40, 0.28);
 }
 
-.flame-pop-btn {
-  padding: 4px 9px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 118, 28, 0.72);
-  background: rgba(255, 92, 18, 0.2);
-  color: #ffbd80;
-  font-size: 0.69rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  transition: background 0.14s ease, transform 0.1s ease, color 0.14s ease;
-}
-
-.flame-pop-btn:hover {
-  background: rgba(255, 92, 18, 0.38);
-  color: #ffffff;
-}
-
-.flame-pop-btn:active {
-  transform: scale(0.95);
-}
-
 /* Brand-Authentic Live Telemetry Gauge Dock (Bottom-Left — pure frameless circular dial only!) */
 .brand-gauge-dock {
   position: fixed;

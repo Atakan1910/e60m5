@@ -856,7 +856,6 @@ export function StudioOverlay() {
   const crashed = useConfiguratorStore((s) => s.crashed);
   const crashInfo = useConfiguratorStore((s) => s.crashInfo);
   const bestMakasScore = useConfiguratorStore((s) => s.bestMakasScore);
-  const exhaustFlamesOn = useConfiguratorStore((s) => s.exhaustFlamesOn);
   const showGaugeCluster = useConfiguratorStore((s) => s.showGaugeCluster);
   const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
   const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
@@ -894,7 +893,6 @@ export function StudioOverlay() {
   const setWeatherMode = useConfiguratorStore((s) => s.setWeatherMode);
   const setDrivingMode = useConfiguratorStore((s) => s.setDrivingMode);
   const restartHighway = useConfiguratorStore((s) => s.restartHighway);
-  const toggleExhaustFlames = useConfiguratorStore((s) => s.toggleExhaustFlames);
   const toggleGaugeCluster = useConfiguratorStore((s) => s.toggleGaugeCluster);
   const toggleHood = useConfiguratorStore((s) => s.toggleHood);
   const toggleTrunk = useConfiguratorStore((s) => s.toggleTrunk);
@@ -1241,26 +1239,6 @@ export function StudioOverlay() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-  };
-
-  const handleExhaustPopBurst = () => {
-    if (!exhaustFlamesOn) {
-      toggleExhaustFlames();
-    }
-    if (!engineRunning) {
-      v10Audio.setVolume(volume);
-      v10Audio.start();
-      setEngineRunning(true);
-    }
-    v10Audio.triggerBackfire(varexOpen ? 1.35 : 1.0);
-    setRevving(true);
-    window.setTimeout(() => {
-      setRevving(false);
-      v10Audio.triggerBackfire(varexOpen ? 1.3 : 0.95);
-      if (tunedPerf.hasTurboBov) {
-        v10Audio.triggerTurboFlutter(tuningStage === 'stage3' ? 1.3 : 1.0);
-      }
-    }, 340);
   };
 
   const venueLabel =
@@ -1611,37 +1589,14 @@ export function StudioOverlay() {
                     </button>
                   </div>
 
-                  {/* Col 2: EGZOZ, ALEV & HIZLI AKSİYON */}
+                  {/* Col 2: HIZLI SÜRÜŞ AKSİYONLARI */}
                   <div className="mod-deck-col">
                     <div className="section-header">
                       <span className="section-title">
-                        <Flame size={12} style={{ verticalAlign: 'middle', marginRight: 5, color: '#ff6a1a' }} />
-                        EGZOZ &amp; ALEV SİSTEMİ
+                        <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                        HIZLI AKSİYONLAR
                       </span>
-                      <span className="section-meta">{exhaustFlamesOn ? 'Alev Aktif' : 'Kapalı'}</span>
-                    </div>
-                    <div className="toggle-row compact-toggle-row">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <Flame size={12} color="#ff6a1a" /> Alev Egzozu (Backfire)
-                      </span>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="flame-pop-btn"
-                          onClick={handleExhaustPopBurst}
-                        >
-                          Patlat
-                        </button>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={exhaustFlamesOn}
-                          className={`toggle-switch ${exhaustFlamesOn ? 'on' : ''}`}
-                          onClick={toggleExhaustFlames}
-                        >
-                          <span className="toggle-thumb" />
-                        </button>
-                      </div>
+                      <span className="section-meta">{varexOpen ? 'VAREX Açık' : 'Hazır'}</span>
                     </div>
                     <div className="chip-grid-2">
                       <button
@@ -1928,29 +1883,6 @@ export function StudioOverlay() {
                         <span>Sağ</span>
                         <ArrowRight size={13} />
                       </button>
-                    </div>
-                    <div className="toggle-row compact-toggle-row">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <Flame size={12} color="#ff6a1a" /> Alev Egzozu
-                      </span>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="flame-pop-btn"
-                          onClick={handleExhaustPopBurst}
-                        >
-                          Patlat
-                        </button>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={exhaustFlamesOn}
-                          className={`toggle-switch ${exhaustFlamesOn ? 'on' : ''}`}
-                          onClick={toggleExhaustFlames}
-                        >
-                          <span className="toggle-thumb" />
-                        </button>
-                      </div>
                     </div>
                   </div>
                 </div>

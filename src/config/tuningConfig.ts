@@ -40,7 +40,7 @@ export const TUNING_STAGES: readonly TuningStageMeta[] = [
     id: 'stage3',
     label: 'Stage 3',
     shortLabel: 'STG 3',
-    description: 'Big Turbo / Built Motor · Maksimum basınç, mavi alev & BOV',
+    description: 'Big Turbo / Built Motor · Maksimum basınç & BOV',
     popMultiplier: 2.35,
   },
 ];

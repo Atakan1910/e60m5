@@ -15,7 +15,6 @@ import { ProceduralBmwModel } from './ProceduralBmwModel';
 import { GlbE60Model } from './GlbE60Model';
 import { StudioVenues } from './components/StudioVenues';
 import { WeatherEffects3D } from './components/WeatherEffects3D';
-import { ExhaustFlames3D } from './components/ExhaustFlames3D';
 
 const CANVAS_CAMERA_CONFIG = {
   position: [5.05, 1.68, 6.25] as [number, number, number],
@@ -440,7 +439,6 @@ function VehicleLightRig() {
 
   return (
     <group ref={rootRef}>
-      <ExhaustFlames3D car={car} />
       <pointLight
         ref={brakeLightRef}
         position={[0, 0.42, -(car.lengthMeters * 0.5) - 0.85]}
