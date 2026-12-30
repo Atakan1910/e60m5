@@ -1,56 +1,41 @@
-# E60 M5 / STUDIO — 3D WebGL Konfigüratör
+# E60 M5 / Multi-Brand 3D WebGL Studio & Highway Simulator
 
-React Three Fiber, Three.js, Post-Processing Bloom ve Web Audio API ile geliştirilmiş etkileşimli **2009 BMW M5 E60 LCI** 3D stüdyo konfigüratörü.
+React Three Fiber, Three.js, Post-Processing Bloom, Zustand ve Web Audio API ile geliştirilmiş etkileşimli **3D araç stüdyosu, konfigüratör ve 3 şeritli otoyol sürüş simülatörü**.
 
-**Canlı Demo:** https://atakan1910.github.io/e60m5/
-
----
-
-## Özellikler
-
-- **Gerçek 2009 BMW M5 E60 LCI 3D Modeli & CAD Optik Ayrıştırma:**
-  - Modelin kendi içindeki gerçek 4 halkalı **E60 LCI Angel Eyes korona halkaları** (6 hazır renk + sınırsız özel renk seçici) ve **turuncu LED far kaşı (eyebrow)** doğrudan aydınlatılır.
-  - **Gerçek E60 LCI Sinyal & Dörtlü Flaşör:** Ön far dış köşe katmanlı LED sinyaller, ön çamurluk M5 yan solungaç sinyalleri ve arka stop 2 sıralı LCI LED sinyalleri (Sol / Sağ / Dörtlü bağımsız).
-  - **Kısa Xenon Farlar:** Projektör mercekleri ve gerçek spot aydınlatma.
-- **4 İkonik Clearcoat Metalik Renk:**
-  - **Siyah** (*Black Sapphire Metallic*)
-  - **Bordo** (*Barbera Red Metallic*)
-  - **Lacivert** (*Monaco Blue Metallic*)
-  - **Beyaz** (*Alpine White*)
-- **Açılabilir Parçalar:** Menteşe eksenli yumuşak animasyonla açılan **Kaput** (altında S85 5.0L V10 motor bölmesi) ve **Bagaj**.
-- **3 Jant Kaplaması:** Style 166 (Parlak Gümüş), Style 167 (Füme Metalik), M Forged (Mat Siyah).
-- **S85 5.0L V10 Motor Sesi (Web Audio API):** Marş, rölanti ve `Gaz Ver` / `Space` ile 8.250 RPM'e kadar devirlenen gerçek zamanlı V10 armonik sentezi + özel `.mp3`/`.wav` V10 kaydı yükleme desteği.
-- **Gece Garajı & Gündüz Stüdyo Ortamı:** Islak yansımalı zemin, prosedürel HDRI ışıklandırma, 5 kamera açısı ve Showroom Turu.
-- **Sürükle-Bırak Desteği:** Farklı `.glb` 3D modelleri veya `.mp3`/`.wav` egzoz ses kayıtları doğrudan sahneye sürüklenip bırakılabilir.
+**Canlı Demo:** [https://atakan1910.github.io/e60m5/](https://atakan1910.github.io/e60m5/)
 
 ---
+
+## Öne Çıkan Özellikler
+
+- **48 Araçlık Çok Markalı 3D Filo:** BMW M serisi (E30–G80 M3, E39–F90 M5), Mercedes-AMG, Audi RS, Porsche 911, VW (Arteon BiTDI, Passat CC) ve JDM ikonları; her araç için özgün aktarma/Vmax parametreleri (`carDrivetrains.ts`) ve marka göstergeleri (`BrandGaugeCluster.tsx`).
+- **3 Şeritli Otoyol AI Trafiği & Sürüş Fiziği:** Eğri tabanlı otoyol matematiği (`highwayCurveMath.ts`), yol tutuş/fren fiziği (`highwayHandlingMath.ts`), AI trafik yoğunluğu (`highwayTrafficMath.ts`), Türkiye KGM tabelaları ve çarpışma/yeniden başlatma akışı.
+- **Stage 1–3 Tuning & E60 LCI Optik Ayrıştırma:** 4 halkalı E60 LCI Angel Eyes (8 RGBW efekti), LED sinyaller, açılabilir kaput/bagaj, 5 farklı stüdyo mekanı, hava durumu efektleri ve kokpit içi gösterge paneli (`CockpitClusterCanvas.ts`).
+- **Gerçek Zamanlı V10 Motor Sesi (Web Audio API):** Marş, rölanti ve 8.250 RPM'e kadar devirlenen S85B50 V10 armonik sentezi (`v10EngineAudio.ts`) + özel `.mp3`/`.wav` ses dosyası yükleme desteği.
+- **3D Performans Optimizasyonu:** En ağır 13 GLB modelinde WebP (1024px) doku sıkıştırma, `KHR_mesh_quantization`, mesh birleştirme (`meshBatcher.ts`) ve kaynak önbellekleme (`carResourceCache.ts`).
 
 ## Teknoloji Yığını
 
-- **Frontend:** React 19, TypeScript (strict), Vite 6
-- **3D & Post-Processing:** Three.js, React Three Fiber, Drei, `@react-three/postprocessing` (Bloom)
-- **State & Audio:** Zustand, Native Web Audio API
-- **Test & CI/CD:** Vitest, ESLint, GitHub Actions → GitHub Pages
+- **React 19**, **TypeScript 5.8**, **Vite 6**
+- **Three.js**, **React Three Fiber**, **Drei**, **Postprocessing**
+- **Zustand** (Durum yönetimi)
+- **Web Audio API** (Gerçek zamanlı ses sentezi)
+- **Vitest** (14 birim test dosyası) & **ESLint**
 
-## Yerel Kurulum
+## Kurulum ve Doğrulama
+
+> **Not:** Repo yüksek detaylı 3D `.glb` modelleri içerdiğinden ilk klonlama boyutu yüksektir; hızlı klonlama için `--depth 1` önerilir.
 
 ```bash
+git clone --depth 1 https://github.com/Atakan1910/e60m5.git
+cd e60m5
 npm install
 npm run dev
 ```
 
-## Doğrulama Komutları
-
 ```bash
 npm run typecheck
 npm run lint
-npm run test
+npm test
 npm run build
 ```
-
----
-
-## Krediler & Not
-
-- **3D Model:** *2009 BMW M5 E60* — [OUTPISTON (Sketchfab)](https://sketchfab.com/3d-models/2009-bmw-m5-e60-cf06f6e9cdd74b1687e313c12ef8b529)
-- Bu proje ticari olmayan bir portföy / fan çalışmasıdır; BMW AG ile resmi bir bağlantısı yoktur.
