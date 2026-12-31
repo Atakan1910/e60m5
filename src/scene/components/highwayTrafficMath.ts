@@ -1,4 +1,5 @@
 export type TrafficVehicleKind = 'sedan' | 'coupe' | 'suv' | 'taxi' | 'van' | 'truck';
+export type TrafficRoadMode = 'highway' | 'topspeed' | 'mountain';
 
 export interface TrafficArchetype {
   kind: TrafficVehicleKind;
@@ -18,6 +19,15 @@ export interface TrafficArchetype {
 
 /** Exact 3-lane highway centers (Left +X, Center 0, Right -X) matching buildHighwayRoadTexture() */
 export const HIGHWAY_LANE_XS = [4.6, 0, -4.6] as const;
+
+/** Exact 2-lane alpine mountain pass centers (Left +2.15m, Right -2.15m) matching MountainTrailVenue */
+export const MOUNTAIN_LANE_XS = [2.15, -2.15] as const;
+
+/** Curvature magnitude threshold above which traffic MUST NOT spawn (no blind-corner pop-ins!) */
+export const BLIND_CURVE_SPAWN_THRESHOLD = 0.0072;
+
+/** Minimum forward clearance (m) ahead of player when spawning new traffic */
+export const MIN_AHEAD_SPAWN_Z = 104;
 
 export const TRAFFIC_ARCHETYPES: readonly TrafficArchetype[] = [
   {
@@ -164,23 +174,80 @@ export interface TrafficCarState {
   targetLaneIndex: number;
   x: number;
   z: number;
+  /** Desired free-flow cruise speed in km/h */
+  cruiseSpeedKmh: number;
+  /** Current live speed in km/h (adapts smoothly to lead vehicles & sharp corners!) */
   speedKmh: number;
+  /** True when actively braking behind a slower lead car or for a sharp mountain corner */
+  braking: boolean;
   wheelAngle: number;
   nearMissAwarded: boolean;
 }
 
-export function getPlayerLaneIndex(playerX: number): number {
+export interface FairRespawnOptions {
+  mode?: TrafficRoadMode;
+  /** Optional sampler returning road curvature (rad/m) at relative arc offset `relS` */
+  sampleCurvature?: (relS: number) => number;
+  /** Optional predicate returning true if a spawn slot lies inside a restricted zone (e.g. Finish Plaza) */
+  isRestrictedRelS?: (relS: number) => boolean;
+}
+
+export interface TrafficStepOptions {
+  mode?: TrafficRoadMode;
+  sampleCurvature?: (relS: number) => number;
+  isRestrictedRelS?: (relS: number) => boolean;
+}
+
+export function getLaneXsForMode(mode: TrafficRoadMode = 'highway'): readonly number[] {
+  return mode === 'mountain' ? MOUNTAIN_LANE_XS : HIGHWAY_LANE_XS;
+}
+
+export function getPlayerLaneIndex(
+  playerX: number,
+  mode: TrafficRoadMode = 'highway',
+): number {
+  if (mode === 'mountain') {
+    return playerX >= 0 ? 0 : 1; // 0 = Left (+2.15), 1 = Right (-2.15)
+  }
   if (playerX > 2.2) return 0; // Left (+4.6)
   if (playerX < -2.2) return 2; // Right (-4.6)
   return 1; // Center (0)
 }
 
 /**
- * Generates an initial, fair traffic layout cleanly ahead of the player (+36m .. +196m)
+ * Generates an initial, fair traffic layout cleanly ahead of the player
  * with guaranteed open weaving gaps and zero unfair instant rear-end collisions.
  */
-export function createInitialTrafficPool(): TrafficCarState[] {
+export function createInitialTrafficPool(mode: TrafficRoadMode = 'highway'): TrafficCarState[] {
   const pool: TrafficCarState[] = [];
+
+  if (mode === 'mountain') {
+    // 5 well-spaced scenic mountain pass cruisers on the 2-lane road (far ahead, clear start gate!)
+    const mtArchetypes = [2, 5, 0, 3, 7] as const;
+    const mtLanes = [1, 0, 1, 0, 1] as const; // alternate right (-2.15) and left (+2.15) lanes with huge gaps
+    const mtBaseZ = [58, 102, 138, 174, 206] as const;
+    const mtSpeeds = [58, 50, 66, 62, 56] as const;
+
+    for (let i = 0; i < mtArchetypes.length; i++) {
+      const archIdx = mtArchetypes[i];
+      const laneIndex = mtLanes[i];
+      pool.push({
+        id: i,
+        archetypeIndex: archIdx,
+        laneIndex,
+        targetLaneIndex: laneIndex,
+        x: MOUNTAIN_LANE_XS[laneIndex],
+        z: mtBaseZ[i],
+        cruiseSpeedKmh: mtSpeeds[i],
+        speedKmh: mtSpeeds[i],
+        braking: false,
+        wheelAngle: 0,
+        nearMissAwarded: false,
+      });
+    }
+    return pool;
+  }
+
   const laneOrder = [0, 2, 1, 0, 2, 1, 2, 0, 1];
   // Closest cars sit visibly in Left/Right lanes (+16m, +26m) while center lane stays clear up to +44m!
   const baseZ = [16, 26, 44, 62, 82, 102, 122, 144, 168];
@@ -199,7 +266,9 @@ export function createInitialTrafficPool(): TrafficCarState[] {
       targetLaneIndex: laneIndex,
       x: HIGHWAY_LANE_XS[laneIndex],
       z: baseZ[i],
+      cruiseSpeedKmh: midSpeed,
       speedKmh: midSpeed,
+      braking: false,
       wheelAngle: 0,
       nearMissAwarded: false,
     });
@@ -209,60 +278,111 @@ export function createInitialTrafficPool(): TrafficCarState[] {
 
 /**
  * Picks a fair lane & Z spawn slot that:
- * 1. Never spawns faster overtaking traffic directly behind the player's occupied lane (no unfair rear-end!).
- * 2. Keeps generous longitudinal spacing (>= 26m in same lane) and never creates an impassable 3-lane wall.
+ * 1. NEVER spawns directly on top of the player (strict >= 104m ahead or <= -46m behind).
+ * 2. NEVER spawns faster overtaking traffic directly behind the player's occupied lane.
+ * 3. NEVER spawns inside a blind sharp curve (|curvature| >= BLIND_CURVE_SPAWN_THRESHOLD).
+ * 4. Keeps generous same-lane spacing (>= 32m) and never forms an impassable wall across all lanes.
  */
+const MOUNTAIN_ALLOWED_LANES: readonly number[] = [0, 1];
+const _respawnCandidatesScratch: number[] = [];
+const _respawnResultScratch = { laneIndex: 0, z: 0, speedKmh: 0 };
+
 export function pickFairRespawn(
   car: TrafficCarState,
   pool: readonly TrafficCarState[],
   spawnAhead: boolean,
   playerX: number,
   rng: () => number = Math.random,
+  options?: FairRespawnOptions,
 ): { laneIndex: number; z: number; speedKmh: number } {
+  const mode = options?.mode ?? 'highway';
+  const laneXs = getLaneXsForMode(mode);
   const arch = TRAFFIC_ARCHETYPES[car.archetypeIndex];
-  const playerLane = getPlayerLaneIndex(playerX);
+  const playerLane = getPlayerLaneIndex(playerX, mode);
 
-  const candidates = arch.allowedLanes.filter((l) => {
+  const allowedForMode =
+    mode === 'mountain'
+      ? MOUNTAIN_ALLOWED_LANES
+      : arch.allowedLanes;
+
+  _respawnCandidatesScratch.length = 0;
+  for (let i = 0; i < allowedForMode.length; i++) {
+    const l = allowedForMode[i];
     // When faster traffic enters from behind while player cruises slowly, NEVER enter player's own lane!
-    if (!spawnAhead && l === playerLane) return false;
-    return true;
-  });
-  const usableLanes = candidates.length > 0 ? candidates : [playerLane === 0 ? 2 : 0];
-  const laneIndex = usableLanes[Math.floor(rng() * usableLanes.length)];
+    if (!spawnAhead && l === playerLane) continue;
+    _respawnCandidatesScratch.push(l);
+  }
+  const laneIndex =
+    _respawnCandidatesScratch.length > 0
+      ? _respawnCandidatesScratch[Math.floor(rng() * _respawnCandidatesScratch.length)]
+      : playerLane === 0
+        ? laneXs.length - 1
+        : 0;
 
-  let z = spawnAhead ? 128 + rng() * 72 : -44 - rng() * 26;
+  let z = spawnAhead ? MIN_AHEAD_SPAWN_Z + 18 + rng() * 68 : -48 - rng() * 24;
+  const maxBlockedLanes = Math.max(1, laneXs.length - 1);
 
-  // Enforce safe same-lane longitudinal clearance & prevent 3-lane wall formations
-  for (let attempt = 0; attempt < 8; attempt++) {
+  // Enforce blind-curve avoidance, safe same-lane clearance, and open weaving gap
+  for (let attempt = 0; attempt < 16; attempt++) {
     let blockedSameLane = false;
-    const occupiedNearZ = new Set<number>();
-    for (const other of pool) {
+    let occupiedLaneMask = 0;
+    let occupiedCount = 0;
+
+    for (let i = 0; i < pool.length; i++) {
+      const other = pool[i];
       if (other.id === car.id) continue;
-      if (other.laneIndex === laneIndex && Math.abs(other.z - z) < 28) {
+      if (other.laneIndex === laneIndex && Math.abs(other.z - z) < 32) {
         blockedSameLane = true;
       }
-      if (Math.abs(other.z - z) < 15) {
-        occupiedNearZ.add(other.laneIndex);
+      if (Math.abs(other.z - z) < 18) {
+        const bit = 1 << other.laneIndex;
+        if ((occupiedLaneMask & bit) === 0) {
+          occupiedLaneMask |= bit;
+          occupiedCount++;
+        }
       }
     }
-    if (!blockedSameLane && occupiedNearZ.size < 2) {
+
+    const inBlindCurve =
+      options?.sampleCurvature !== undefined &&
+      Math.abs(options.sampleCurvature(z)) >= BLIND_CURVE_SPAWN_THRESHOLD;
+    const inRestricted =
+      options?.isRestrictedRelS !== undefined && options.isRestrictedRelS(z);
+    const tooCloseToPlayer = z > -44 && z < MIN_AHEAD_SPAWN_Z;
+
+    if (
+      !blockedSameLane &&
+      occupiedCount < maxBlockedLanes &&
+      !inBlindCurve &&
+      !inRestricted &&
+      !tooCloseToPlayer
+    ) {
       break;
     }
-    z += spawnAhead ? 24 : -18;
+    z += spawnAhead ? 16 : -16;
   }
 
-  const speedKmh = Math.round(
-    arch.minSpeedKmh + rng() * (arch.maxSpeedKmh - arch.minSpeedKmh),
-  );
-  return { laneIndex, z, speedKmh };
+  const rawSpeed =
+    mode === 'mountain'
+      ? 48 + rng() * 24
+      : arch.minSpeedKmh + rng() * (arch.maxSpeedKmh - arch.minSpeedKmh);
+  const speedKmh = Math.round(rawSpeed);
+  _respawnResultScratch.laneIndex = laneIndex;
+  _respawnResultScratch.z = z;
+  _respawnResultScratch.speedKmh = speedKmh;
+  return _respawnResultScratch;
 }
 
 /**
  * Selektör (High-Beam Flash): prompts the closest traffic car ahead in the player's lane
  * to politely yield into an open adjacent lane if safe clearance exists!
  */
-export function yieldTrafficAhead(pool: TrafficCarState[], playerX: number): number {
-  const playerLane = getPlayerLaneIndex(playerX);
+export function yieldTrafficAhead(
+  pool: TrafficCarState[],
+  playerX: number,
+  mode: TrafficRoadMode = 'highway',
+): number {
+  const playerLane = getPlayerLaneIndex(playerX, mode);
   let targetCar: TrafficCarState | null = null;
   let minZ = Infinity;
 
@@ -274,16 +394,21 @@ export function yieldTrafficAhead(pool: TrafficCarState[], playerX: number): num
   }
   if (!targetCar) return 0;
 
-  // Prefer moving right (towards slower lane: +1 index) first, else left (-1)
   const candidateLanes =
-    playerLane === 0 ? [1] : playerLane === 2 ? [1] : [2, 0];
+    mode === 'mountain'
+      ? [playerLane === 0 ? 1 : 0]
+      : playerLane === 0
+        ? [1]
+        : playerLane === 2
+          ? [1]
+          : [2, 0];
 
   for (const nextLane of candidateLanes) {
     const blocked = pool.some(
       (other) =>
         other.id !== targetCar.id &&
         (other.laneIndex === nextLane || other.targetLaneIndex === nextLane) &&
-        Math.abs(other.z - targetCar.z) < 16,
+        Math.abs(other.z - targetCar.z) < 18,
     );
     if (!blocked) {
       targetCar.targetLaneIndex = nextLane;
@@ -294,8 +419,12 @@ export function yieldTrafficAhead(pool: TrafficCarState[], playerX: number): num
 }
 
 /**
- * Steps all AI traffic relative to player speed, smoothly executes Selektör lane yields,
- * awards thrilling Makas near-miss passes, and enforces exact AABB collision detection.
+ * Steps all AI traffic relative to player speed with:
+ * - Accurate lane centering & smooth Selektör yields
+ * - Adaptive IDM-like slowdown behind slower lead vehicles (illuminating brake lights!)
+ * - Automatic speed modulation in sharp corners (realistic alpine driving)
+ * - Fair blind-curve & distance-checked respawning
+ * - Makas high-speed near-miss detection & exact AABB collision detection
  */
 export function stepHighwayTraffic(
   pool: TrafficCarState[],
@@ -305,15 +434,24 @@ export function stepHighwayTraffic(
   dt: number,
   rng: () => number = Math.random,
   onNearMiss?: (arch: TrafficArchetype, gapMeters: number) => void,
+  options?: TrafficStepOptions,
 ): TrafficArchetype | null {
   const safeDt = Math.min(Math.max(dt, 0), 0.05);
+  const mode = options?.mode ?? 'highway';
+  const laneXs = getLaneXsForMode(mode);
   const playerHalfW = 0.84;
   const playerHalfL = playerLengthMeters * 0.44;
+  const respawnOpts: FairRespawnOptions = {
+    mode,
+    sampleCurvature: options?.sampleCurvature,
+    isRestrictedRelS: options?.isRestrictedRelS,
+  };
 
-  // Prevent AI cars in the same lane from ghosting through each other
-  for (const car of pool) {
-    // Smooth Selektör lane-yield lateral steering
-    const targetX = HIGHWAY_LANE_XS[car.targetLaneIndex];
+  for (let i = 0; i < pool.length; i++) {
+    const car = pool[i];
+
+    // 1. Smooth lane centering / Selektör lane-yield steering
+    const targetX = laneXs[car.targetLaneIndex] ?? laneXs[0];
     const dxLane = targetX - car.x;
     if (Math.abs(dxLane) > 0.02) {
       const stepX = Math.sign(dxLane) * Math.min(Math.abs(dxLane), 3.6 * safeDt);
@@ -323,41 +461,89 @@ export function stepHighwayTraffic(
       }
     }
 
-    let effSpeed = car.speedKmh;
-    for (const ahead of pool) {
-      if (ahead.id === car.id || ahead.laneIndex !== car.laneIndex) continue;
-      const gap = ahead.z - car.z;
-      if (gap > 0 && gap < 16) {
-        effSpeed = Math.min(effSpeed, ahead.speedKmh);
+    // 2. Compute adaptive target speed: free-flow cruise -> corner speed limit -> slower lead vehicle headway!
+    let targetSpeed = car.cruiseSpeedKmh;
+    if (options?.sampleCurvature) {
+      const absK = Math.abs(options.sampleCurvature(car.z));
+      if (absK > 0.005) {
+        const cornerSafeKmh = Math.max(38, 108 - absK * 2800);
+        targetSpeed = Math.min(targetSpeed, cornerSafeKmh);
       }
     }
 
-    const relMps = (effSpeed - playerSpeedKmh) / 3.6;
-    car.z += relMps * safeDt;
-    car.wheelAngle += (effSpeed / 3.6 / 0.34) * safeDt;
+    let closestGap = Infinity;
+    let leadSpeed = targetSpeed;
+    for (let j = 0; j < pool.length; j++) {
+      if (j === i) continue;
+      const ahead = pool[j];
+      const sameLane =
+        ahead.laneIndex === car.laneIndex ||
+        ahead.targetLaneIndex === car.laneIndex ||
+        Math.abs(ahead.x - car.x) < 1.55;
+      if (!sameLane) continue;
+      const gap = ahead.z - car.z;
+      if (gap > 0 && gap < 38 && gap < closestGap) {
+        closestGap = gap;
+        leadSpeed = ahead.speedKmh;
+      }
+    }
 
-    // Recycle cars that pass far behind or pull far ahead out of fog
+    if (closestGap < 38) {
+      if (closestGap < 14) {
+        // Emergency safe buffer so AI never clips or ghost-passes a slower vehicle
+        targetSpeed = Math.min(targetSpeed, Math.max(24, leadSpeed - 8));
+      } else {
+        const blend = (closestGap - 14) / 24; // 0 close -> 1 far
+        const desiredFollow = leadSpeed + (targetSpeed - leadSpeed) * blend;
+        targetSpeed = Math.min(targetSpeed, desiredFollow);
+      }
+    }
+
+    // Smoothly accelerate or brake toward targetSpeed and flag brake lights when actively slowing
+    const speedDiff = targetSpeed - car.speedKmh;
+    if (speedDiff < -1.2) {
+      const decel = Math.min(-speedDiff, (closestGap < 18 ? 46 : 26) * safeDt);
+      car.speedKmh = Math.max(20, car.speedKmh - decel);
+      car.braking = true;
+    } else if (speedDiff > 0.6) {
+      const accel = Math.min(speedDiff, 14 * safeDt);
+      car.speedKmh += accel;
+      car.braking = false;
+    } else {
+      car.braking = false;
+    }
+
+    const relMps = (car.speedKmh - playerSpeedKmh) / 3.6;
+    car.z += relMps * safeDt;
+    car.wheelAngle += (car.speedKmh / 3.6 / 0.34) * safeDt;
+
+    // Recycle cars that fall far behind or pull beyond the horizon
     if (car.z < -62) {
-      const next = pickFairRespawn(car, pool, true, playerX, rng);
+      const next = pickFairRespawn(car, pool, true, playerX, rng, respawnOpts);
       car.laneIndex = next.laneIndex;
       car.targetLaneIndex = next.laneIndex;
-      car.x = HIGHWAY_LANE_XS[next.laneIndex];
+      car.x = laneXs[next.laneIndex] ?? 0;
       car.z = next.z;
+      car.cruiseSpeedKmh = next.speedKmh;
       car.speedKmh = next.speedKmh;
+      car.braking = false;
       car.nearMissAwarded = false;
-    } else if (car.z > 215) {
-      const next = pickFairRespawn(car, pool, false, playerX, rng);
+    } else if (car.z > 218) {
+      const next = pickFairRespawn(car, pool, false, playerX, rng, respawnOpts);
       car.laneIndex = next.laneIndex;
       car.targetLaneIndex = next.laneIndex;
-      car.x = HIGHWAY_LANE_XS[next.laneIndex];
+      car.x = laneXs[next.laneIndex] ?? 0;
       car.z = next.z;
+      car.cruiseSpeedKmh = next.speedKmh;
       car.speedKmh = next.speedKmh;
+      car.braking = false;
       car.nearMissAwarded = false;
     }
   }
 
   // Exact AABB collision detection against player vehicle centered at (playerX, z = 0)
-  for (const car of pool) {
+  for (let i = 0; i < pool.length; i++) {
+    const car = pool[i];
     const arch = TRAFFIC_ARCHETYPES[car.archetypeIndex];
     const halfW = arch.width * 0.46;
     const halfL = arch.length * 0.46;
@@ -368,7 +554,8 @@ export function stepHighwayTraffic(
 
   // Makas (High-Speed Near-Miss) detection when slicing cleanly past a traffic car at >= 85 km/h!
   if (onNearMiss && playerSpeedKmh >= 85) {
-    for (const car of pool) {
+    for (let i = 0; i < pool.length; i++) {
+      const car = pool[i];
       if (car.nearMissAwarded) continue;
       if (car.z <= 0.6 && car.z >= -4.8) {
         const arch = TRAFFIC_ARCHETYPES[car.archetypeIndex];

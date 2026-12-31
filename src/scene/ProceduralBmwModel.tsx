@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getCarById, getCarPaintById, type BmwCarSpec } from '../config/bmwFleet';
 import { getWheelById } from '../config/e60Config';
-import { useConfiguratorStore } from '../store/useConfiguratorStore';
+import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
 import { stepEngineRpm, v10Audio } from '../audio/v10EngineAudio';
 import { WheelAssembly } from './components/WheelAssembly';
 import { BmwEngineBay } from './components/BmwEngineBay';
@@ -256,7 +256,6 @@ export function ProceduralBmwModel() {
   const wheelRefs = useRef<Array<THREE.Group | null>>([null, null, null, null]);
 
   const rpmRef = useRef(0);
-  const rpmSyncTimer = useRef(0);
   const signalClockRef = useRef(0);
   const signalWasActiveRef = useRef(false);
 
@@ -327,9 +326,8 @@ export function ProceduralBmwModel() {
     paintMaterial.color.set(paint.hex);
     paintMaterial.metalness = paint.metalness;
     paintMaterial.roughness = paint.roughness;
-    paintMaterial.clearcoat = paint.clearcoat;
+    paintMaterial.clearcoat = Math.max(0.01, paint.clearcoat);
     paintMaterial.clearcoatRoughness = paint.clearcoatRoughness;
-    paintMaterial.needsUpdate = true;
   }, [paint, paintMaterial]);
 
   useEffect(() => {
@@ -408,17 +406,10 @@ export function ProceduralBmwModel() {
     const isRevving = useConfiguratorStore.getState().revving;
     const nextRpm = stepEngineRpm(rpmRef.current, engineRunning, isRevving, dt, car.redlineRpm);
     rpmRef.current = nextRpm;
+    liveDriveMotion.rpmLive = nextRpm;
+    liveDriveMotion.redlineLive = car.redlineRpm;
     if (engineRunning) {
       v10Audio.update(nextRpm, isRevving);
-    }
-
-    rpmSyncTimer.current += dt;
-    if (rpmSyncTimer.current >= 0.05) {
-      rpmSyncTimer.current = 0;
-      const storeRpm = useConfiguratorStore.getState().rpm;
-      if (Math.abs(storeRpm - nextRpm) > 12) {
-        useConfiguratorStore.getState().setRpm(nextRpm);
-      }
     }
 
     // Air Suspension Lowering + subtle V8/I6/V10 idle vibration
@@ -435,15 +426,17 @@ export function ProceduralBmwModel() {
       );
     }
 
-    // Realistic negative camber tuck on slammed settings
+    // Realistic negative camber tuck on slammed settings (zero-allocation for loop!)
     const dropFactor = Math.max(0, (-rideHeightMm - 25) / 55);
     const targetCamber = dropFactor * 0.055;
-    wheelRefs.current.forEach((w, idx) => {
-      if (!w) return;
+    const wheels = wheelRefs.current;
+    for (let idx = 0; idx < wheels.length; idx++) {
+      const w = wheels[idx];
+      if (!w) continue;
       const isLeft = idx === 0 || idx === 2;
       const targetZ = isLeft ? targetCamber : -targetCamber;
       w.rotation.z = THREE.MathUtils.lerp(w.rotation.z, targetZ, lerpSpeed);
-    });
+    }
 
     // Silent Turn Signals
     if (signalMode !== 'off') {

@@ -7,15 +7,22 @@ import { v10Audio } from '../../audio/v10EngineAudio';
 import { liveDriveMotion, useConfiguratorStore } from '../../store/useConfiguratorStore';
 import { batchRigidGroupByMaterial } from '../meshBatcher';
 import {
-  HIGHWAY_LANE_XS,
   TRAFFIC_ARCHETYPES,
   createInitialTrafficPool,
+  getLaneXsForMode,
   stepHighwayTraffic,
   yieldTrafficAhead,
   type TrafficArchetype,
   type TrafficCarState,
+  type TrafficRoadMode,
 } from './highwayTrafficMath';
 import { activeHighwayCourse, type RoadCurveSample } from './highwayCurveMath';
+import {
+  MOUNTAIN_FINISH_S,
+  activeMountainRoute,
+  isInsideMountainTunnel,
+} from './mountainRouteMath';
+import { activeTopSpeedCourse } from './topSpeedTrackMath';
 
 interface SharedTrafficGeos {
   box: THREE.BoxGeometry;
@@ -458,20 +465,30 @@ class TrafficGlbErrorBoundary extends Component<
   }
 }
 
-export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }: { active?: boolean }) {
+export const HighwayTraffic3D = memo(function HighwayTraffic3D({
+  active = true,
+  mode = 'highway',
+}: {
+  active?: boolean;
+  mode?: TrafficRoadMode;
+}) {
   const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
-  // Start at 0 hydrated GLBs so entering Otoyol renders crisp procedural traffic in <30ms with ZERO
+  const trafficEnabled = useConfiguratorStore((s) => s.trafficEnabled);
+  const effectiveActive = active && trafficEnabled;
+
+  // Start at 0 hydrated GLBs so entering Otoyol/Mountain renders crisp procedural traffic in <30ms with ZERO
   // first-frame GLB texture upload freeze, then smoothly upgrade to real GLBs 1 car at a time!
   const [hydratedSlots, setHydratedSlots] = useState(0);
+  const initialPool = useMemo(() => createInitialTrafficPool(mode), [mode]);
 
   useEffect(() => {
-    if (!active || hydratedSlots >= TRAFFIC_ARCHETYPES.length) return;
+    if (!effectiveActive) return;
     let intervalId = 0;
     const startDelay = window.setTimeout(() => {
       intervalId = window.setInterval(() => {
         startTransition(() => {
           setHydratedSlots((cur) => {
-            if (cur >= TRAFFIC_ARCHETYPES.length) {
+            if (cur >= initialPool.length) {
               window.clearInterval(intervalId);
               return cur;
             }
@@ -479,13 +496,14 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
           });
         });
       }, 320);
-    }, hydratedSlots === 0 ? 450 : 120);
+    }, 450);
     return () => {
       window.clearTimeout(startDelay);
       window.clearInterval(intervalId);
     };
-  }, [active, hydratedSlots]);
-  const poolRef = useRef<TrafficCarState[]>(createInitialTrafficPool());
+  }, [effectiveActive, initialPool.length]);
+
+  const poolRef = useRef<TrafficCarState[]>(initialPool);
   const carGroupRefs = useRef<(THREE.Group | null)[]>([]);
   const lastSelektorNonceRef = useRef(liveDriveMotion.selektorNonce);
   const comboDecayTimerRef = useRef(0);
@@ -498,9 +516,18 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
     bank: 0,
     grade: 0,
   });
-  const laneYawOffsetsRef = useRef<number[]>(TRAFFIC_ARCHETYPES.map(() => 0));
+  const curvScratchRef = useRef<RoadCurveSample>({
+    x: 0,
+    y: 0,
+    z: 0,
+    heading: 0,
+    curvature: 0,
+    bank: 0,
+    grade: 0,
+  });
+  const laneYawOffsetsRef = useRef<number[]>(initialPool.map(() => 0));
   const wheelMatrixRefs = useRef<(THREE.Mesh | null)[][]>(
-    TRAFFIC_ARCHETYPES.map(() => [null, null, null, null]),
+    initialPool.map(() => [null, null, null, null]),
   );
 
   const sharedGeos = useMemo<SharedTrafficGeos>(
@@ -570,17 +597,24 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
     };
   }, [sharedMats, sharedGeos]);
 
-  // Reset traffic cleanly ahead on Highway entry or "Yeniden Başlat"
+  // Reset traffic cleanly ahead on Highway/Mountain entry or "Yeniden Başlat"
   useEffect(() => {
-    const fresh = createInitialTrafficPool();
+    const fresh = createInitialTrafficPool(mode);
     poolRef.current = fresh;
-    activeHighwayCourse.buildFrame(liveDriveMotion.distanceMeters);
     const s = sampleScratchRef.current;
+    const baseS = liveDriveMotion.routeProgressMeters;
     for (let i = 0; i < fresh.length; i++) {
       laneYawOffsetsRef.current[i] = 0;
       const grp = carGroupRefs.current[i];
       if (grp) {
-        activeHighwayCourse.sampleAtRelS(fresh[i].z, s);
+        const carWorldS = baseS + fresh[i].z;
+        if (mode === 'mountain') {
+          activeMountainRoute.sampleAtWorldS(carWorldS, s);
+        } else if (mode === 'topspeed') {
+          activeTopSpeedCourse.sampleAtWorldS(carWorldS, s);
+        } else {
+          activeHighwayCourse.sampleAtWorldS(carWorldS, s);
+        }
         const cosH = Math.cos(s.heading);
         const sinH = Math.sin(s.heading);
         const cosB = Math.cos(s.bank);
@@ -594,27 +628,90 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
         grp.rotation.set(-s.grade, s.heading, s.bank);
       }
     }
-  }, [highwayResetNonce]);
+  }, [highwayResetNonce, mode]);
+
+  // Pre-allocated zero-GC closures & options object for 60 FPS useFrame traffic stepping!
+  const baseProgressSRef = useRef(0);
+  const trafficStepCtx = useMemo(() => {
+    const sampleCurvature = (relS: number): number => {
+      if (mode === 'mountain') {
+        return activeMountainRoute.sampleAtWorldS(baseProgressSRef.current + relS, curvScratchRef.current).curvature;
+      }
+      if (mode === 'topspeed') {
+        return 0;
+      }
+      return activeHighwayCourse.sampleAtWorldS(baseProgressSRef.current + relS, curvScratchRef.current).curvature;
+    };
+    const isRestrictedRelS =
+      mode === 'mountain'
+        ? (relS: number) => {
+            const worldS = baseProgressSRef.current + relS;
+            return worldS >= MOUNTAIN_FINISH_S - 110 || worldS <= 30;
+          }
+        : undefined;
+    const onNearMiss =
+      mode === 'highway'
+        ? (arch: { label: string }, gapMeters: number) => {
+            comboDecayTimerRef.current = 0;
+            const speedBonus = Math.max(1, Math.abs(liveDriveMotion.speedKmh) / 115);
+            const tightnessBonus = gapMeters < 0.7 ? 220 : 140;
+            const basePts = Math.round(tightnessBonus * speedBonus);
+            const st = useConfiguratorStore.getState();
+            st.awardMakas(basePts, arch.label);
+            v10Audio.playNearMissChime(useConfiguratorStore.getState().makasCombo);
+          }
+        : undefined;
+    return {
+      onNearMiss,
+      options: {
+        mode,
+        sampleCurvature,
+        isRestrictedRelS,
+      },
+    };
+  }, [mode]);
 
   useFrame((_, delta) => {
-    if (!active) return;
+    if (!effectiveActive) return;
     const dt = Math.min(delta, 0.05);
     const store = useConfiguratorStore.getState();
-    if (store.drivingMode !== 'highway' || store.crashed) {
+    const expectedDrivingMode =
+      mode === 'mountain' ? 'mountain' : mode === 'topspeed' ? 'topspeed' : 'highway';
+    if (
+      store.drivingMode !== expectedDrivingMode ||
+      store.crashed ||
+      !store.trafficEnabled ||
+      (mode === 'mountain' && store.mountainFinished !== null)
+    ) {
       return;
     }
 
     const activeCar = getCarById(store.activeCarId);
     const pool = poolRef.current;
+    const laneXs = getLaneXsForMode(mode);
+    const baseProgressS =
+      mode === 'topspeed' ? liveDriveMotion.z : liveDriveMotion.routeProgressMeters;
+
+    // Project player's true 3D velocity vector onto road spine tangent so AI traffic flows realistically even during U-turns!
+    const s = sampleScratchRef.current;
+    if (mode === 'mountain') {
+      activeMountainRoute.sampleAtWorldS(baseProgressS, s);
+    } else if (mode === 'topspeed') {
+      activeTopSpeedCourse.sampleAtWorldS(baseProgressS, s);
+    } else {
+      activeHighwayCourse.sampleAtWorldS(baseProgressS, s);
+    }
+    const playerRoadSpeedKmh =
+      (liveDriveMotion.vx * Math.sin(s.heading) + liveDriveMotion.vz * Math.cos(s.heading)) * 3.6;
 
     // Selektör (F key) prompts traffic car directly ahead in player's lane to politely yield!
     if (liveDriveMotion.selektorNonce !== lastSelektorNonceRef.current) {
       lastSelektorNonceRef.current = liveDriveMotion.selektorNonce;
-      yieldTrafficAhead(pool, liveDriveMotion.laneX);
+      yieldTrafficAhead(pool, liveDriveMotion.laneX, mode);
     }
 
     // Decay Makas combo cleanly if 6.5s pass without weaving past another vehicle
-    if (store.makasCombo > 0) {
+    if (mode === 'highway' && store.makasCombo > 0) {
       comboDecayTimerRef.current += dt;
       if (comboDecayTimerRef.current >= 6.5) {
         comboDecayTimerRef.current = 0;
@@ -622,52 +719,63 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
       }
     }
 
+    baseProgressSRef.current = baseProgressS;
     const hit = stepHighwayTraffic(
       pool,
       liveDriveMotion.laneX,
-      store.speedKmh,
+      playerRoadSpeedKmh,
       activeCar.lengthMeters,
       dt,
       Math.random,
-      (arch, gapMeters) => {
-        comboDecayTimerRef.current = 0;
-        const speedBonus = Math.max(1, store.speedKmh / 115);
-        const tightnessBonus = gapMeters < 0.7 ? 220 : 140;
-        const basePts = Math.round(tightnessBonus * speedBonus);
-        store.awardMakas(basePts, arch.label);
-        v10Audio.playNearMissChime(useConfiguratorStore.getState().makasCombo);
-      },
+      trafficStepCtx.onNearMiss,
+      trafficStepCtx.options,
     );
 
-    // Sync curved motorway LUT to current odometer before transforming AI vehicles along curves
-    activeHighwayCourse.buildFrame(liveDriveMotion.distanceMeters);
-    const s = sampleScratchRef.current;
+    let anyBraking = false;
+    let anyInTunnel = liveDriveMotion.inTunnel;
 
     for (let i = 0; i < pool.length; i++) {
       const tc = pool[i];
+      if (tc.braking) anyBraking = true;
+      const carWorldS = baseProgressS + tc.z;
+      if (mode === 'mountain' && isInsideMountainTunnel(carWorldS)) {
+        anyInTunnel = true;
+      }
+
       const grp = carGroupRefs.current[i];
       if (grp) {
-        activeHighwayCourse.sampleAtRelS(tc.z, s);
-        const cosH = Math.cos(s.heading);
-        const sinH = Math.sin(s.heading);
-        const cosB = Math.cos(s.bank);
-        const sinB = Math.sin(s.bank);
-        grp.position.set(
-          s.x + cosH * tc.x * cosB,
-          s.y + tc.x * sinB,
-          s.z - sinH * tc.x * cosB,
-        );
-        // Smooth steering yaw for Selektör lane yields added cleanly on top of exact curve tangent heading
-        const dxLane = HIGHWAY_LANE_XS[tc.targetLaneIndex] - tc.x;
-        const desiredLaneYaw = Math.abs(dxLane) > 0.08 ? Math.sign(dxLane) * 0.11 : 0;
-        const nextLaneYaw = THREE.MathUtils.lerp(
-          laneYawOffsetsRef.current[i] ?? 0,
-          desiredLaneYaw,
-          Math.min(1, dt * 8),
-        );
-        laneYawOffsetsRef.current[i] = nextLaneYaw;
-        grp.rotation.order = 'YXZ';
-        grp.rotation.set(-s.grade, s.heading + nextLaneYaw, s.bank);
+        // Hide mountain traffic neatly if it reaches the Summit Finish Plaza or behind Start Gate
+        const outOfMountainPlay =
+          mode === 'mountain' && (carWorldS >= MOUNTAIN_FINISH_S - 35 || carWorldS <= 8);
+        grp.visible = !outOfMountainPlay;
+        if (!outOfMountainPlay) {
+          if (mode === 'mountain') {
+            activeMountainRoute.sampleAtWorldS(carWorldS, s);
+          } else if (mode === 'topspeed') {
+            activeTopSpeedCourse.sampleAtWorldS(carWorldS, s);
+          } else {
+            activeHighwayCourse.sampleAtWorldS(carWorldS, s);
+          }
+          const cosH = Math.cos(s.heading);
+          const sinH = Math.sin(s.heading);
+          const cosB = Math.cos(s.bank);
+          const sinB = Math.sin(s.bank);
+          grp.position.set(
+            s.x + cosH * tc.x * cosB,
+            s.y + tc.x * sinB,
+            s.z - sinH * tc.x * cosB,
+          );
+          const dxLane = (laneXs[tc.targetLaneIndex] ?? 0) - tc.x;
+          const desiredLaneYaw = Math.abs(dxLane) > 0.08 ? Math.sign(dxLane) * 0.11 : 0;
+          const nextLaneYaw = THREE.MathUtils.lerp(
+            laneYawOffsetsRef.current[i] ?? 0,
+            desiredLaneYaw,
+            Math.min(1, dt * 8),
+          );
+          laneYawOffsetsRef.current[i] = nextLaneYaw;
+          grp.rotation.order = 'YXZ';
+          grp.rotation.set(-s.grade, s.heading + nextLaneYaw, s.bank);
+        }
       }
       const wheels = wheelMatrixRefs.current[i];
       if (wheels) {
@@ -678,41 +786,48 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
       }
     }
 
+    // Illuminate traffic headlights & taillights dynamically at night, inside tunnels, or when braking!
+    const lightsOn = mode === 'highway' || store.nightMode || anyInTunnel;
+    const targetHeadInt = lightsOn ? 4.4 : 0.35;
+    const targetTailInt = anyBraking ? 7.2 : lightsOn ? 4.6 : 0.55;
+    if (sharedMats.headlight.emissiveIntensity !== targetHeadInt) {
+      sharedMats.headlight.emissiveIntensity = targetHeadInt;
+    }
+    if (sharedMats.taillight.emissiveIntensity !== targetTailInt) {
+      sharedMats.taillight.emissiveIntensity = targetTailInt;
+    }
+
     if (hit) {
+      const liveSpd = Math.round(Math.abs(liveDriveMotion.speedKmh));
       liveDriveMotion.crashShake = 1.0;
       v10Audio.playCrashImpact();
       v10Audio.stop();
       store.triggerCrash({
-        impactSpeedKmh: Math.max(10, Math.round(store.speedKmh)),
+        impactSpeedKmh: Math.max(10, liveSpd),
         vehicleLabel: hit.label,
-        maxSpeedKmh: Math.max(Math.round(store.speedKmh), Math.round(liveDriveMotion.maxSpeedKmh)),
+        maxSpeedKmh: Math.max(
+          liveSpd,
+          Math.round(liveDriveMotion.maxSpeedKmh),
+        ),
         distanceKm: Number((liveDriveMotion.distanceMeters / 1000).toFixed(2)),
       });
     }
   }, -3);
 
   return (
-    <group name="highway_ai_traffic" visible={active}>
-      {TRAFFIC_ARCHETYPES.map((arch, idx) => (
-        <group
-          key={idx}
-          ref={(el) => {
-            carGroupRefs.current[idx] = el;
-          }}
-          position={[poolRef.current[idx]?.x ?? 0, 0, poolRef.current[idx]?.z ?? 50]}
-        >
-          {arch.modelUrl && idx < hydratedSlots ? (
-            <TrafficGlbErrorBoundary
-              fallback={
-                <TrafficVehicleVisual
-                  arch={arch}
-                  wheelRefs={wheelMatrixRefs.current[idx]}
-                  sharedGeos={sharedGeos}
-                  sharedMats={sharedMats}
-                />
-              }
-            >
-              <Suspense
+    <group name={`${mode}_ai_traffic`} visible={effectiveActive}>
+      {initialPool.map((tc, idx) => {
+        const arch = TRAFFIC_ARCHETYPES[tc.archetypeIndex];
+        return (
+          <group
+            key={`${mode}-${idx}`}
+            ref={(el) => {
+              carGroupRefs.current[idx] = el;
+            }}
+            position={[tc.x, 0, tc.z]}
+          >
+            {arch.modelUrl && idx < hydratedSlots ? (
+              <TrafficGlbErrorBoundary
                 fallback={
                   <TrafficVehicleVisual
                     arch={arch}
@@ -722,19 +837,30 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({ active = true }
                   />
                 }
               >
-                <TrafficGlbVisual arch={arch} sharedGeos={sharedGeos} sharedMats={sharedMats} />
-              </Suspense>
-            </TrafficGlbErrorBoundary>
-          ) : (
-            <TrafficVehicleVisual
-              arch={arch}
-              wheelRefs={wheelMatrixRefs.current[idx]}
-              sharedGeos={sharedGeos}
-              sharedMats={sharedMats}
-            />
-          )}
-        </group>
-      ))}
+                <Suspense
+                  fallback={
+                    <TrafficVehicleVisual
+                      arch={arch}
+                      wheelRefs={wheelMatrixRefs.current[idx]}
+                      sharedGeos={sharedGeos}
+                      sharedMats={sharedMats}
+                    />
+                  }
+                >
+                  <TrafficGlbVisual arch={arch} sharedGeos={sharedGeos} sharedMats={sharedMats} />
+                </Suspense>
+              </TrafficGlbErrorBoundary>
+            ) : (
+              <TrafficVehicleVisual
+                arch={arch}
+                wheelRefs={wheelMatrixRefs.current[idx]}
+                sharedGeos={sharedGeos}
+                sharedMats={sharedMats}
+              />
+            )}
+          </group>
+        );
+      })}
     </group>
   );
 });

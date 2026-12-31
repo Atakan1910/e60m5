@@ -7,6 +7,43 @@ import {
   type OpticPartKind,
 } from './e60LciOptics';
 
+/** Maximum realistic front-wheel kingpin steering lock: ±30 degrees (±π/6 rad) */
+export const MAX_WHEEL_STEER_LOCK_RAD = Math.PI / 6;
+
+const BRAKE_ROTOR_RE =
+  /(rotor|rotator|brake_?dis[ck]|brakedisk|brakes1|geo_disc|sm_disk|ani_disc|^disk_(rf|lf|lr|rr))/i;
+const BRAKE_NON_ROTOR_RE = /(caliper|calliper|brembo|etrier|tire|tyre|gum|rim)/i;
+
+/**
+ * Identifies brake disc / rotor meshes or materials so GlbE60Model can apply realistic
+ * dynamic cherry-orange thermal glow during sustained or hard braking without touching calipers or rims.
+ */
+export function isBrakeRotorMaterialOrMesh(meshName: string, materialName: string): boolean {
+  const combined = `${meshName} ${materialName}`;
+  if (BRAKE_NON_ROTOR_RE.test(combined)) return false;
+  return BRAKE_ROTOR_RE.test(meshName) || BRAKE_ROTOR_RE.test(materialName);
+}
+
+/**
+ * Computes Ackermann-adjusted Y-axis steering angle for a front wheel steering pivot
+ * (clamped strictly within ±30° = ±π/6 rad so inner tires never clip wheel wells).
+ * Convention: `centerSteerY < 0` turns wheel front (+Z) toward SCREEN RIGHT (-X);
+ * `side = +1` is left wheel (+X), `side = -1` is right wheel (-X).
+ */
+export function computeAckermannWheelSteerY(
+  centerSteerY: number,
+  side: 1 | -1,
+  isFront: boolean,
+  maxLockRad: number = MAX_WHEEL_STEER_LOCK_RAD,
+): number {
+  if (!isFront || Math.abs(centerSteerY) < 1e-5) return 0;
+  // Inner wheel turns ~6% tighter than outer wheel for authentic Ackermann geometry
+  const turningRight = centerSteerY < 0;
+  const isInner = (turningRight && side === -1) || (!turningRight && side === 1);
+  const raw = centerSteerY * (isInner ? 1.06 : 0.94);
+  return Math.max(-maxLockRad, Math.min(maxLockRad, raw));
+}
+
 /**
  * Determines whether a mesh inside a given BMW GLB should undergo connected-component
  * optic splitting for real CAD Angel Eyes / Corona Rings / Eyebrows / Turn Signals.
@@ -966,3 +1003,15 @@ export function createF90IconHexDrlGeometries(
 
   return { innerHex, outerHex, whiteEyebrow };
 }
+
+export {
+  SPOILER_DEFAULT_WIDTH_RATIO,
+  SPOILER_MAX_WIDTH_RATIO,
+  SPOILER_MIN_WIDTH_RATIO,
+  SPOILER_SEAT_EMBED_M,
+  buildSpoilerGeometryBundle,
+  computeDynamicSpoilerPlacement,
+  getSharedCarbonFiberTextures,
+  type DynamicSpoilerPlacement,
+  type SpoilerGeometryBundle,
+} from './spoilerRigMath';

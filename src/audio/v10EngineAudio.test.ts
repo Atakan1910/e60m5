@@ -5,10 +5,12 @@ import {
   IDLE_RPM,
   REDLINE_RPM,
   computeE60BusGain,
+  computeRoadAudioMix,
   computeSampleBandMix,
   computeV10FiringFrequency,
   stepDrivingPhysics,
   stepEngineRpm,
+  type DrivingPhysicsState,
 } from './v10EngineAudio';
 
 describe('S85 V10 Engine Audio Math & Dynamic Driving Physics', () => {
@@ -177,5 +179,87 @@ describe('S85 V10 Engine Audio Math & Dynamic Driving Physics', () => {
       prevOn = gOn;
       prevOff = gOff;
     }
+  });
+
+  it('supports manual shifting with rev limiter & shift torque cut, plus realistic reverse gear', () => {
+    // 1. Manual 1st gear hits rev limiter without auto-shifting to 2nd
+    let st: DrivingPhysicsState = { rpm: 1400, speedKmh: 10, gear: 1, flameTrigger: 0, shiftCutTimer: 0 };
+    for (let i = 0; i < 120; i++) {
+      st = stepDrivingPhysics(st, 'mountain', true, 0.04, 8250, 507, true, false, undefined, 1.0, {
+        transmissionMode: 'manual',
+        disableAutoCreep: true,
+      });
+    }
+    expect(st.gear).toBe(1);
+    expect(st.revLimiterActive).toBe(true);
+    expect(st.speedKmh).toBeLessThanOrEqual(70);
+
+    // 2. Manual upshift triggers gear 2 + crisp shift torque cut timer
+    st = stepDrivingPhysics(st, 'mountain', true, 0.02, 8250, 507, true, false, undefined, 1.0, {
+      transmissionMode: 'manual',
+      manualShiftCommand: 1,
+      disableAutoCreep: true,
+    });
+    expect(st.gear).toBe(2);
+    expect(st.shiftCutTimer).toBeGreaterThan(0.05);
+
+    // 3. Holding brake at standstill with allowReverse engages Reverse gear (-1) and moves backward (<0 km/h)
+    let rev: DrivingPhysicsState = { rpm: 850, speedKmh: 0, gear: 0, flameTrigger: 0, reverseHoldTimer: 0 };
+    for (let i = 0; i < 30; i++) {
+      rev = stepDrivingPhysics(rev, 'mountain', false, 0.04, 8250, 507, true, true, undefined, 1.0, {
+        transmissionMode: 'auto',
+        allowReverse: true,
+        disableAutoCreep: true,
+      });
+    }
+    expect(rev.gear).toBe(-1);
+    expect(rev.speedKmh).toBeLessThan(-10);
+  });
+
+  it('synthesizes synchronized wind (120+ km/h), slip-driven tire screech, gravel shoulder & barrier scrape audio mixes', () => {
+    // Low-speed calm asphalt cruise: silent wind, screech, gravel, scrape
+    const calm = computeRoadAudioMix(70, 0.05, false, 0, 0.04, 0, 'asphalt');
+    expect(calm.windGain).toBeLessThan(0.001);
+    expect(calm.tireScreechGain).toBeLessThan(0.001);
+    expect(calm.gravelGain).toBeLessThan(0.001);
+    expect(calm.scrapeGain).toBeLessThan(0.001);
+
+    // High-speed 220 km/h run: audible aerodynamic wind whoosh
+    const fast = computeRoadAudioMix(220, 0.1, false, 0, 0.05, 0, 'asphalt');
+    expect(fast.windGain).toBeGreaterThan(0.04);
+    expect(fast.windHz).toBeGreaterThan(700);
+
+    // Hard drift with high tireSlipRatio: loud resonant tire screech
+    const drift = computeRoadAudioMix(95, 0.9, false, 0, 0.95, 0.85, 'asphalt');
+    expect(drift.tireScreechGain).toBeGreaterThan(0.07);
+    expect(drift.tireScreechHz).toBeGreaterThan(1100);
+
+    // Off-road gravel shoulder rumble
+    const gravel = computeRoadAudioMix(85, 0.2, false, 0, 0.2, 0, 'gravel');
+    expect(gravel.gravelGain).toBeGreaterThan(0.08);
+
+    // Barrier scrape metallic hiss
+    const scrape = computeRoadAudioMix(110, 0.4, false, 0.75, 0.1, 0, 'asphalt');
+    expect(scrape.scrapeGain).toBeGreaterThan(0.08);
+  });
+
+  it('produces gradual two-stage FH5 tire audio: silent <6°, soft rubber scrub at 6°–12°, and progressive screech above 12°', () => {
+    const grip = computeRoadAudioMix(100, 0.25, false, 0, 0.1, 0, 'asphalt', 3.5);
+    const limitScrub = computeRoadAudioMix(100, 0.65, false, 0, 0.35, 0.05, 'asphalt', 9.5);
+    const midDrift = computeRoadAudioMix(100, 0.85, false, 0, 0.65, 0.45, 'asphalt', 18);
+    const deepDrift = computeRoadAudioMix(100, 0.95, false, 0, 0.95, 0.82, 'asphalt', 30);
+
+    // Below 6°: both scrub and screech remain silent
+    expect(grip.tireScrubGain).toBeLessThan(0.001);
+    expect(grip.tireScreechGain).toBeLessThan(0.001);
+
+    // 6°–12°: soft rubber scrub whisper is clearly audible while loud screech stays quiet
+    expect(limitScrub.tireScrubGain).toBeGreaterThan(0.02);
+    expect(limitScrub.tireScreechGain).toBeLessThan(0.002);
+
+    // Above 12°: screech rises gradually with slip angle without an abrupt binary snap
+    expect(midDrift.tireScreechGain).toBeGreaterThan(0.02);
+    expect(deepDrift.tireScreechGain).toBeGreaterThan(midDrift.tireScreechGain * 1.6);
+    expect(deepDrift.tireScreechHz).toBeGreaterThan(midDrift.tireScreechHz);
   });
 });

@@ -11,6 +11,8 @@
  * - bankRad = -clamp(curvature * BANK_GAIN, -MAX_BANK, MAX_BANK) so outside edge rises into every turn
  */
 
+export type CourseProfile = 'highway' | 'mountain';
+
 export type HighwaySegmentKind =
   | 'straight_fast'
   | 'gentle_left'
@@ -48,6 +50,39 @@ export interface RoadCurveSample {
   grade: number;
 }
 
+export interface RoadWorldProjection {
+  worldS: number;
+  /** Signed lateral distance from road centerline: + = LEFT (+left normal), - = RIGHT (-left normal) */
+  signedDist: number;
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  roadHeading: number;
+  roadBank: number;
+  roadGrade: number;
+  curvature: number;
+  /** Exact surface elevation at world (x, z) including superelevation and shoulder/embankment */
+  surfaceY: number;
+  /** World-space unit surface normal */
+  normalX: number;
+  normalY: number;
+  normalZ: number;
+  /** Road left-side unit horizontal vector (cos(roadHeading), 0, -sin(roadHeading)) */
+  leftX: number;
+  leftZ: number;
+}
+
+export interface WorldRoadQuery {
+  sampleAtWorldS(worldS: number, out: RoadCurveSample): RoadCurveSample;
+  projectWorldPoint(
+    wx: number,
+    wz: number,
+    hintS: number,
+    out: RoadWorldProjection,
+  ): RoadWorldProjection;
+  sampleGroundHeight(wx: number, wz: number, hintS: number): number;
+}
+
 export interface UpcomingCurveAlert {
   /** -1 = right, 0 = straight, 1 = left */
   direction: -1 | 0 | 1;
@@ -64,6 +99,13 @@ export const HIGHWAY_LUT_STEPS = 138; // 2.0m resolution across 276m span
 
 const MAX_BANK_RAD = 0.055; // ~3.15 deg motorway superelevation
 const BANK_PER_CURVATURE = 6.2;
+/** Autobahn max curvature (rad/m): R >= ~870 m -> comfortable 300+ km/h full-throttle sweeps! */
+export const AUTOBAHN_MAX_CURVATURE = 0.00115;
+/** Autobahn max gentle grade (rad): ±1.8% so Vmax acceleration & sightlines stay clean */
+export const AUTOBAHN_MAX_GRADE = 0.018;
+const MOUNTAIN_MAX_BANK_RAD = 0.068; // ~3.9 deg alpine mountain pass banking
+const MOUNTAIN_BANK_PER_CURVATURE = 5.4;
+export const MOUNTAIN_BASE_ALTITUDE_M = 1460;
 
 /** C2-continuous quintic smoothstep (0..1 -> 0..1 with zero 1st & 2nd derivatives at endpoints) */
 export function quinticSmooth(t: number): number {
@@ -125,7 +167,14 @@ export function evaluateSegmentGrade(seg: HighwayCourseSegment, s: number): numb
   return seg.peakGrade * Math.sin(u * Math.PI * 2) * cornerEnvelope(u, 0.18);
 }
 
-const CURVE_KINDS: readonly HighwaySegmentKind[] = [
+const AUTOBAHN_CURVE_KINDS: readonly HighwaySegmentKind[] = [
+  'gentle_left',
+  'gentle_right',
+  'sweeper_left',
+  'sweeper_right',
+];
+
+const MOUNTAIN_CURVE_KINDS: readonly HighwaySegmentKind[] = [
   'gentle_left',
   'gentle_right',
   'sweeper_left',
@@ -149,6 +198,7 @@ function getTurnSign(kind: HighwaySegmentKind): -1 | 0 | 1 {
  */
 export class HighwayCourse {
   private rng: () => number;
+  private profile: CourseProfile = 'highway';
   private segments: HighwayCourseSegment[] = [];
   private lastKind: HighwaySegmentKind = 'straight_fast';
   private recentKinds: HighwaySegmentKind[] = [];
@@ -167,13 +217,48 @@ export class HighwayCourse {
   private readonly lutBank = new Float32Array(HIGHWAY_LUT_STEPS + 1);
   private readonly lutGrade = new Float32Array(HIGHWAY_LUT_STEPS + 1);
 
-  constructor(seed = 1337) {
+  // Persistent World-Space Spine LUT (step = 2.0m, origin s=0 at (0,0,0) facing +Z)
+  public readonly worldMinS = -120;
+  public readonly worldStepS = 2.0;
+  private worldCount = 0;
+  private worldCapacity = 4096;
+  private wX = new Float32Array(4096);
+  private wY = new Float32Array(4096);
+  private wZ = new Float32Array(4096);
+  private wHeading = new Float32Array(4096);
+  private wCurv = new Float32Array(4096);
+  private wBank = new Float32Array(4096);
+  private wGrade = new Float32Array(4096);
+  private readonly _heightScratch: RoadWorldProjection = {
+    worldS: 0,
+    signedDist: 0,
+    centerX: 0,
+    centerY: 0,
+    centerZ: 0,
+    roadHeading: 0,
+    roadBank: 0,
+    roadGrade: 0,
+    curvature: 0,
+    surfaceY: 0,
+    normalX: 0,
+    normalY: 1,
+    normalZ: 0,
+    leftX: 1,
+    leftZ: 0,
+  };
+
+  constructor(seed = 1337, profile: CourseProfile = 'highway') {
     this.rng = createMulberry32(seed);
-    this.reset(seed);
+    this.reset(seed, profile);
   }
 
-  public reset(seed: number): void {
+  public getProfile(): CourseProfile {
+    return this.profile;
+  }
+
+  public reset(seed: number, profile: CourseProfile = 'highway'): void {
     this.rng = createMulberry32(seed);
+    this.profile = profile;
     this.segments = [];
     this.recentKinds = [];
     this.lastKind = 'straight_fast';
@@ -181,19 +266,270 @@ export class HighwayCourse {
     this.nextSegIndex = 0;
     this.lastBuildS = Number.NaN;
 
-    // Opening 115m straightaway so player enters cleanly centered, then immediately sees first curve sweeping ahead!
-    this.pushSegment('straight_fast', 145, 0, 0, 0);
-    // Guarantee an inviting first medium sweeper visible right from highway spawn (~65m ahead)
-    const firstLeft = this.rng() >= 0.5;
-    this.pushSegment(
-      firstLeft ? 'sweeper_left' : 'sweeper_right',
-      175 + this.rng() * 45,
-      (firstLeft ? 1 : -1) * (0.0046 + this.rng() * 0.0014),
-      0,
-      0.014 * (this.rng() >= 0.5 ? 1 : -1),
-    );
+    if (profile === 'mountain') {
+      // Short scenic overlook launch straightaway curving immediately into a sunlit alpine pass bend
+      this.pushSegment('straight_fast', 118, 0, 0, 0.018);
+      const firstLeft = this.rng() >= 0.5;
+      this.pushSegment(
+        firstLeft ? 'sweeper_left' : 'sweeper_right',
+        120 + this.rng() * 35,
+        (firstLeft ? 1 : -1) * (0.0072 + this.rng() * 0.0018),
+        0,
+        0.032 * (this.rng() >= 0.5 ? 1 : -1),
+      );
+    } else {
+      // German Autobahn profile: immediate 2.6 km dead-straight launch corridor for full Stage 1-3 Vmax pulls!
+      this.pushSegment('straight_fast', 2680, 0, 0, 0);
+      // Followed by a sweeping ultra-wide radius curve (R ~1,100 m, flat-out at 320+ km/h!)
+      const firstLeft = this.rng() >= 0.5;
+      this.pushSegment(
+        firstLeft ? 'gentle_left' : 'gentle_right',
+        620 + this.rng() * 180,
+        (firstLeft ? 1 : -1) * (0.00072 + this.rng() * 0.00028),
+        0,
+        0.011 * (this.rng() >= 0.5 ? 1 : -1),
+      );
+    }
     this.ensureAhead(450);
+    this.initWorldSpine();
     this.buildFrame(0);
+  }
+
+  private growWorldBuffers(neededCount: number): void {
+    if (neededCount <= this.worldCapacity) return;
+    let nextCap = this.worldCapacity;
+    while (nextCap < neededCount) nextCap *= 2;
+    const grow = (src: Float32Array) => {
+      const dst = new Float32Array(nextCap);
+      dst.set(src.subarray(0, this.worldCount));
+      return dst;
+    };
+    this.wX = grow(this.wX);
+    this.wY = grow(this.wY);
+    this.wZ = grow(this.wZ);
+    this.wHeading = grow(this.wHeading);
+    this.wCurv = grow(this.wCurv);
+    this.wBank = grow(this.wBank);
+    this.wGrade = grow(this.wGrade);
+    this.worldCapacity = nextCap;
+  }
+
+  private initWorldSpine(): void {
+    const zeroIdx = Math.round((0 - this.worldMinS) / this.worldStepS);
+    const initCount = zeroIdx + 240; // -120m .. +360m
+    this.growWorldBuffers(initCount);
+    this.worldCount = initCount;
+
+    for (let i = 0; i < initCount; i++) {
+      const s = this.worldMinS + i * this.worldStepS;
+      const raw = this.sampleRawAtWorldS(s);
+      this.wCurv[i] = raw.curvature;
+      this.wGrade[i] = raw.grade;
+      this.wBank[i] = raw.bank;
+    }
+
+    this.wX[zeroIdx] = 0;
+    this.wY[zeroIdx] = 0;
+    this.wZ[zeroIdx] = 0;
+    this.wHeading[zeroIdx] = 0;
+
+    const step = this.worldStepS;
+    for (let i = zeroIdx + 1; i < initCount; i++) {
+      const kMid = 0.5 * (this.wCurv[i - 1] + this.wCurv[i]);
+      const gMid = 0.5 * (this.wGrade[i - 1] + this.wGrade[i]);
+      const hPrev = this.wHeading[i - 1];
+      const hMid = hPrev + 0.5 * kMid * step;
+      this.wHeading[i] = hPrev + kMid * step;
+      this.wX[i] = this.wX[i - 1] + Math.sin(hMid) * step;
+      this.wZ[i] = this.wZ[i - 1] + Math.cos(hMid) * step;
+      this.wY[i] = this.wY[i - 1] + gMid * step;
+    }
+    for (let i = zeroIdx - 1; i >= 0; i--) {
+      const kMid = 0.5 * (this.wCurv[i + 1] + this.wCurv[i]);
+      const gMid = 0.5 * (this.wGrade[i + 1] + this.wGrade[i]);
+      const hNext = this.wHeading[i + 1];
+      const hMid = hNext - 0.5 * kMid * step;
+      this.wHeading[i] = hNext - kMid * step;
+      this.wX[i] = this.wX[i + 1] - Math.sin(hMid) * step;
+      this.wZ[i] = this.wZ[i + 1] - Math.cos(hMid) * step;
+      this.wY[i] = this.wY[i + 1] - gMid * step;
+    }
+  }
+
+  private ensureWorldSpineTo(targetWorldS: number): void {
+    const neededIdx = Math.ceil((targetWorldS + 320 - this.worldMinS) / this.worldStepS);
+    if (neededIdx < this.worldCount) return;
+    const prevCount = this.worldCount;
+    const nextCount = neededIdx + 64;
+    this.ensureAhead(this.worldMinS + nextCount * this.worldStepS);
+    this.growWorldBuffers(nextCount);
+    const step = this.worldStepS;
+    for (let i = prevCount; i < nextCount; i++) {
+      const s = this.worldMinS + i * step;
+      const raw = this.sampleRawAtWorldS(s);
+      this.wCurv[i] = raw.curvature;
+      this.wGrade[i] = raw.grade;
+      this.wBank[i] = raw.bank;
+      const kMid = 0.5 * (this.wCurv[i - 1] + this.wCurv[i]);
+      const gMid = 0.5 * (this.wGrade[i - 1] + this.wGrade[i]);
+      const hPrev = this.wHeading[i - 1];
+      const hMid = hPrev + 0.5 * kMid * step;
+      this.wHeading[i] = hPrev + kMid * step;
+      this.wX[i] = this.wX[i - 1] + Math.sin(hMid) * step;
+      this.wZ[i] = this.wZ[i - 1] + Math.cos(hMid) * step;
+      this.wY[i] = this.wY[i - 1] + gMid * step;
+    }
+    this.worldCount = nextCount;
+  }
+
+  /** Zero-allocation O(1) world-space query along the motorway centerline */
+  public sampleAtWorldS(worldS: number, out: RoadCurveSample): RoadCurveSample {
+    this.ensureWorldSpineTo(worldS);
+    const f = (worldS - this.worldMinS) / this.worldStepS;
+    const maxI = this.worldCount - 1;
+    if (f <= 0) {
+      out.x = this.wX[0];
+      out.y = this.wY[0];
+      out.z = this.wZ[0];
+      out.heading = this.wHeading[0];
+      out.curvature = this.wCurv[0];
+      out.bank = this.wBank[0];
+      out.grade = this.wGrade[0];
+      return out;
+    }
+    if (f >= maxI) {
+      out.x = this.wX[maxI];
+      out.y = this.wY[maxI];
+      out.z = this.wZ[maxI];
+      out.heading = this.wHeading[maxI];
+      out.curvature = this.wCurv[maxI];
+      out.bank = this.wBank[maxI];
+      out.grade = this.wGrade[maxI];
+      return out;
+    }
+    const i0 = Math.floor(f);
+    const i1 = i0 + 1;
+    const t = f - i0;
+    out.x = this.wX[i0] + (this.wX[i1] - this.wX[i0]) * t;
+    out.y = this.wY[i0] + (this.wY[i1] - this.wY[i0]) * t;
+    out.z = this.wZ[i0] + (this.wZ[i1] - this.wZ[i0]) * t;
+    out.heading = this.wHeading[i0] + (this.wHeading[i1] - this.wHeading[i0]) * t;
+    out.curvature = this.wCurv[i0] + (this.wCurv[i1] - this.wCurv[i0]) * t;
+    out.bank = this.wBank[i0] + (this.wBank[i1] - this.wBank[i0]) * t;
+    out.grade = this.wGrade[i0] + (this.wGrade[i1] - this.wGrade[i0]) * t;
+    return out;
+  }
+
+  /** Projects any world-space point (wx, wz) onto the closest motorway centerline point & ground surface */
+  public projectWorldPoint(
+    wx: number,
+    wz: number,
+    hintS: number,
+    out: RoadWorldProjection,
+  ): RoadWorldProjection {
+    this.ensureWorldSpineTo(Math.max(0, hintS) + 120);
+    const maxI = this.worldCount - 1;
+    const hintIdx = Math.max(0, Math.min(maxI, Math.round((hintS - this.worldMinS) / this.worldStepS)));
+    const lo = Math.max(0, hintIdx - 48);
+    const hi = Math.min(maxI, hintIdx + 48);
+
+    let bestI = hintIdx;
+    let bestD2 = Number.POSITIVE_INFINITY;
+    for (let i = lo; i <= hi; i++) {
+      const dx = wx - this.wX[i];
+      const dz = wz - this.wZ[i];
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestI = i;
+      }
+    }
+    // Global fallback if vehicle wandered far from hintS
+    if (bestD2 > 900) {
+      for (let i = 0; i <= maxI; i += 2) {
+        const dx = wx - this.wX[i];
+        const dz = wz - this.wZ[i];
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestI = i;
+        }
+      }
+    }
+
+    // Refine continuous arc-length along adjacent segment(s)
+    let bestS = this.worldMinS + bestI * this.worldStepS;
+    let minSegD2 = bestD2;
+    for (let segStart = Math.max(0, bestI - 1); segStart <= Math.min(maxI - 1, bestI); segStart++) {
+      const ax = this.wX[segStart];
+      const az = this.wZ[segStart];
+      const bx = this.wX[segStart + 1];
+      const bz = this.wZ[segStart + 1];
+      const abx = bx - ax;
+      const abz = bz - az;
+      const abLen2 = abx * abx + abz * abz;
+      const t =
+        abLen2 > 1e-6
+          ? Math.max(0, Math.min(1, ((wx - ax) * abx + (wz - az) * abz) / abLen2))
+          : 0;
+      const px = ax + abx * t;
+      const pz = az + abz * t;
+      const d2 = (wx - px) * (wx - px) + (wz - pz) * (wz - pz);
+      if (d2 <= minSegD2) {
+        minSegD2 = d2;
+        bestS = this.worldMinS + (segStart + t) * this.worldStepS;
+      }
+    }
+
+    const f = Math.max(0, Math.min(maxI, (bestS - this.worldMinS) / this.worldStepS));
+    const i0 = Math.min(maxI - 1, Math.floor(f));
+    const i1 = i0 + 1;
+    const t = f - i0;
+    const cx = this.wX[i0] + (this.wX[i1] - this.wX[i0]) * t;
+    const cy = this.wY[i0] + (this.wY[i1] - this.wY[i0]) * t;
+    const cz = this.wZ[i0] + (this.wZ[i1] - this.wZ[i0]) * t;
+    const heading = this.wHeading[i0] + (this.wHeading[i1] - this.wHeading[i0]) * t;
+    const bank = this.wBank[i0] + (this.wBank[i1] - this.wBank[i0]) * t;
+    const grade = this.wGrade[i0] + (this.wGrade[i1] - this.wGrade[i0]) * t;
+    const curv = this.wCurv[i0] + (this.wCurv[i1] - this.wCurv[i0]) * t;
+
+    const leftX = Math.cos(heading);
+    const leftZ = -Math.sin(heading);
+    const signedDist = (wx - cx) * leftX + (wz - cz) * leftZ;
+    const surfaceY = cy + signedDist * Math.sin(bank);
+
+    // Surface normal rotated by grade (pitch) and bank (roll) along road tangent
+    const sinB = Math.sin(bank);
+    const cosB = Math.cos(bank);
+    const sinG = Math.sin(grade);
+    const cosG = Math.cos(grade);
+    const fwdX = Math.sin(heading);
+    const fwdZ = Math.cos(heading);
+    const nx = -leftX * sinB - fwdX * sinG * cosB;
+    const ny = cosB * cosG;
+    const nz = -leftZ * sinB - fwdZ * sinG * cosB;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+
+    out.worldS = bestS;
+    out.signedDist = signedDist;
+    out.centerX = cx;
+    out.centerY = cy;
+    out.centerZ = cz;
+    out.roadHeading = heading;
+    out.roadBank = bank;
+    out.roadGrade = grade;
+    out.curvature = curv;
+    out.surfaceY = surfaceY;
+    out.normalX = nx / nLen;
+    out.normalY = ny / nLen;
+    out.normalZ = nz / nLen;
+    out.leftX = leftX;
+    out.leftZ = leftZ;
+    return out;
+  }
+
+  public sampleGroundHeight(wx: number, wz: number, hintS: number): number {
+    return this.projectWorldPoint(wx, wz, hintS, this._heightScratch).surfaceY;
   }
 
   public getSegments(): readonly HighwayCourseSegment[] {
@@ -228,62 +564,95 @@ export class HighwayCourse {
 
   private appendRandomSegment(): void {
     const r = this.rng;
-    // Insert brisk breathing straightaways occasionally (never back-to-back)
-    if (this.lastKind !== 'straight_fast' && r() < 0.24) {
-      const len = 85 + r() * 115;
-      const grade = (r() < 0.55 ? (r() >= 0.5 ? 1 : -1) * (0.01 + r() * 0.016) : 0);
+    const isMountain = this.profile === 'mountain';
+
+    if (!isMountain) {
+      // AUTOBAHN HIGH-SPEED PROFILE:
+      // - >= 75-80% pure dead-straight corridors (each 2.2 .. 3.8 km uninterrupted!)
+      // - Remaining 20-25% ultra-wide 300+ km/h sweepers (|curvature| <= 0.00115 rad/m, R >= 870 m)
+      // - Gentle grades strictly <= ±1.6% (±0.016 rad) so Vmax pulls & sightlines remain pristine
+      if (this.lastKind !== 'straight_fast') {
+        const straightLen = 2200 + r() * 1600; // 2.2 km .. 3.8 km uninterrupted straightaway!
+        const gentleGrade = r() < 0.5 ? (r() >= 0.5 ? 1 : -1) * (0.006 + r() * 0.01) : 0;
+        this.pushSegment('straight_fast', straightLen, 0, 0, gentleGrade);
+        return;
+      }
+
+      const prevCurve = [...this.recentKinds].reverse().find((k) => k !== 'straight_fast');
+      const prevSign = prevCurve ? getTurnSign(prevCurve) : 0;
+      const filtered = AUTOBAHN_CURVE_KINDS.filter((k) => {
+        if (k === prevCurve) return false;
+        if (prevSign !== 0 && getTurnSign(k) === prevSign && r() < 0.72) return false;
+        return true;
+      });
+      const pool = filtered.length > 0 ? filtered : AUTOBAHN_CURVE_KINDS;
+      const kind = pool[Math.floor(r() * pool.length)];
+      const sign = kind.endsWith('_left') ? 1 : -1;
+      const grade = r() < 0.45 ? (r() >= 0.5 ? 1 : -1) * (0.006 + r() * 0.01) : 0;
+
+      if (kind === 'gentle_left' || kind === 'gentle_right') {
+        this.pushSegment(kind, 540 + r() * 240, sign * (0.00055 + r() * 0.00028), 0, grade);
+      } else {
+        this.pushSegment(kind, 580 + r() * 260, sign * (0.00078 + r() * 0.00032), 0, grade);
+      }
+      return;
+    }
+
+    // Legacy mountain curve profile (used by highwayCurveMath tests)
+    if (this.lastKind !== 'straight_fast' && r() < 0.16) {
+      const len = 52 + r() * 58;
+      const grade = (r() >= 0.5 ? 1 : -1) * (0.022 + r() * 0.03);
       this.pushSegment('straight_fast', len, 0, 0, grade);
       return;
     }
 
     const prevSign = getTurnSign(this.lastKind);
-    // Avoid repeating any of the last 3 exact kinds & encourage alternating left/right variety
-    const filtered = CURVE_KINDS.filter((k) => {
+    const filtered = MOUNTAIN_CURVE_KINDS.filter((k) => {
       if (this.recentKinds.slice(-3).includes(k)) return false;
-      if (prevSign !== 0 && getTurnSign(k) === prevSign && r() < 0.65) return false;
+      if (prevSign !== 0 && getTurnSign(k) === prevSign && r() < 0.78) return false;
       return true;
     });
-    const pool = filtered.length > 0 ? filtered : CURVE_KINDS.filter((k) => k !== this.lastKind);
+    const pool = filtered.length > 0 ? filtered : MOUNTAIN_CURVE_KINDS.filter((k) => k !== this.lastKind);
     const kind = pool[Math.floor(r() * pool.length)];
-    const grade = r() < 0.68 ? (r() >= 0.5 ? 1 : -1) * (0.012 + r() * 0.02) : 0;
+    const grade = (r() >= 0.45 ? 1 : -1) * (0.024 + r() * 0.032);
 
     switch (kind) {
       case 'gentle_left':
       case 'gentle_right': {
         const sign = kind === 'gentle_left' ? 1 : -1;
-        this.pushSegment(kind, 175 + r() * 115, sign * (0.0024 + r() * 0.0014), 0, grade);
+        this.pushSegment(kind, 110 + r() * 65, sign * (0.0044 + r() * 0.0018), 0, grade);
         break;
       }
       case 'sweeper_left':
       case 'sweeper_right': {
         const sign = kind === 'sweeper_left' ? 1 : -1;
-        this.pushSegment(kind, 145 + r() * 85, sign * (0.0044 + r() * 0.002), 0, grade);
+        this.pushSegment(kind, 100 + r() * 55, sign * (0.0068 + r() * 0.0024), 0, grade);
         break;
       }
       case 'tight_left':
       case 'tight_right': {
         const sign = kind === 'tight_left' ? 1 : -1;
-        this.pushSegment(kind, 115 + r() * 60, sign * (0.0066 + r() * 0.002), 0, grade * 0.7);
+        this.pushSegment(kind, 82 + r() * 42, sign * (0.0092 + r() * 0.0025), 0, grade * 0.75);
         break;
       }
       case 'chicane_lr':
       case 'chicane_rl': {
         const sign = kind === 'chicane_lr' ? 1 : -1;
-        const k1 = sign * (0.0046 + r() * 0.0024);
-        const k2 = -sign * (0.0048 + r() * 0.0026);
-        this.pushSegment(kind, 210 + r() * 90, k1, k2, grade * 0.8);
+        const k1 = sign * (0.0068 + r() * 0.0026);
+        const k2 = -sign * (0.0072 + r() * 0.0028);
+        this.pushSegment(kind, 155 + r() * 60, k1, k2, grade * 0.85);
         break;
       }
       case 'double_apex_left':
       case 'double_apex_right': {
         const sign = kind === 'double_apex_left' ? 1 : -1;
-        const k1 = sign * (0.0042 + r() * 0.0018);
-        const k2 = sign * (0.0058 + r() * 0.002);
-        this.pushSegment(kind, 215 + r() * 85, k1, k2, grade);
+        const k1 = sign * (0.0062 + r() * 0.0022);
+        const k2 = sign * (0.0085 + r() * 0.0024);
+        this.pushSegment(kind, 150 + r() * 55, k1, k2, grade);
         break;
       }
       default:
-        this.pushSegment('straight_fast', 110 + r() * 80, 0, 0, grade);
+        this.pushSegment('straight_fast', 65 + r() * 50, 0, 0, grade);
     }
   }
 
@@ -310,14 +679,48 @@ export class HighwayCourse {
     return null;
   }
 
-  public sampleRawAtWorldS(worldS: number): { curvature: number; grade: number; bank: number } {
+  private computeBank(curvature: number): number {
+    const maxB = this.profile === 'mountain' ? MOUNTAIN_MAX_BANK_RAD : MAX_BANK_RAD;
+    const gain = this.profile === 'mountain' ? MOUNTAIN_BANK_PER_CURVATURE : BANK_PER_CURVATURE;
+    return Math.max(-maxB, Math.min(maxB, -curvature * gain));
+  }
+
+  private readonly rawSampleScratch = { curvature: 0, grade: 0, bank: 0 };
+  private readonly alertScratch: UpcomingCurveAlert = {
+    direction: 0,
+    severity: 0,
+    isChicane: false,
+    peakAbsCurvature: 0,
+  };
+
+  public sampleRawAtWorldS(
+    worldS: number,
+    out: { curvature: number; grade: number; bank: number } = { curvature: 0, grade: 0, bank: 0 },
+  ): { curvature: number; grade: number; bank: number } {
     this.ensureAhead(worldS);
     const seg = this.findSegment(worldS);
-    if (!seg) return { curvature: 0, grade: 0, bank: 0 };
+    if (!seg) {
+      out.curvature = 0;
+      out.grade = 0;
+      out.bank = 0;
+      return out;
+    }
     const curvature = evaluateSegmentCurvature(seg, worldS);
     const grade = evaluateSegmentGrade(seg, worldS);
-    const bank = Math.max(-MAX_BANK_RAD, Math.min(MAX_BANK_RAD, -curvature * BANK_PER_CURVATURE));
-    return { curvature, grade, bank };
+    const bank = this.computeBank(curvature);
+    out.curvature = curvature;
+    out.grade = grade;
+    out.bank = bank;
+    return out;
+  }
+
+  /** Smooth scenic altitude estimate along the mountain pass (meters above sea level) */
+  public sampleAltitudeMeters(worldS: number): number {
+    const ridgeWave =
+      Math.sin(worldS * 0.0022) * 85 +
+      Math.sin(worldS * 0.0068 + 0.9) * 32 +
+      Math.cos(worldS * 0.0011) * 48;
+    return Math.round(MOUNTAIN_BASE_ALTITUDE_M + ridgeWave);
   }
 
   /**
@@ -341,7 +744,7 @@ export class HighwayCourse {
       const g = seg ? evaluateSegmentGrade(seg, worldS) : 0;
       this.lutCurvature[i] = k;
       this.lutGrade[i] = g;
-      this.lutBank[i] = Math.max(-MAX_BANK_RAD, Math.min(MAX_BANK_RAD, -k * BANK_PER_CURVATURE));
+      this.lutBank[i] = this.computeBank(k);
     }
 
     // 2. Anchor origin at zeroIdx (relS = 0)
@@ -424,7 +827,7 @@ export class HighwayCourse {
     let maxNeg = 0;
     let firstSign: -1 | 0 | 1 = 0;
     for (let d = 14; d <= 114; d += 10) {
-      const k = this.sampleRawAtWorldS(baseS + d).curvature;
+      const k = this.sampleRawAtWorldS(baseS + d, this.rawSampleScratch).curvature;
       if (k > maxPos) maxPos = k;
       if (-k > maxNeg) maxNeg = -k;
       if (firstSign === 0 && Math.abs(k) > 0.0022) {
@@ -437,7 +840,12 @@ export class HighwayCourse {
       peak < 0.0022 ? 0 : isChicane ? firstSign : maxPos >= maxNeg ? 1 : -1;
     const severity: 0 | 1 | 2 | 3 =
       peak >= 0.0062 ? 3 : peak >= 0.004 ? 2 : peak >= 0.0022 ? 1 : 0;
-    return { direction, severity, isChicane, peakAbsCurvature: peak };
+    const out = this.alertScratch;
+    out.direction = direction;
+    out.severity = severity;
+    out.isChicane = isChicane;
+    out.peakAbsCurvature = peak;
+    return out;
   }
 }
 

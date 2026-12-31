@@ -178,7 +178,7 @@ export function createCockpitClusterController(
 
   const theme = getCockpitClusterTheme(brand);
   const rawSpeedMax = Math.max(220, topSpeedKmh);
-  const speedStep = rawSpeedMax >= 300 ? 40 : 20;
+  const speedStep = rawSpeedMax >= 900 ? 250 : rawSpeedMax >= 300 ? 40 : 20;
   const dialMaxSpeed = Math.ceil(rawSpeedMax / speedStep) * speedStep;
   const dialMaxRpm = Math.ceil(Math.max(6000, redlineRpm + 500) / 1000) * 1000;
 
@@ -395,7 +395,8 @@ export function createCockpitClusterController(
     ctx.stroke();
 
     // Left: Recessed Speedometer dial | Right: Recessed Tachometer dial
-    drawDial(244, 192, 164, engineRunning ? speedKmh : 0, dialMaxSpeed, speedStep, 'KM/H', false, dimmed);
+    const displaySpeed = Math.abs(speedKmh);
+    drawDial(244, 192, 164, engineRunning ? displaySpeed : 0, dialMaxSpeed, speedStep, 'KM/H', false, dimmed);
     drawDial(780, 192, 164, engineRunning ? rpm : 0, dialMaxRpm, 1000, 'x1000 RPM', true, dimmed);
 
     // Center OEM Multi-Function Info Display (between the two dials — BMW amber / brand-matched!)
@@ -420,10 +421,10 @@ export function createCockpitClusterController(
       ctx.fill();
     }
 
-    // Center Gear Readout (SMG / DCT / Manual)
+    // Center Gear Readout (SMG / DCT / Manual / Reverse)
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const gearText = !engineRunning ? 'P' : gear <= 0 ? 'N' : String(gear);
+    const gearText = !engineRunning ? 'P' : gear < 0 ? 'R' : gear === 0 ? 'N' : String(gear);
     ctx.font = '800 76px "Segoe UI", Arial, sans-serif';
     ctx.fillStyle = dimmed ? '#2c374b' : theme.lcdColor;
     ctx.fillText(gearText, 512, 156);
@@ -435,7 +436,7 @@ export function createCockpitClusterController(
     // Digital Speed Readout
     ctx.font = '700 40px "Segoe UI", Arial, sans-serif';
     ctx.fillStyle = dimmed ? '#354156' : '#f8fafc';
-    ctx.fillText(String(engineRunning ? qSpeed : 0), 512, 238);
+    ctx.fillText(String(engineRunning ? Math.abs(qSpeed) : 0), 512, 238);
 
     ctx.font = '700 13px "Segoe UI", Arial, sans-serif';
     ctx.fillStyle = dimmed ? '#2a3446' : '#94a3b8';

@@ -10,24 +10,36 @@ import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getCarById } from '../config/bmwFleet';
 import { getCameraPreset, getSeatPreset, type SeatId } from '../config/e60Config';
-import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
+import {
+  isRoadDrivingMode,
+  liveDriveMotion,
+  livePerfStats,
+  useConfiguratorStore,
+  type ActiveMenuTab,
+  type ActiveTuningSubTab,
+  type TimeOfDay,
+} from '../store/useConfiguratorStore';
 import { ProceduralBmwModel } from './ProceduralBmwModel';
 import { GlbE60Model } from './GlbE60Model';
-import { StudioVenues } from './components/StudioVenues';
+import { StudioVenues, type SceneVenueId } from './components/StudioVenues';
 import { WeatherEffects3D } from './components/WeatherEffects3D';
+import { DrivingVfx3D } from './components/DrivingVfx3D';
+import { GhostCarStage } from './components/GhostCarStage';
+import { ShowroomCharacter } from './components/ShowroomCharacter';
 
 const CANVAS_CAMERA_CONFIG = {
   position: [5.05, 1.68, 6.25] as [number, number, number],
   fov: 40,
   near: 0.04,
-  far: 220,
+  far: 420,
 };
 
 const CANVAS_GL_CONFIG = {
   antialias: true,
   powerPreference: 'high-performance' as const,
+  stencil: false,
   toneMapping: THREE.ACESFilmicToneMapping,
-  toneMappingExposure: 1.04,
+  toneMappingExposure: 1.08,
 };
 
 const CANVAS_STYLE = { width: '100%', height: '100%' } as const;
@@ -35,37 +47,69 @@ const CANVAS_STYLE = { width: '100%', height: '100%' } as const;
 const _sprungEulerScratch = new THREE.Euler(0, 0, 0, 'XYZ');
 const _rootEulerScratch = new THREE.Euler(0, 0, 0, 'YXZ');
 const _seatLookOffsetScratch = new THREE.Vector3();
+const _hoodLookScratch = new THREE.Vector3();
+const _chasePosScratch = new THREE.Vector3();
+const _chaseLookScratch = new THREE.Vector3();
 const _worldYAxis = new THREE.Vector3(0, 1, 0);
 
+function shortestAngleDiff(from: number, to: number): number {
+  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function lerpAngle(from: number, to: number, t: number): number {
+  return from + shortestAngleDiff(from, to) * t;
+}
+
 /**
- * Computes exact world-space seat eye position matching GlbE60Model's two-level hierarchy
- * (`sprungRef` XYZ Euler + sprungY inside `vehicleRootRef` YXZ Euler + laneX/laneY).
+ * Transforms a vehicle-local point into exact 3D world space matching GlbE60Model's
+ * two-level hierarchy (`sprungRef` XYZ Euler + sprungY inside `vehicleRootRef` YXZ Euler + world x/y/z).
+ */
+function computeVehiclePointWorld(
+  lx: number,
+  ly: number,
+  lz: number,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  out.set(lx, ly, lz);
+  _sprungEulerScratch.set(liveDriveMotion.pitchRad, 0, liveDriveMotion.rollRad, 'XYZ');
+  out.applyEuler(_sprungEulerScratch);
+  out.y += liveDriveMotion.sprungY;
+  _rootEulerScratch.set(
+    liveDriveMotion.rootRotX,
+    liveDriveMotion.heading,
+    liveDriveMotion.rootRotZ,
+    'YXZ',
+  );
+  out.applyEuler(_rootEulerScratch);
+  out.x += liveDriveMotion.x;
+  out.y += liveDriveMotion.y;
+  out.z += liveDriveMotion.z;
+  return out;
+}
+
+/**
+ * Computes exact world-space seat eye position matching GlbE60Model's two-level hierarchy.
  */
 function computeSeatedWorldEye(
   seatId: Exclude<SeatId, 'none'>,
   out: THREE.Vector3,
 ): THREE.Vector3 {
   const seat = getSeatPreset(seatId);
-  out.set(seat.eyePosition[0], seat.eyePosition[1], seat.eyePosition[2]);
-  _sprungEulerScratch.set(liveDriveMotion.pitchRad, 0, liveDriveMotion.rollRad, 'XYZ');
-  out.applyEuler(_sprungEulerScratch);
-  out.y += liveDriveMotion.sprungY;
-  _rootEulerScratch.set(
-    liveDriveMotion.rootRotX,
-    liveDriveMotion.yawRad,
-    liveDriveMotion.rootRotZ,
-    'YXZ',
+  return computeVehiclePointWorld(
+    seat.eyePosition[0],
+    seat.eyePosition[1],
+    seat.eyePosition[2],
+    out,
   );
-  out.applyEuler(_rootEulerScratch);
-  out.x += liveDriveMotion.laneX;
-  out.y += liveDriveMotion.laneY;
-  return out;
 }
 
 /** Rotates local seat look offset by the car's current yaw so driver always faces straight over the steering wheel */
 function computeSeatedLookOffset(
   seatId: Exclude<SeatId, 'none'>,
   out: THREE.Vector3,
+  reverseLook = false,
 ): THREE.Vector3 {
   const seat = getSeatPreset(seatId);
   out.set(
@@ -73,128 +117,255 @@ function computeSeatedLookOffset(
     seat.lookDirection[1] - seat.eyePosition[1],
     seat.lookDirection[2] - seat.eyePosition[2],
   );
-  out.applyAxisAngle(_worldYAxis, liveDriveMotion.yawRad);
+  if (reverseLook) {
+    out.z = -Math.abs(out.z || 0.22);
+    out.x = -out.x;
+    out.y = Math.max(0.015, out.y + 0.02);
+  }
+  out.applyAxisAngle(_worldYAxis, liveDriveMotion.heading);
   return out;
 }
 
-function CameraRig() {
+interface MenuCameraPose {
+  pos: [number, number, number];
+  target: [number, number, number];
+}
+
+function getMenuCameraPose(tab: ActiveMenuTab, sub: ActiveTuningSubTab): MenuCameraPose {
+  if (tab === 'garage') {
+    // Ev Garajı (13.6m x 11m x 3.6m, Z: ±5.5): ön duvar içinde 0.65m güvenli payla geniş 3/4 açı — araç ortada, kapı, lastikler & raflar kadrajda
+    return { pos: [-2.25, 1.25, 4.85], target: [0.25, 0.78, -0.25] };
+  }
+  if (tab === 'tuning') {
+    switch (sub) {
+      case 'motor':
+        return { pos: [2.2, 1.55, 3.4], target: [0, 0.85, 1.3] };
+      case 'wheels':
+        return { pos: [-2.8, 0.75, 1.6], target: [-0.8, 0.45, 1.35] };
+      case 'spoiler':
+      case 'exhaust':
+        return { pos: [3.6, 1.25, -4.8], target: [0, 0.75, -1.2] };
+      case 'optics':
+        // Far & Optik: doğrudan aracın önünden farlara bakan açı
+        return { pos: [0.0, 1.05, 5.1], target: [0, 0.72, 1.4] };
+      case 'paint':
+        // 1. görsel (Tamirci / Boya): geniş 3/4 ön-sağ açı — tüm araç kadrajda, solda Boya Kabini, üst ortada CUSTOMS tabelası & iki lift direği
+        return { pos: [-3.55, 2.17, 6.57], target: [-0.25, 0.75, -0.35] };
+      case 'inspect':
+        return { pos: [4.2, 1.65, 4.4], target: [0, 0.78, 0.1] };
+    }
+  }
+  if (tab === 'map') {
+    return { pos: [6.8, 3.4, 6.2], target: [0, 0.6, 0] };
+  }
+  if (tab === 'settings') {
+    return { pos: [5.0, 1.85, 5.2], target: [0, 0.7, 0] };
+  }
+  // Ana Ekran ('none'): geniş 3/4 ön-sağ kahraman açısı
+  return { pos: [5.4, 2.0, 5.8], target: [0, 0.7, 0] };
+}
+
+const CameraRig = memo(function CameraRig({ effectiveVenue }: { effectiveVenue: SceneVenueId }) {
   const cameraView = useConfiguratorStore((s) => s.cameraView);
+  const cameraFocusNonce = useConfiguratorStore((s) => s.cameraFocusNonce);
+  const activeMenuTab = useConfiguratorStore((s) => s.activeMenuTab);
+  const activeTuningSubTab = useConfiguratorStore((s) => s.activeTuningSubTab);
+  const driveCameraMode = useConfiguratorStore((s) => s.driveCameraMode);
   const seatedSeat = useConfiguratorStore((s) => s.seatedSeat);
   const showroomTour = useConfiguratorStore((s) => s.showroomTour);
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
   const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
+  const cameraSensitivity = useConfiguratorStore((s) => s.cameraSensitivity);
 
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const isTransitioningRef = useRef(false);
-  const targetPos = useRef(new THREE.Vector3(4.6, 1.85, 4.8));
-  const targetLook = useRef(new THREE.Vector3(0, 0.7, 0.1));
-  const prevSeatRef = useRef(seatedSeat);
-  const prevLaneXRef = useRef(0);
-  const prevLaneYRef = useRef(0);
+  const isUserDraggingRef = useRef(false);
+  const lastManualCamNonceRef = useRef(cameraFocusNonce);
+  const targetPos = useRef(new THREE.Vector3(5.4, 2.0, 5.8));
+  const targetLook = useRef(new THREE.Vector3(0, 0.7, 0));
+  const prevCarPosRef = useRef(new THREE.Vector3());
+  const chaseHeadingRef = useRef(0);
+  const chaseGradeRef = useRef(0);
+  const dynDistOffsetRef = useRef(0);
+  const dynFovOffsetRef = useRef(0);
+  const driftCamSwingRef = useRef(0);
   const prevSeatWorldRef = useRef(new THREE.Vector3());
   const prevSeatYawRef = useRef(0);
   const prevSeatApexYawRef = useRef(0);
+  const prevLookBackRef = useRef(false);
+  const savedCockpitLookDirRef = useRef(new THREE.Vector3(0, -0.02, 0.22));
   const seatVecScratchRef = useRef(new THREE.Vector3());
-  const prevCurveAimXRef = useRef(0);
-  const prevCurveCamLagXRef = useRef(0);
   const prevShakeXRef = useRef(0);
   const prevShakeYRef = useRef(0);
   const { camera } = useThree();
 
+  const isRoad = isRoadDrivingMode(drivingMode);
   const isSeated = seatedSeat !== 'none';
+  const isHood = !isSeated && driveCameraMode === 'hood';
+  const isChase =
+    !isSeated && isRoad && (driveCameraMode === 'chase_near' || driveCameraMode === 'chase_far');
+  const isOrbit = !isSeated && !isHood && !isChase;
 
   useEffect(() => {
-    const laneX = liveDriveMotion.laneX;
-    if (seatedSeat !== 'none') {
-      const eyeW = computeSeatedWorldEye(seatedSeat, seatVecScratchRef.current);
-      const lookOff = computeSeatedLookOffset(seatedSeat, _seatLookOffsetScratch);
-      prevSeatWorldRef.current.copy(eyeW);
-      prevSeatYawRef.current = liveDriveMotion.yawRad;
-      prevSeatApexYawRef.current = 0;
-      targetPos.current.copy(eyeW);
-      targetLook.current.copy(eyeW).add(lookOff);
-      isTransitioningRef.current = true;
-    } else {
-      const preset = getCameraPreset(cameraView);
-      targetPos.current.set(preset.position[0] + laneX, preset.position[1], preset.position[2]);
-      targetLook.current.set(preset.target[0] + laneX, preset.target[1], preset.target[2]);
-      isTransitioningRef.current = true;
-    }
-    prevSeatRef.current = seatedSeat;
-  }, [cameraView, seatedSeat]);
-
-  // Smoothly align camera when entering/exiting/restarting Night Highway (handles BOTH exterior & seated cabin cleanly!)
-  useEffect(() => {
-    prevCurveAimXRef.current = 0;
-    prevCurveCamLagXRef.current = 0;
+    const cx = liveDriveMotion.x;
+    const cy = liveDriveMotion.y;
+    const cz = liveDriveMotion.z;
+    const heading = liveDriveMotion.heading;
     prevSeatApexYawRef.current = 0;
     prevShakeXRef.current = 0;
     prevShakeYRef.current = 0;
-    const laneX = liveDriveMotion.laneX;
-    prevLaneXRef.current = laneX;
-    prevLaneYRef.current = liveDriveMotion.laneY;
+    prevCarPosRef.current.set(cx, cy, cz);
+    chaseHeadingRef.current = heading;
+    chaseGradeRef.current = -liveDriveMotion.rootRotX;
+    dynDistOffsetRef.current = 0;
+    dynFovOffsetRef.current = 0;
+    driftCamSwingRef.current = 0;
 
     if (seatedSeat !== 'none') {
       const eyeW = computeSeatedWorldEye(seatedSeat, seatVecScratchRef.current);
       const lookOff = computeSeatedLookOffset(seatedSeat, _seatLookOffsetScratch);
       prevSeatWorldRef.current.copy(eyeW);
-      prevSeatYawRef.current = liveDriveMotion.yawRad;
-      prevSeatApexYawRef.current = 0;
+      prevSeatYawRef.current = heading;
+      savedCockpitLookDirRef.current.copy(lookOff);
       targetPos.current.copy(eyeW);
       targetLook.current.copy(eyeW).add(lookOff);
+      // Instant snap inside road driving so cycling C -> Cockpit never clips through windshield glass
+      if (isRoad) {
+        camera.position.copy(eyeW);
+        if (controlsRef.current) {
+          controlsRef.current.target.copy(targetLook.current);
+        }
+        camera.lookAt(targetLook.current);
+        isTransitioningRef.current = false;
+      } else {
+        isTransitioningRef.current = true;
+      }
+      return;
+    }
+
+    if (driveCameraMode === 'hood') {
+      const eyeW = computeVehiclePointWorld(0, 1.16, 0.44, seatVecScratchRef.current);
+      _hoodLookScratch.set(0, -0.055, 12.0).applyAxisAngle(_worldYAxis, heading);
+      targetPos.current.copy(eyeW);
+      targetLook.current.copy(eyeW).add(_hoodLookScratch);
+      camera.position.copy(eyeW);
+      if (controlsRef.current) {
+        controlsRef.current.target.copy(targetLook.current);
+      }
+      camera.lookAt(targetLook.current);
+      isTransitioningRef.current = false;
+      return;
+    }
+
+    if (isRoad && (driveCameraMode === 'chase_near' || driveCameraMode === 'chase_far')) {
+      const far = driveCameraMode === 'chase_far';
+      const dist = far ? 7.4 : 5.35;
+      const height = far ? 2.38 : 1.82;
+      const lookAhead = far ? 3.2 : 2.5;
+      const lookY = far ? 0.88 : 0.8;
+      const sinH = Math.sin(heading);
+      const cosH = Math.cos(heading);
+      targetPos.current.set(cx - sinH * dist, cy + height, cz - cosH * dist);
+      targetLook.current.set(cx + sinH * lookAhead, cy + lookY, cz + cosH * lookAhead);
+      camera.position.copy(targetPos.current);
+      if (controlsRef.current) {
+        controlsRef.current.target.copy(targetLook.current);
+      }
+      camera.lookAt(targetLook.current);
+      isTransitioningRef.current = false;
+      return;
+    }
+
+    if (isRoad && driveCameraMode === 'orbit') {
+      const sinH = Math.sin(heading);
+      const cosH = Math.cos(heading);
+      const ox = 3.85 * cosH + 4.45 * sinH;
+      const oz = -3.85 * sinH + 4.45 * cosH;
+      targetPos.current.set(cx + ox, cy + 1.72, cz + oz);
+      targetLook.current.set(cx, cy + 0.72, cz);
       isTransitioningRef.current = true;
       return;
     }
-    if (drivingMode === 'highway') {
-      targetPos.current.set(laneX, 1.92, -5.95);
-      targetLook.current.set(laneX, 0.78, 2.2);
+
+    // Manual camera cycle button (setCameraView) overrides menu pose when explicitly triggered
+    if (cameraFocusNonce !== lastManualCamNonceRef.current) {
+      lastManualCamNonceRef.current = cameraFocusNonce;
+      const preset = getCameraPreset(cameraView);
+      targetPos.current.set(preset.position[0] + cx, preset.position[1] + cy, preset.position[2] + cz);
+      targetLook.current.set(preset.target[0] + cx, preset.target[1] + cy, preset.target[2] + cz);
       isTransitioningRef.current = true;
-    } else {
-      const preset = getCameraPreset(useConfiguratorStore.getState().cameraView);
-      targetPos.current.set(...preset.position);
-      targetLook.current.set(...preset.target);
-      isTransitioningRef.current = true;
+      return;
     }
-  }, [drivingMode, seatedSeat, highwayResetNonce]);
+
+    // Dramatic per-tab / per-tuning-subtab camera choreography!
+    const pose = getMenuCameraPose(activeMenuTab, activeTuningSubTab);
+    targetPos.current.set(pose.pos[0] + cx, pose.pos[1] + cy, pose.pos[2] + cz);
+    targetLook.current.set(pose.target[0] + cx, pose.target[1] + cy, pose.target[2] + cz);
+    isTransitioningRef.current = true;
+  }, [
+    camera,
+    cameraView,
+    cameraFocusNonce,
+    activeMenuTab,
+    activeTuningSubTab,
+    seatedSeat,
+    driveCameraMode,
+    drivingMode,
+    highwayResetNonce,
+    isRoad,
+  ]);
 
   useFrame((state, delta) => {
     const controls = controlsRef.current;
     if (!controls) return;
     const dt = Math.min(delta, 0.05);
-    const alpha = 1 - Math.exp(-5.8 * dt);
+    const alpha = 1 - Math.exp(-6.0 * dt);
     let dirtyControls = false;
 
     const st = useConfiguratorStore.getState();
-    const stSpeed = st.speedKmh;
+    const isRoadActive = isRoadDrivingMode(drivingMode);
+    const stSpeed = Math.abs(isRoadActive ? liveDriveMotion.speedKmh : st.speedKmh);
+    const lookBack = liveDriveMotion.lookBackActive;
+    const nowT = state.clock.elapsedTime;
+    const cx = liveDriveMotion.x;
+    const cy = liveDriveMotion.y;
+    const cz = liveDriveMotion.z;
+    const heading = liveDriveMotion.heading;
 
-    // Zero-lag frame-locked tracking (runs at priority 0 AFTER GlbE60Model(-5), Road(-3) & OrbitControls(-1)!):
-    // - Inside cabin (isSeated): HARD-LOCK camera.position directly to THIS FRAME's exact 3D seat eye
-    //   and call camera.lookAt(controls.target) directly (NEVER controls.update()) so OrbitControls never
-    //   swings the eye around the 22cm target pivot during hard 1.6G turns!
-    //   Also blends a subtle ±3° (±0.052 rad) zero-drift apex look-into-corner head turn on Highway curves.
-    // - Exterior chase cam: track laneX & banked road elevation while preserving free 360° orbit!
+    // Decay impact shake monotonically inside camera frame
+    if (liveDriveMotion.crashShake > 0.01) {
+      liveDriveMotion.crashShake = Math.max(0, liveDriveMotion.crashShake - dt * 2.4);
+    }
+
+    // 1. COCKPIT / SEATED CAMERA (driver eye level, live Cluster, subtle yaw-rate look-to-apex, B look-back)
     if (seatedSeat !== 'none') {
       const curEye = computeSeatedWorldEye(seatedSeat, seatVecScratchRef.current);
-      const dYaw = liveDriveMotion.yawRad - prevSeatYawRef.current;
+      const dYaw = shortestAngleDiff(prevSeatYawRef.current, heading);
 
-      // Subtle zero-drift ±3° driver head look into upcoming highway corner apexes
-      const apexSpeedScale = Math.min(1, stSpeed / 120);
+      const apexSpeedScale = Math.min(1, stSpeed / 110);
       const desiredApexYaw =
-        drivingMode === 'highway' && !st.crashed && !isTransitioningRef.current
-          ? THREE.MathUtils.clamp(
-              (liveDriveMotion.lookAheadHeading * 0.28 + liveDriveMotion.lateralG * 0.022) *
-                apexSpeedScale,
-              -0.052,
-              0.052,
-            )
+        isRoadActive && !st.crashed && !isTransitioningRef.current && !lookBack
+          ? THREE.MathUtils.clamp(liveDriveMotion.yawRate * 0.095 * apexSpeedScale, -0.065, 0.065)
           : 0;
-      const apexAlpha = 1 - Math.exp(-4.5 * dt);
+      const apexAlpha = 1 - Math.exp(-5.2 * dt);
       const nextApexYaw = THREE.MathUtils.lerp(prevSeatApexYawRef.current, desiredApexYaw, apexAlpha);
       const dApexYaw = nextApexYaw - prevSeatApexYawRef.current;
       prevSeatApexYawRef.current = nextApexYaw;
 
-      if (isTransitioningRef.current) {
-        // Keep moving seat target locked to the live car while smoothly flying into the cabin
+      if (lookBack) {
+        if (!prevLookBackRef.current) {
+          savedCockpitLookDirRef.current.copy(controls.target).sub(camera.position);
+          if (savedCockpitLookDirRef.current.lengthSq() < 1e-6) {
+            computeSeatedLookOffset(seatedSeat, savedCockpitLookDirRef.current, false);
+          }
+        }
+        computeSeatedLookOffset(seatedSeat, _seatLookOffsetScratch, true);
+        _seatLookOffsetScratch.normalize().multiplyScalar(0.22);
+        camera.position.copy(curEye);
+        controls.target.copy(curEye).add(_seatLookOffsetScratch);
+        camera.lookAt(controls.target);
+        isTransitioningRef.current = false;
+      } else if (isTransitioningRef.current) {
         const dx = curEye.x - prevSeatWorldRef.current.x;
         const dy = curEye.y - prevSeatWorldRef.current.y;
         const dz = curEye.z - prevSeatWorldRef.current.z;
@@ -203,16 +374,20 @@ function CameraRig() {
         targetLook.current.y += dy;
         targetLook.current.z += dz;
         if (Math.abs(dYaw) > 1e-6) {
-          _seatLookOffsetScratch.copy(targetLook.current).sub(targetPos.current).applyAxisAngle(_worldYAxis, dYaw);
+          _seatLookOffsetScratch
+            .copy(targetLook.current)
+            .sub(targetPos.current)
+            .applyAxisAngle(_worldYAxis, dYaw);
           targetLook.current.copy(targetPos.current).add(_seatLookOffsetScratch);
         }
       } else {
-        // Preserve manual mouse head-look direction from OrbitControls (-1), rotate cleanly by exact frame
-        // dYaw + zero-drift dApexYaw, normalize to fixed 0.22m lever arm, and HARD-LOCK camera eye!
-        _seatLookOffsetScratch.copy(controls.target).sub(camera.position);
-        const lenSq = _seatLookOffsetScratch.lengthSq();
-        if (lenSq < 1e-6) {
-          computeSeatedLookOffset(seatedSeat, _seatLookOffsetScratch);
+        if (prevLookBackRef.current) {
+          _seatLookOffsetScratch.copy(savedCockpitLookDirRef.current);
+        } else {
+          _seatLookOffsetScratch.copy(controls.target).sub(camera.position);
+        }
+        if (_seatLookOffsetScratch.lengthSq() < 1e-6) {
+          computeSeatedLookOffset(seatedSeat, _seatLookOffsetScratch, false);
         }
         _seatLookOffsetScratch.normalize().multiplyScalar(0.22);
         const totalSeatYaw = dYaw + dApexYaw;
@@ -227,103 +402,241 @@ function CameraRig() {
       }
 
       prevSeatWorldRef.current.copy(curEye);
-      prevSeatYawRef.current = liveDriveMotion.yawRad;
-      prevLaneXRef.current = liveDriveMotion.laneX;
-      prevLaneYRef.current = liveDriveMotion.laneY;
-    } else {
-      const curLaneX = liveDriveMotion.laneX;
-      const curLaneY = liveDriveMotion.laneY;
-      const laneDeltaX = curLaneX - prevLaneXRef.current;
-      const laneDeltaY = curLaneY - prevLaneYRef.current;
-      if (Math.abs(laneDeltaX) > 1e-5 || Math.abs(laneDeltaY) > 1e-5) {
-        camera.position.x += laneDeltaX;
-        camera.position.y = Math.max(0.42, camera.position.y + laneDeltaY);
-        controls.target.x += laneDeltaX;
-        controls.target.y += laneDeltaY;
-        targetPos.current.x += laneDeltaX;
-        targetPos.current.y += laneDeltaY;
-        targetLook.current.x += laneDeltaX;
-        targetLook.current.y += laneDeltaY;
-        prevLaneXRef.current = curLaneX;
-        prevLaneYRef.current = curLaneY;
-        dirtyControls = true;
+      prevSeatYawRef.current = heading;
+      prevCarPosRef.current.set(cx, cy, cz);
+    } else if (isHood) {
+      // 2. HOOD CAMERA (world-space vehicle-locked, hood reflections, high-speed sensation)
+      const eyeLocalY = lookBack ? 1.38 : 1.16;
+      const eyeLocalZ = lookBack ? -0.35 : 0.44;
+      const curEye = computeVehiclePointWorld(0, eyeLocalY, eyeLocalZ, seatVecScratchRef.current);
+      // Zero continuous low/mid-speed camera shake; imperceptible <=1.2 mm micro-buzz only above 240 km/h, full shake on barrier impact!
+      const speedVib =
+        isRoadActive && !st.crashed
+          ? Math.min(0.0012, Math.max(0, (stSpeed - 240) / 160) * 0.0012) +
+            liveDriveMotion.barrierScrape * 0.008
+          : 0;
+      const impactVib = liveDriveMotion.crashShake * 0.048;
+      const totalVib = speedVib + impactVib;
+      const vibX = totalVib > 1e-4 ? Math.sin(nowT * 46) * totalVib : 0;
+      const vibY = totalVib > 1e-4 ? Math.cos(nowT * 58) * totalVib * 0.6 : 0;
+
+      const aimYaw = lookBack
+        ? heading + Math.PI
+        : heading + THREE.MathUtils.clamp(liveDriveMotion.yawRate * 0.06, -0.075, 0.075);
+      // Match longitudinal road slope pitch so uphill climbs rise cleanly across the hood!
+      const hoodGradeY = Math.sin(-liveDriveMotion.rootRotX) * (lookBack ? -12.0 : 12.0);
+      _hoodLookScratch
+        .set(0, (lookBack ? -0.04 : -0.055) + hoodGradeY, 12.0)
+        .applyAxisAngle(_worldYAxis, aimYaw);
+
+      camera.position.set(curEye.x + vibX, curEye.y + vibY, curEye.z);
+      controls.target.copy(camera.position).add(_hoodLookScratch);
+      camera.lookAt(controls.target);
+      prevCarPosRef.current.set(cx, cy, cz);
+    } else if (isChase) {
+      // 3. ICONIC FORZA HORIZON 5 CHASE CAMERA (70% velocity vector + 30% heading, accel/brake spring offset & drift side profile!)
+      const isFar = driveCameraMode === 'chase_far';
+      const baseDist = isFar ? 7.4 : 5.35;
+      const height = isFar ? 2.38 : 1.82;
+      const lookAhead = isFar ? 3.2 : 2.5;
+      const lookY = isFar ? 0.88 : 0.8;
+
+      const planarSpeed = Math.hypot(liveDriveMotion.vx, liveDriveMotion.vz);
+      const isMovingForward = planarSpeed > 2.2 && liveDriveMotion.vLong > 1.0;
+
+      const driftIntensity = liveDriveMotion.driftIntensity;
+      const driftAngle = isMovingForward ? liveDriveMotion.driftAngleRad : 0;
+
+      // Exact FH5 blend: 70% velocity vector + 30% vehicle heading smoothly ramped above walking speed
+      let targetChaseH = heading;
+      let fwdBlend = 0;
+      if (isMovingForward) {
+        const velHeading = Math.atan2(liveDriveMotion.vx, liveDriveMotion.vz);
+        const speedT = THREE.MathUtils.clamp((planarSpeed - 2.2) / 6.8, 0, 1);
+        fwdBlend = speedT * speedT * (3 - 2 * speedT);
+        targetChaseH = lerpAngle(heading, velHeading, 0.7 * fwdBlend);
       }
-    }
 
-    // Dynamic chase apex look-ahead + subtle outward corner swing in Night Highway
-    const speedFactor = Math.min(1, stSpeed / 140);
-    const desiredAimX =
-      drivingMode === 'highway' && !isSeated && !st.crashed
-        ? THREE.MathUtils.clamp(liveDriveMotion.lookAheadHeading * 5.0 * speedFactor, -3.2, 3.2)
-        : 0;
-    const desiredCamLagX =
-      drivingMode === 'highway' && !isSeated && !st.crashed
-        ? THREE.MathUtils.clamp(-liveDriveMotion.lateralG * 0.42, -0.58, 0.58)
-        : 0;
-    const aimAlpha = 1 - Math.exp(-4.2 * dt);
-    const nextAimX = THREE.MathUtils.lerp(prevCurveAimXRef.current, desiredAimX, aimAlpha);
-    const nextCamLagX = THREE.MathUtils.lerp(prevCurveCamLagXRef.current, desiredCamLagX, aimAlpha);
-    const aimDeltaX = nextAimX - prevCurveAimXRef.current;
-    const camLagDeltaX = nextCamLagX - prevCurveCamLagXRef.current;
-    if (Math.abs(aimDeltaX) > 1e-5 || Math.abs(camLagDeltaX) > 1e-5) {
-      controls.target.x += aimDeltaX;
-      targetLook.current.x += aimDeltaX;
-      camera.position.x += camLagDeltaX;
-      targetPos.current.x += camLagDeltaX;
-      prevCurveAimXRef.current = nextAimX;
-      prevCurveCamLagXRef.current = nextCamLagX;
-      dirtyControls = true;
-    }
+      // Spring-damper (1 - exp(-k * dt)): silky smooth follow that opens slightly during drifts & centers jitter-free on exit
+      const headingStiffness = isMovingForward
+        ? THREE.MathUtils.lerp(5.8, 3.6, Math.min(1, driftIntensity + Math.abs(driftAngle) * 1.2))
+        : 3.6;
+      chaseHeadingRef.current = lerpAngle(
+        chaseHeadingRef.current,
+        targetChaseH,
+        1 - Math.exp(-headingStiffness * dt),
+      );
 
-    // Zero-drift damped micro-rumble strictly OUTSIDE cabin (cockpit camera stays 100% rock-steady at 330 km/h!)
-    const nowT = state.clock.elapsedTime;
-    const highSpeedVib =
-      drivingMode === 'highway' && !isSeated && !st.crashed
-        ? Math.max(0, (stSpeed - 185) / 160) * 0.0085 + liveDriveMotion.barrierScrape * 0.022
-        : 0;
-    const crashVib =
-      liveDriveMotion.crashShake > 0.01
-        ? liveDriveMotion.crashShake * (isSeated ? 0.045 : 0.16)
-        : 0;
-    if (liveDriveMotion.crashShake > 0.01) {
-      liveDriveMotion.crashShake = Math.max(0, liveDriveMotion.crashShake - dt * 2.4);
-    }
-    const totalVib = highSpeedVib + crashVib;
-    const nextShakeX = totalVib > 1e-4 ? Math.sin(nowT * 42) * totalVib : 0;
-    const nextShakeY = totalVib > 1e-4 ? Math.cos(nowT * 54) * totalVib * 0.65 : 0;
-    const dShakeX = nextShakeX - prevShakeXRef.current;
-    const dShakeY = nextShakeY - prevShakeYRef.current;
-    if (Math.abs(dShakeX) > 1e-5 || Math.abs(dShakeY) > 1e-5) {
-      // Translate BOTH camera & target together so viewing angle NEVER whips violently around short cabin pivots!
-      camera.position.x += dShakeX;
-      camera.position.y = Math.max(0.45, camera.position.y + dShakeY);
-      controls.target.x += dShakeX;
-      controls.target.y += dShakeY;
-      prevShakeXRef.current = nextShakeX;
-      prevShakeYRef.current = nextShakeY;
-      if (isSeated) {
+      // Dynamic acceleration lean-back / braking lean-in distance & FOV offsets (zero allocation!)
+      const clampedLongG = THREE.MathUtils.clamp(liveDriveMotion.longG, -1.6, 1.6);
+      const targetDynDist =
+        clampedLongG >= 0
+          ? Math.min(0.56, clampedLongG * 0.42)
+          : Math.max(-0.42, clampedLongG * 0.30);
+      const targetDynFov =
+        clampedLongG >= 0
+          ? Math.min(4.2, clampedLongG * 3.1)
+          : Math.max(-2.0, clampedLongG * 1.6);
+      const dynSpringAlpha = 1 - Math.exp(-5.4 * dt);
+      dynDistOffsetRef.current += (targetDynDist - dynDistOffsetRef.current) * dynSpringAlpha;
+      dynFovOffsetRef.current += (targetDynFov - dynFovOffsetRef.current) * dynSpringAlpha;
+
+      // Subtle FH5 outward lateral drift swing showcasing side profile, opposite-lock front wheels & rear tire smoke!
+      const targetDriftSwing =
+        THREE.MathUtils.clamp(Math.sin(driftAngle) * 1.12, -0.76, 0.76) * fwdBlend;
+      driftCamSwingRef.current +=
+        (targetDriftSwing - driftCamSwingRef.current) * (1 - Math.exp(-4.8 * dt));
+
+      // Smoothly adapt chase camera pitch to longitudinal road grade (-rootRotX > 0 = uphill in travel direction!)
+      const targetTravelGrade = THREE.MathUtils.clamp(-liveDriveMotion.rootRotX, -0.14, 0.14);
+      chaseGradeRef.current = THREE.MathUtils.lerp(
+        chaseGradeRef.current,
+        targetTravelGrade,
+        1 - Math.exp(-4.5 * dt),
+      );
+      const sinGrade = Math.sin(chaseGradeRef.current);
+
+      if (lookBack) {
+        const sinH = Math.sin(heading);
+        const cosH = Math.cos(heading);
+        camera.position.set(
+          cx + sinH * baseDist * 0.94,
+          cy + height * 0.94 + sinGrade * baseDist * 0.55,
+          cz + cosH * baseDist * 0.94,
+        );
+        controls.target.set(
+          cx - sinH * 2.5,
+          cy + lookY - sinGrade * 2.5 * 0.85,
+          cz - cosH * 2.5,
+        );
         camera.lookAt(controls.target);
       } else {
+        const camH = chaseHeadingRef.current;
+        const sinC = Math.sin(camH);
+        const cosC = Math.cos(camH);
+        const sinCar = Math.sin(heading);
+        const cosCar = Math.cos(heading);
+
+        // Zero continuous wobble below 240 km/h; at 240+ km/h cap imperceptibly at <=1.5 mm; real shake only on barrier impact!
+        const highSpeedVib = !st.crashed
+          ? Math.min(0.0015, Math.max(0, (stSpeed - 240) / 160) * 0.0015) +
+            liveDriveMotion.barrierScrape * 0.014
+          : 0;
+        const crashVib = liveDriveMotion.crashShake * 0.14;
+        const totalVib = highSpeedVib + crashVib;
+        const vibLat = totalVib > 1e-4 ? Math.sin(nowT * 44) * totalVib : 0;
+        const vibY = totalVib > 1e-4 ? Math.cos(nowT * 56) * totalVib * 0.65 : 0;
+        const vibX = vibLat * cosC;
+        const vibZ = -vibLat * sinC;
+
+        const speedPullback = Math.min(0.65, Math.max(0, (stSpeed - 170) / 220));
+        const driftPullback = driftIntensity * 0.42;
+        const effDist = Math.max(
+          3.8,
+          baseDist + speedPullback + driftPullback + dynDistOffsetRef.current,
+        );
+
+        // Lateral swing vector perpendicular to camH (+left = (cosC, -sinC))
+        const swingX = driftCamSwingRef.current * cosC;
+        const swingZ = -driftCamSwingRef.current * sinC;
+
+        // Uphill (+sinGrade): rear camera drops gently along ascending road plane & look target climbs with the road
+        const camGradeOffsetY = -sinGrade * effDist * 0.68;
+        const lookGradeOffsetY = sinGrade * lookAhead * 1.12;
+
+        _chasePosScratch.set(
+          cx - sinC * effDist + swingX + vibX,
+          cy + Math.max(1.05, height + camGradeOffsetY) + vibY,
+          cz - cosC * effDist + swingZ + vibZ,
+        );
+        _chaseLookScratch.set(
+          cx + sinCar * lookAhead + swingX * 0.22 + vibX * 0.45,
+          cy + lookY + lookGradeOffsetY + vibY * 0.45,
+          cz + cosCar * lookAhead + swingZ * 0.22 + vibZ * 0.45,
+        );
+
+        const distSq = camera.position.distanceToSquared(_chasePosScratch);
+        const snapNow = prevLookBackRef.current || distSq > 900;
+        const posAlpha = snapNow ? 1 : 1 - Math.exp(-11.8 * dt);
+        const lookAlpha = snapNow ? 1 : 1 - Math.exp(-14.5 * dt);
+        camera.position.lerp(_chasePosScratch, posAlpha);
+        controls.target.lerp(_chaseLookScratch, lookAlpha);
+        camera.lookAt(controls.target);
+      }
+
+      prevCarPosRef.current.set(cx, cy, cz);
+    } else {
+      // 4. FREE / PHOTO ORBIT MODE & STATIC SHOWROOM (tracks moving vehicle anywhere in 3D world)
+      const dx = cx - prevCarPosRef.current.x;
+      const dy = cy - prevCarPosRef.current.y;
+      const dz = cz - prevCarPosRef.current.z;
+      if (Math.abs(dx) > 1e-5 || Math.abs(dy) > 1e-5 || Math.abs(dz) > 1e-5) {
+        camera.position.x += dx;
+        camera.position.y += dy;
+        camera.position.z += dz;
+        controls.target.x += dx;
+        controls.target.y += dy;
+        controls.target.z += dz;
+        targetPos.current.x += dx;
+        targetPos.current.y += dy;
+        targetPos.current.z += dz;
+        targetLook.current.x += dx;
+        targetLook.current.y += dy;
+        targetLook.current.z += dz;
+        prevCarPosRef.current.set(cx, cy, cz);
         dirtyControls = true;
+      }
+
+      const crashVib = liveDriveMotion.crashShake > 0.01 ? liveDriveMotion.crashShake * 0.14 : 0;
+      const nextShakeX = crashVib > 1e-4 ? Math.sin(nowT * 42) * crashVib : 0;
+      const nextShakeY = crashVib > 1e-4 ? Math.cos(nowT * 54) * crashVib * 0.65 : 0;
+      const dShakeX = nextShakeX - prevShakeXRef.current;
+      const dShakeY = nextShakeY - prevShakeYRef.current;
+      if (Math.abs(dShakeX) > 1e-5 || Math.abs(dShakeY) > 1e-5) {
+        camera.position.x += dShakeX;
+        camera.position.y += dShakeY;
+        controls.target.x += dShakeX;
+        controls.target.y += dShakeY;
+        prevShakeXRef.current = nextShakeX;
+        prevShakeYRef.current = nextShakeY;
+        dirtyControls = true;
+      }
+
+      if (dirtyControls && !isUserDraggingRef.current) {
+        controls.update();
       }
     }
 
-    if (dirtyControls && !isSeated) {
-      controls.update();
-    }
+    prevLookBackRef.current = lookBack;
 
-    // Smoothly widen FOV inside cabin and progressively during high-speed highway runs (38° -> 46.5°)
+    // Speed-sensitive FOV with subtle 180+ km/h widening
     if (camera instanceof THREE.PerspectiveCamera) {
-      const speedKick =
-        drivingMode === 'highway' ? Math.min(8.5, Math.max(0, (stSpeed - 80) / 28)) : 0;
-      const desiredFov = isSeated ? 64 : 38 + speedKick;
-      if (Math.abs(camera.fov - desiredFov) > 0.1) {
+      const baseSpeedKick = isRoadActive ? Math.min(5.5, Math.max(0, (stSpeed - 65) / 36)) : 0;
+      const highSpeedKick = isRoadActive ? Math.min(4.8, Math.max(0, (stSpeed - 180) / 36)) : 0;
+      let desiredFov = 38 + (isRoadActive ? baseSpeedKick * 0.5 : 0);
+      if (isSeated) {
+        desiredFov = 64 + highSpeedKick * 0.45;
+      } else if (isHood) {
+        desiredFov = 52 + baseSpeedKick * 0.85 + highSpeedKick;
+      } else if (isChase) {
+        desiredFov =
+          (driveCameraMode === 'chase_far' ? 42 : 39) +
+          baseSpeedKick +
+          highSpeedKick +
+          dynFovOffsetRef.current;
+      }
+      if (Math.abs(camera.fov - desiredFov) > 0.08) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, desiredFov, alpha);
         camera.updateProjectionMatrix();
       }
     }
 
-    if (isTransitioningRef.current && !showroomTour) {
+    const wantAutoRotate =
+      isOrbit && (showroomTour || (!isRoadActive && activeMenuTab === 'none'));
+
+    if (isTransitioningRef.current && (isSeated || isOrbit)) {
+      // Disable OrbitControls autoRotate during lerp so it NEVER fights the camera transition!
+      controls.autoRotate = false;
       camera.position.lerp(targetPos.current, alpha);
       controls.target.lerp(targetLook.current, alpha);
       if (isSeated) {
@@ -333,53 +646,78 @@ function CameraRig() {
       }
 
       if (
-        camera.position.distanceTo(targetPos.current) < 0.012 &&
-        controls.target.distanceTo(targetLook.current) < 0.012
+        camera.position.distanceTo(targetPos.current) < 0.015 &&
+        controls.target.distanceTo(targetLook.current) < 0.015
       ) {
+        camera.position.copy(targetPos.current);
+        controls.target.copy(targetLook.current);
         if (isSeated) {
-          camera.position.copy(targetPos.current);
-          controls.target.copy(targetLook.current);
           camera.lookAt(controls.target);
+        } else {
+          controls.update();
         }
         isTransitioningRef.current = false;
       }
+    } else if (isOrbit) {
+      controls.autoRotate = wantAutoRotate;
+      controls.autoRotateSpeed = showroomTour ? 0.95 : 0.48;
+    }
+
+    // Prevent camera from ever clipping through indoor walls, ceiling, shelves, or lift posts!
+    if (!isRoadActive && !isSeated) {
+      if (effectiveVenue === 'home_garage') {
+        camera.position.x = THREE.MathUtils.clamp(camera.position.x, -6.1, 6.1);
+        camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.35, 3.25);
+        camera.position.z = THREE.MathUtils.clamp(camera.position.z, -4.9, 4.95);
+      } else if (effectiveVenue === 'mechanic_shop') {
+        camera.position.x = THREE.MathUtils.clamp(camera.position.x, -7.5, 7.5);
+        camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.35, 4.65);
+        camera.position.z = THREE.MathUtils.clamp(camera.position.z, -6.8, 6.8);
+      }
     }
   });
+
+  const orbitMaxDistance =
+    effectiveVenue === 'home_garage'
+      ? 5.1
+      : effectiveVenue === 'mechanic_shop'
+        ? 6.8
+        : 11.5;
 
   return (
     <OrbitControls
       ref={controlsRef}
       makeDefault
-      enableDamping={!isSeated}
+      enabled={isOrbit || isSeated}
+      enableDamping={isOrbit}
       dampingFactor={0.07}
       enablePan={false}
-      enableZoom={!isSeated}
-      autoRotate={showroomTour && !isSeated}
-      autoRotateSpeed={0.95}
-      rotateSpeed={isSeated ? -0.45 : 0.75}
+      enableZoom={isOrbit}
+      autoRotate={isOrbit && (showroomTour || (!isRoad && activeMenuTab === 'none'))}
+      autoRotateSpeed={showroomTour ? 0.95 : 0.48}
+      rotateSpeed={(isSeated ? -0.45 : 0.75) * cameraSensitivity}
       minDistance={isSeated ? 0.05 : 2.4}
-      maxDistance={isSeated ? 0.28 : 11.5}
+      maxDistance={isSeated ? 0.28 : orbitMaxDistance}
       minPolarAngle={isSeated ? 0.45 : 0.18}
       maxPolarAngle={isSeated ? Math.PI - 0.45 : Math.PI / 2 - 0.03}
       onStart={() => {
         isTransitioningRef.current = false;
+        isUserDraggingRef.current = true;
+      }}
+      onEnd={() => {
+        isUserDraggingRef.current = false;
       }}
     />
   );
-}
+});
 
 /**
  * Permanently mounted vehicle light & flame rig living OUTSIDE the car <Suspense> boundary.
  * Keeps NUM_POINT_LIGHTS & NUM_SPOT_LIGHTS 100% constant across all 39 cars, braking,
  * headlights, hood/trunk toggles, and car switches -> ZERO WebGL shader recompilations!
  */
-function VehicleLightRig() {
+const VehicleLightRig = memo(function VehicleLightRig() {
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
-  const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
-  const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
-  const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
-  const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
-  const engineRunning = useConfiguratorStore((s) => s.engineRunning);
 
   const car = getCarById(activeCarId);
   const rootRef = useRef<THREE.Group>(null);
@@ -398,41 +736,41 @@ function VehicleLightRig() {
   }, []);
 
   useFrame(() => {
+    const st = useConfiguratorStore.getState();
     if (rootRef.current) {
-      const bank = liveDriveMotion.roadBankRad;
       rootRef.current.rotation.order = 'YXZ';
       rootRef.current.position.set(
-        liveDriveMotion.laneX,
-        liveDriveMotion.laneX * Math.sin(bank) + rideHeightMm / 1000,
-        0,
+        liveDriveMotion.x,
+        liveDriveMotion.y + st.rideHeightMm / 1000,
+        liveDriveMotion.z,
       );
       rootRef.current.rotation.set(
-        -liveDriveMotion.roadGradeRad,
-        liveDriveMotion.yawRad,
-        bank,
+        liveDriveMotion.rootRotX,
+        liveDriveMotion.heading,
+        liveDriveMotion.rootRotZ,
       );
     }
-    // Adaptive curve-aiming Xenon beams illuminate upcoming highway bend apexes
-    const curveAimX = THREE.MathUtils.clamp(liveDriveMotion.lookAheadHeading * 17.5, -9.5, 9.5);
-    headlightTargets.left.position.x = 0.66 + curveAimX;
-    headlightTargets.right.position.x = -0.66 + curveAimX;
+    // Adaptive steering-coupled Xenon beams swivel cleanly with physical steerAngle!
+    const steerAimX = THREE.MathUtils.clamp(liveDriveMotion.steerAngle * 14.5, -7.5, 7.5);
+    headlightTargets.left.position.x = 0.66 + steerAimX;
+    headlightTargets.right.position.x = -0.66 + steerAimX;
 
     if (brakeLightRef.current) {
-      brakeLightRef.current.intensity = useConfiguratorStore.getState().braking ? 2.4 : 0;
+      brakeLightRef.current.intensity = st.braking ? 2.4 : 0;
     }
     if (hoodLightRef.current) {
       hoodLightRef.current.intensity =
-        hoodOpen && liveDriveMotion.hasHoodPivot ? (engineRunning ? 0.85 : 0.7) : 0;
+        st.hoodOpen && liveDriveMotion.hasHoodPivot ? (st.engineRunning ? 0.85 : 0.7) : 0;
     }
     if (trunkLightRef.current) {
-      trunkLightRef.current.intensity = trunkOpen && liveDriveMotion.hasTrunkPivot ? 0.55 : 0;
+      trunkLightRef.current.intensity = st.trunkOpen && liveDriveMotion.hasTrunkPivot ? 0.55 : 0;
     }
     // Selektör (F key) double high-beam flash beam spike!
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const flashRem = liveDriveMotion.highBeamFlashUntil - nowMs;
     const flashPulse = flashRem > 300 || (flashRem > 40 && flashRem < 200);
-    const isHighwayNow = useConfiguratorStore.getState().drivingMode === 'highway';
-    const spotInt = flashPulse ? 145 : headlightsOn ? (isHighwayNow ? 64 : 24) : 0;
+    const isRoadNow = isRoadDrivingMode(st.drivingMode);
+    const spotInt = flashPulse ? 145 : st.headlightsOn ? (isRoadNow ? 64 : 24) : 0;
     if (leftHeadlightRef.current) leftHeadlightRef.current.intensity = spotInt;
     if (rightHeadlightRef.current) rightHeadlightRef.current.intensity = spotInt;
   }, -3);
@@ -469,7 +807,7 @@ function VehicleLightRig() {
         angle={0.44}
         penumbra={0.62}
         decay={1.45}
-        intensity={headlightsOn ? 24 : 0}
+        intensity={0}
         distance={68}
         color="#e8f3ff"
       />
@@ -480,50 +818,234 @@ function VehicleLightRig() {
         angle={0.44}
         penumbra={0.62}
         decay={1.45}
-        intensity={headlightsOn ? 24 : 0}
+        intensity={0}
         distance={68}
         color="#e8f3ff"
       />
     </group>
   );
-}
+});
+
+const FRAME_HIST_CAP = 240;
+
+/**
+ * Lightweight zero-allocation WebGL frame-time & renderer.info sampler for the F4 Hitch Monitor,
+ * plus initial idle async shader pre-warm (`gl.compileAsync`).
+ */
+const PerfStatsBridge = memo(function PerfStatsBridge() {
+  const { gl, scene, camera } = useThree();
+  const lastNowRef = useRef(0);
+  const histMsRef = useRef(new Float32Array(FRAME_HIST_CAP));
+  const histTimeRef = useRef(new Float64Array(FRAME_HIST_CAP));
+  const histIdxRef = useRef(0);
+  const histCountRef = useRef(0);
+  const smoothFpsRef = useRef(60);
+
+  // Initial idle shader pre-warm so every mounted venue & material compiles once off-critical-path
+  useEffect(() => {
+    if (typeof gl.compileAsync !== 'function') return;
+    let cancelled = false;
+    const run = () => {
+      if (cancelled) return;
+      void gl.compileAsync(scene, camera).catch(() => {});
+    };
+    const hasIdle = typeof window.requestIdleCallback === 'function';
+    const handle = hasIdle
+      ? window.requestIdleCallback(run, { timeout: 1200 })
+      : window.setTimeout(run, 180);
+    return () => {
+      cancelled = true;
+      if (hasIdle && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(handle);
+      } else {
+        window.clearTimeout(handle);
+      }
+    };
+  }, [gl, scene, camera]);
+
+  useFrame(() => {
+    if (!useConfiguratorStore.getState().perfMonitorVisible) {
+      lastNowRef.current = 0;
+      return;
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (lastNowRef.current > 0) {
+      const frameMs = Math.max(0.5, now - lastNowRef.current);
+      const instFps = Math.min(240, 1000 / frameMs);
+      smoothFpsRef.current += (instFps - smoothFpsRef.current) * 0.14;
+
+      const idx = histIdxRef.current;
+      histMsRef.current[idx] = frameMs;
+      histTimeRef.current[idx] = now;
+      histIdxRef.current = (idx + 1) % FRAME_HIST_CAP;
+      if (histCountRef.current < FRAME_HIST_CAP) histCountRef.current++;
+
+      if (frameMs > 20) {
+        livePerfStats.hitchCount += 1;
+      }
+
+      const cutoff = now - 3000;
+      let max3s = frameMs;
+      const count = histCountRef.current;
+      const msArr = histMsRef.current;
+      const tArr = histTimeRef.current;
+      for (let i = 0; i < count; i++) {
+        if (tArr[i] >= cutoff && msArr[i] > max3s) {
+          max3s = msArr[i];
+        }
+      }
+
+      livePerfStats.fps = smoothFpsRef.current;
+      livePerfStats.frameMs = frameMs;
+      livePerfStats.maxFrameMs3s = max3s;
+    }
+    lastNowRef.current = now;
+
+    const info = gl.info;
+    livePerfStats.drawCalls = info.render.calls;
+    livePerfStats.triangles = info.render.triangles;
+    livePerfStats.programs = info.programs ? info.programs.length : 0;
+    livePerfStats.geometries = info.memory.geometries;
+    livePerfStats.textures = info.memory.textures;
+  }, 10);
+
+  return null;
+});
 
 /**
  * Registers an on-demand crisp WebGL PNG screenshot bridge without enabling preserveDrawingBuffer
  * (keeps 100+ FPS zero-copy swapchain while allowing instant Photo Mode downloads!).
  */
-function PhotoCaptureBridge() {
+type DriveMapPreviewId = 'mountain' | 'highway' | 'topspeed' | 'dyno';
+
+const MAP_PREVIEW_SPECS: Record<
+  DriveMapPreviewId,
+  { pos: [number, number, number]; look: [number, number, number] }
+> = {
+  mountain: { pos: [0.8, 3.6, -10.5], look: [0, 1.8, 38] },
+  highway: { pos: [0.6, 3.8, -12.0], look: [0, 1.5, 42] },
+  topspeed: { pos: [0.5, 3.2, -11.5], look: [0, 1.4, 48] },
+  dyno: { pos: [4.4, 2.1, 4.9], look: [0, 0.85, 0] },
+};
+
+const cachedDriveMapPreviews: Partial<Record<DriveMapPreviewId, string>> = {};
+
+function waitFrames(count: number): Promise<void> {
+  return new Promise((resolve) => {
+    let rem = count;
+    const step = () => {
+      rem -= 1;
+      if (rem <= 0) resolve();
+      else window.requestAnimationFrame(step);
+    };
+    window.requestAnimationFrame(step);
+  });
+}
+
+const PhotoCaptureBridge = memo(function PhotoCaptureBridge() {
   const { gl, scene, camera } = useThree();
   useEffect(() => {
-    const win = window as unknown as { __captureStudioPng?: () => string };
+    const win = window as unknown as {
+      __captureStudioPng?: () => string;
+      __captureDriveMapPreviews?: (
+        onEach?: (id: DriveMapPreviewId, dataUrl: string) => void,
+      ) => Promise<Partial<Record<DriveMapPreviewId, string>>>;
+    };
     win.__captureStudioPng = () => {
       gl.render(scene, camera);
       return gl.domElement.toDataURL('image/png');
     };
+    win.__captureDriveMapPreviews = async (onEach) => {
+      const ids: DriveMapPreviewId[] = ['mountain', 'highway', 'topspeed', 'dyno'];
+      const missing = ids.filter((id) => !cachedDriveMapPreviews[id]);
+      if (missing.length === 0) {
+        return { ...cachedDriveMapPreviews };
+      }
+
+      const prevState = useConfiguratorStore.getState();
+      const snap = {
+        venueId: prevState.venueId,
+        drivingMode: prevState.drivingMode,
+        nightMode: prevState.nightMode,
+        timeOfDay: prevState.timeOfDay,
+        weatherMode: prevState.weatherMode,
+        headlightsOn: prevState.headlightsOn,
+        engineRunning: prevState.engineRunning,
+        speedKmh: prevState.speedKmh,
+        gear: prevState.gear,
+        rpm: prevState.rpm,
+      };
+      const prevCamPos = camera.position.clone();
+      const prevCamQuat = camera.quaternion.clone();
+
+      // Downscale capture canvas for crisp, fast thumbnails (480x270)
+      const thumbCanvas = document.createElement('canvas');
+      thumbCanvas.width = 480;
+      thumbCanvas.height = 270;
+      const thumbCtx = thumbCanvas.getContext('2d');
+
+      try {
+        for (const id of missing) {
+          useConfiguratorStore.setState({
+            venueId: id,
+            nightMode: id === 'highway',
+            timeOfDay: id === 'highway' ? 'night' : 'noon',
+            weatherMode: 'clear',
+          });
+          await waitFrames(3);
+          const spec = MAP_PREVIEW_SPECS[id];
+          camera.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+          camera.lookAt(spec.look[0], spec.look[1], spec.look[2]);
+          camera.updateMatrixWorld();
+          gl.render(scene, camera);
+
+          let dataUrl: string;
+          if (thumbCtx) {
+            thumbCtx.drawImage(gl.domElement, 0, 0, thumbCanvas.width, thumbCanvas.height);
+            dataUrl = thumbCanvas.toDataURL('image/jpeg', 0.84);
+          } else {
+            dataUrl = gl.domElement.toDataURL('image/jpeg', 0.78);
+          }
+          cachedDriveMapPreviews[id] = dataUrl;
+          onEach?.(id, dataUrl);
+        }
+      } finally {
+        useConfiguratorStore.setState(snap);
+        camera.position.copy(prevCamPos);
+        camera.quaternion.copy(prevCamQuat);
+        camera.updateMatrixWorld();
+      }
+      return { ...cachedDriveMapPreviews };
+    };
     return () => {
       delete win.__captureStudioPng;
+      delete win.__captureDriveMapPreviews;
     };
   }, [gl, scene, camera]);
   return null;
-}
+});
 
 /**
- * Mutates Three.js Scene background & Fog in-place (ZERO destroy/recreate -> zero shader stall on venue switches!)
+ * Mutates Three.js Scene background & exponential atmospheric depth fog (FogExp2) in-place.
+ * Allocated ONCE for ZERO shader recompilations across venue, weather, and time-of-day switches!
+ * Also smoothly deepens alpine summit mist in Mountain Biome 5 (Sisli Zirve).
  */
-function SceneAtmosphere({
+const SceneAtmosphere = memo(function SceneAtmosphere({
   bgHex,
-  fogNear,
-  fogFar,
+  fogDensity,
+  isMountain,
 }: {
   bgHex: string;
-  fogNear: number;
-  fogFar: number;
+  fogDensity: number;
+  isMountain: boolean;
 }) {
   const { scene } = useThree();
   const bgRef = useRef<THREE.Color | null>(null);
-  const fogRef = useRef<THREE.Fog | null>(null);
+  const fogRef = useRef<THREE.FogExp2 | null>(null);
+  const baseDensityRef = useRef(fogDensity);
 
   useEffect(() => {
+    baseDensityRef.current = fogDensity;
     if (!bgRef.current) {
       bgRef.current = new THREE.Color(bgHex);
       scene.background = bgRef.current;
@@ -531,31 +1053,123 @@ function SceneAtmosphere({
       bgRef.current.set(bgHex);
     }
     if (!fogRef.current) {
-      fogRef.current = new THREE.Fog(bgHex, fogNear, fogFar);
+      fogRef.current = new THREE.FogExp2(bgHex, fogDensity);
       scene.fog = fogRef.current;
     } else {
       fogRef.current.color.set(bgHex);
-      fogRef.current.near = fogNear;
-      fogRef.current.far = fogFar;
+      fogRef.current.density = fogDensity;
     }
-  }, [scene, bgHex, fogNear, fogFar]);
+  }, [scene, bgHex, fogDensity]);
+
+  useFrame((_, delta) => {
+    const fog = fogRef.current;
+    if (!fog || !isMountain) return;
+    // Biome 5 (Sisli Zirve: 5200m..6400m) smoothly thickens alpine mist; tunnel keeps clean contrast
+    const summitBlend = THREE.MathUtils.clamp((liveDriveMotion.routeProgressMeters - 5050) / 850, 0, 1);
+    const targetDensity = liveDriveMotion.inTunnel
+      ? baseDensityRef.current * 0.75
+      : baseDensityRef.current * (1 + summitBlend * 0.55);
+    fog.density = THREE.MathUtils.lerp(fog.density, targetDensity, 1 - Math.exp(-3.5 * Math.min(delta, 0.05)));
+  }, -3);
 
   return null;
-}
+});
 
-const DIR_KEY_POS: [number, number, number] = [7, 11, 8];
-const DIR_FILL_POS: [number, number, number] = [-7, 5, -6];
-const SHADOW_MAP_SIZE: [number, number] = [1024, 1024];
+const SHADOW_MAP_SIZE_PERF: [number, number] = [1024, 1024];
+const SHADOW_MAP_SIZE_ULTRA: [number, number] = [1024, 1024];
 const CABIN_DOME_POS: [number, number, number] = [0, 1.32, -0.25];
 const LF_TOP_POS: [number, number, number] = [0, 7.5, 0];
 const LF_TOP_ROT: [number, number, number] = [Math.PI / 2, 0, 0];
-const LF_TOP_SCALE: [number, number, number] = [16, 7, 1];
-const LF_RIGHT_POS: [number, number, number] = [7, 3.2, 2.5];
+const LF_TOP_SCALE: [number, number, number] = [18, 8, 1];
+const LF_RIGHT_POS: [number, number, number] = [7.5, 3.2, 2.5];
 const LF_RIGHT_ROT: [number, number, number] = [0, -Math.PI / 2, 0];
-const LF_RIGHT_SCALE: [number, number, number] = [10, 2.4, 1];
-const LF_LEFT_POS: [number, number, number] = [-7, 3.2, -2.5];
+const LF_RIGHT_SCALE: [number, number, number] = [12, 2.6, 1];
+const LF_LEFT_POS: [number, number, number] = [-7.5, 3.2, -2.5];
 const LF_LEFT_ROT: [number, number, number] = [0, Math.PI / 2, 0];
-const LF_LEFT_SCALE: [number, number, number] = [10, 2.4, 1];
+const LF_LEFT_SCALE: [number, number, number] = [12, 2.6, 1];
+const LF_HORIZON_POS: [number, number, number] = [0, 1.8, 10];
+const LF_HORIZON_ROT: [number, number, number] = [0, Math.PI, 0];
+const LF_HORIZON_SCALE: [number, number, number] = [22, 1.9, 1];
+
+/**
+ * Single sun/key directionalLight with narrow car-focused PCFSoft shadow frustum that smoothly
+ * tracks liveDriveMotion.laneX/laneY — razor-sharp soft shadows on the car with ZERO extra lights!
+ */
+const SunKeyLight = memo(function SunKeyLight({
+  offset,
+  intensity,
+  color,
+  isUltra,
+  shadowsEnabled,
+}: {
+  offset: [number, number, number];
+  intensity: number;
+  color: string;
+  isUltra: boolean;
+  shadowsEnabled: boolean;
+}) {
+  const lightRef = useRef<THREE.DirectionalLight>(null);
+  const targetObj = useMemo(() => new THREE.Object3D(), []);
+  const lastLightPosRef = useRef<[number, number, number, number, number, number]>([
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+  ]);
+
+  useFrame(() => {
+    const cx = liveDriveMotion.x;
+    const cy = liveDriveMotion.y;
+    const cz = liveDriveMotion.z;
+    const last = lastLightPosRef.current;
+    if (
+      last[0] === cx &&
+      last[1] === cy &&
+      last[2] === cz &&
+      last[3] === offset[0] &&
+      last[4] === offset[1] &&
+      last[5] === offset[2]
+    ) {
+      return;
+    }
+    last[0] = cx;
+    last[1] = cy;
+    last[2] = cz;
+    last[3] = offset[0];
+    last[4] = offset[1];
+    last[5] = offset[2];
+    targetObj.position.set(cx, cy + 0.4, cz);
+    targetObj.updateMatrixWorld();
+    if (lightRef.current) {
+      lightRef.current.position.set(cx + offset[0], cy + offset[1], cz + offset[2]);
+    }
+  }, -3);
+
+  return (
+    <>
+      <primitive object={targetObj} />
+      <directionalLight
+        ref={lightRef}
+        target={targetObj}
+        position={offset}
+        intensity={intensity}
+        color={color}
+        castShadow={shadowsEnabled}
+        shadow-mapSize={isUltra ? SHADOW_MAP_SIZE_ULTRA : SHADOW_MAP_SIZE_PERF}
+        shadow-camera-left={-6.2}
+        shadow-camera-right={6.2}
+        shadow-camera-top={6.2}
+        shadow-camera-bottom={-6.2}
+        shadow-camera-near={1}
+        shadow-camera-far={38}
+        shadow-bias={-0.00035}
+        shadow-normalBias={0.025}
+      />
+    </>
+  );
+});
 
 /** Baked ONCE per qualityMode — completely isolated from car, venue, seat, and menu changes! */
 const StudioEnvironment = memo(function StudioEnvironment({ isUltra }: { isUltra: boolean }) {
@@ -563,49 +1177,61 @@ const StudioEnvironment = memo(function StudioEnvironment({ isUltra }: { isUltra
     <Environment resolution={isUltra ? 256 : 128} frames={1}>
       <Lightformer
         form="rect"
-        intensity={1.55}
+        intensity={1.75}
         position={LF_TOP_POS}
         rotation={LF_TOP_ROT}
         scale={LF_TOP_SCALE}
-        color="#edf4ff"
+        color="#edf5ff"
       />
       <Lightformer
         form="rect"
-        intensity={1.3}
+        intensity={1.45}
         position={LF_RIGHT_POS}
         rotation={LF_RIGHT_ROT}
         scale={LF_RIGHT_SCALE}
-        color="#dcecff"
+        color="#d4e9ff"
       />
       <Lightformer
         form="rect"
-        intensity={1.12}
+        intensity={1.32}
         position={LF_LEFT_POS}
         rotation={LF_LEFT_ROT}
         scale={LF_LEFT_SCALE}
-        color="#fff1e2"
+        color="#ffe8cf"
+      />
+      <Lightformer
+        form="rect"
+        intensity={1.05}
+        position={LF_HORIZON_POS}
+        rotation={LF_HORIZON_ROT}
+        scale={LF_HORIZON_SCALE}
+        color="#fff4e4"
       />
     </Environment>
   );
 });
 
-/** Isolated Bloom post-processing pass — NEVER reconciles on car, venue, or menu switches! */
+/** Isolated selective Bloom pass (threshold > 0.9: only lights, Angel Eyes, flames, sparks & glowing rotors!) */
 const StudioPostProcessing = memo(function StudioPostProcessing({
   isUltra,
   nightMode,
+  bloomEnabled,
 }: {
   isUltra: boolean;
   nightMode: boolean;
+  bloomEnabled: boolean;
 }) {
+  if (!bloomEnabled) return null;
   return (
     <EffectComposer multisampling={0}>
       <Bloom
-        luminanceThreshold={1.85}
+        luminanceThreshold={1.08}
+        luminanceSmoothing={0.22}
         mipmapBlur
-        levels={isUltra ? 5 : 3}
-        resolutionScale={isUltra ? 0.75 : 0.4}
-        intensity={nightMode ? 0.82 : 0.34}
-        radius={0.58}
+        levels={isUltra ? 4 : 3}
+        resolutionScale={0.5}
+        intensity={nightMode ? 0.68 : 0.34}
+        radius={0.52}
       />
     </EffectComposer>
   );
@@ -614,8 +1240,19 @@ const StudioPostProcessing = memo(function StudioPostProcessing({
 /** Isolated cabin dome light — subscribing to seatedSeat here prevents full-scene re-renders when sitting! */
 const CabinDomeLight = memo(function CabinDomeLight({ nightMode }: { nightMode: boolean }) {
   const seatedSeat = useConfiguratorStore((s) => s.seatedSeat);
+  const lightRef = useRef<THREE.PointLight>(null);
+  useFrame(() => {
+    if (lightRef.current) {
+      lightRef.current.position.set(
+        liveDriveMotion.x,
+        liveDriveMotion.y + 1.32,
+        liveDriveMotion.z,
+      );
+    }
+  }, -3);
   return (
     <pointLight
+      ref={lightRef}
       position={CABIN_DOME_POS}
       intensity={seatedSeat !== 'none' ? (nightMode ? 1.65 : 0.85) : 0}
       distance={3.0}
@@ -662,96 +1299,300 @@ const ActiveCarStage = memo(function ActiveCarStage() {
   );
 });
 
-export function StudioScene() {
-  const nightMode = useConfiguratorStore((s) => s.nightMode);
+const KEY_POS_NOON: [number, number, number] = [9, 13.5, 9];
+const KEY_POS_SUNSET: [number, number, number] = [14.5, 4.4, 10.5];
+const KEY_POS_NIGHT: [number, number, number] = [7, 11, 8];
+const FILL_POS_DEFAULT: [number, number, number] = [-8, 5.8, -7];
+
+export const StudioScene = memo(function StudioScene() {
+  const timeOfDay = useConfiguratorStore((s) => s.timeOfDay);
   const qualityMode = useConfiguratorStore((s) => s.qualityMode);
+  const shadowsEnabled = useConfiguratorStore((s) => s.shadowsEnabled);
+  const bloomEnabled = useConfiguratorStore((s) => s.bloomEnabled);
   const venueId = useConfiguratorStore((s) => s.venueId);
+  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const activeMenuTab = useConfiguratorStore((s) => s.activeMenuTab);
+  const activeTuningSubTab = useConfiguratorStore((s) => s.activeTuningSubTab);
   const weatherMode = useConfiguratorStore((s) => s.weatherMode);
 
+  // Instant (<1ms visible toggle) venue routing while in Showroom:
+  // Garaj -> Detached Home Garage | Modifiye -> Los Santos Customs Mechanic Shop | Ana Ekran & Harita -> Selected venue
+  const effectiveVenue: SceneVenueId =
+    drivingMode === 'static'
+      ? activeMenuTab === 'garage'
+        ? 'home_garage'
+        : activeMenuTab === 'tuning'
+          ? 'mechanic_shop'
+          : venueId
+      : venueId;
+
+  const isHomeGarage = effectiveVenue === 'home_garage';
+  const isMechanicShop = effectiveVenue === 'mechanic_shop';
+  const isPaintBoothMode = isMechanicShop && activeTuningSubTab === 'paint';
+
   const isUltra = qualityMode === 'ultra';
-  const isWhiteStudio = venueId === 'studio';
-  const effectiveNight = isWhiteStudio ? false : venueId === 'highway' ? true : nightMode;
+  const isWhiteStudio = effectiveVenue === 'studio';
+  const isMountain = effectiveVenue === 'mountain';
+  const isIndoorDark =
+    effectiveVenue === 'parking' ||
+    effectiveVenue === 'dyno' ||
+    isHomeGarage ||
+    isMechanicShop;
+  const effectiveTod: TimeOfDay =
+    isWhiteStudio || isPaintBoothMode
+      ? 'noon'
+      : isIndoorDark
+        ? 'night'
+        : timeOfDay;
+  const effectiveNight = effectiveTod === 'night';
+  const isSunset = effectiveTod === 'sunset';
+
   const bgHex = isWhiteStudio
     ? '#e2e7ef'
-    : venueId === 'parking'
-      ? '#11151d'
-      : venueId === 'dyno'
-        ? '#121620'
-        : venueId === 'highway'
-          ? '#050810'
-          : effectiveNight
-            ? '#070b14'
-            : weatherMode === 'rain'
-              ? '#7c8ea4'
-              : weatherMode === 'snow'
-                ? '#a8bdd4'
-                : '#b8d4ee';
-  const fogNear =
-    venueId === 'highway'
-      ? weatherMode === 'clear'
-        ? 48
-        : 28
-      : weatherMode === 'clear'
-        ? 22
-        : 12;
-  const fogFar =
-    venueId === 'highway'
-      ? weatherMode === 'clear'
-        ? 148
-        : 95
-      : weatherMode === 'clear'
-        ? 62
-        : 42;
+    : isHomeGarage
+      ? '#1a1714'
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? '#1e2430'
+          : '#12151c'
+        : effectiveVenue === 'parking'
+          ? '#0d1118'
+          : effectiveVenue === 'dyno'
+            ? '#121620'
+        : isMountain
+          ? effectiveNight
+            ? '#0a1426'
+            : isSunset
+              ? weatherMode === 'rain' || weatherMode === 'fog'
+                ? '#78686f'
+                : '#c87e58'
+              : weatherMode === 'fog'
+                ? '#9aa9b8'
+                : weatherMode === 'rain'
+                  ? '#788ea3'
+                  : weatherMode === 'snow'
+                    ? '#b5c8dc'
+                    : '#94c5ea'
+          : effectiveVenue === 'highway'
+            ? effectiveNight
+              ? '#050810'
+              : isSunset
+                ? '#7e5252'
+                : weatherMode === 'fog'
+                  ? '#8c9aa8'
+                  : weatherMode === 'rain'
+                    ? '#6c7f94'
+                    : '#9abde0'
+            : effectiveVenue === 'topspeed'
+              ? effectiveNight
+                ? '#070b15'
+                : isSunset
+                  ? '#b87654'
+                  : weatherMode === 'fog'
+                    ? '#9aa9b8'
+                    : weatherMode === 'rain'
+                      ? '#74889d'
+                      : weatherMode === 'snow'
+                        ? '#b4c6da'
+                        : '#8ec2ec'
+              : effectiveNight
+              ? '#070b14'
+              : isSunset
+                ? '#b37052'
+                : weatherMode === 'fog'
+                  ? '#9aa8b6'
+                  : weatherMode === 'rain'
+                    ? '#7c8ea4'
+                    : weatherMode === 'snow'
+                      ? '#a8bdd4'
+                      : '#b8d4ee';
+
+  // Exponential atmospheric depth fog matched cleanly to horizon & weather (including dedicated Fog weather!)
+  const fogDensity = isWhiteStudio
+    ? 0.0085
+    : weatherMode === 'fog'
+      ? isMountain
+        ? 0.0175
+        : 0.024
+      : isMountain
+        ? weatherMode === 'clear'
+          ? isSunset
+            ? 0.0052
+            : effectiveNight
+              ? 0.0056
+              : 0.0044
+          : 0.0098
+        : effectiveVenue === 'highway'
+          ? weatherMode === 'clear'
+            ? 0.0072
+            : 0.0128
+          : weatherMode === 'clear'
+            ? 0.0135
+            : 0.022;
+
+  const hemiSkyColor = isWhiteStudio
+    ? '#ffffff'
+    : isHomeGarage
+      ? '#fff0dc'
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? '#ffffff'
+          : '#dcebff'
+        : effectiveNight
+          ? '#304e84'
+          : isSunset
+            ? '#738ec9'
+            : isMountain
+              ? '#9ed0fa'
+              : '#c4e0ff';
+
+  const hemiGroundColor = isWhiteStudio
+    ? '#d4dae4'
+    : isHomeGarage
+      ? '#4a433c'
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? '#4b5563'
+          : '#252a34'
+        : effectiveNight
+          ? '#111722'
+          : isSunset
+            ? '#45352c'
+            : isMountain
+              ? '#4b5a42'
+              : '#56616e';
+
+  const hemiIntensity = isWhiteStudio
+    ? 1.12
+    : isHomeGarage
+      ? 0.92
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? 1.18
+          : 0.84
+        : effectiveNight
+          ? 0.56
+          : isSunset
+            ? 0.84
+            : isMountain
+              ? 0.96
+              : 0.86;
+
+  const keyOffset = isSunset ? KEY_POS_SUNSET : effectiveNight ? KEY_POS_NIGHT : KEY_POS_NOON;
+  const keyColor = isWhiteStudio
+    ? '#ffffff'
+    : isHomeGarage
+      ? '#ffecd2'
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? '#ffffff'
+          : '#eaf4ff'
+        : effectiveNight
+          ? '#a8c8ff'
+          : isSunset
+            ? '#ff9d4f'
+            : '#fff5df';
+  const keyIntensity = isWhiteStudio
+    ? 1.9
+    : isHomeGarage
+      ? 1.65
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? 2.25
+          : 1.85
+        : effectiveNight
+          ? 1.15
+          : isSunset
+            ? 2.85
+            : isMountain
+              ? 2.68
+              : 2.38;
+
+  const fillColor = isWhiteStudio
+    ? '#f4f8ff'
+    : isHomeGarage
+      ? '#d8ebff'
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? '#f0f7ff'
+          : '#ffcf94'
+        : effectiveNight
+          ? '#ffc990'
+          : isSunset
+            ? '#7d9ee6'
+            : '#bcdbff';
+  const fillIntensity = isWhiteStudio
+    ? 1.05
+    : isHomeGarage
+      ? 0.72
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? 1.1
+          : 0.82
+        : effectiveNight
+          ? 0.6
+          : isSunset
+            ? 0.78
+            : 0.82;
 
   return (
     <Canvas
-      shadows={isUltra}
-      dpr={isUltra ? [1, 1.75] : [1, 1.25]}
+      shadows="soft"
+      dpr={isUltra ? [1, 1.5] : [1, 1.25]}
       camera={CANVAS_CAMERA_CONFIG}
       gl={CANVAS_GL_CONFIG}
       style={CANVAS_STYLE}
     >
-      <SceneAtmosphere bgHex={bgHex} fogNear={fogNear} fogFar={fogFar} />
+      <SceneAtmosphere bgHex={bgHex} fogDensity={fogDensity} isMountain={isMountain} />
 
-      {/* Use direct props (NEVER inline args=[]) so Three.js mutates lights in-place with ZERO dispose/recreate! */}
+      {/* Fixed light rig count (1 hemi + 2 directional + 1 dome + 5 vehicle + 3 venue) -> ZERO shader recompile! */}
       <hemisphereLight
-        color={isWhiteStudio ? '#ffffff' : effectiveNight ? '#3b5c94' : '#cbe4ff'}
-        groundColor={isWhiteStudio ? '#d4dae4' : effectiveNight ? '#141923' : '#5e6875'}
-        intensity={isWhiteStudio ? 1.15 : effectiveNight ? 0.58 : 0.85}
+        color={hemiSkyColor}
+        groundColor={hemiGroundColor}
+        intensity={hemiIntensity}
+      />
+      <SunKeyLight
+        offset={keyOffset}
+        intensity={keyIntensity}
+        color={keyColor}
+        isUltra={isUltra}
+        shadowsEnabled={shadowsEnabled}
       />
       <directionalLight
-        position={DIR_KEY_POS}
-        intensity={isWhiteStudio ? 1.85 : effectiveNight ? 1.18 : 2.35}
-        castShadow={isUltra}
-        shadow-mapSize={SHADOW_MAP_SIZE}
-        shadow-bias={-0.0004}
-        color={isWhiteStudio ? '#ffffff' : effectiveNight ? '#b9d4ff' : '#fff8ec'}
-      />
-      <directionalLight
-        position={DIR_FILL_POS}
-        intensity={isWhiteStudio ? 1.1 : effectiveNight ? 0.65 : 0.7}
-        color={isWhiteStudio ? '#f4f8ff' : effectiveNight ? '#ffcf96' : '#d6e8ff'}
+        position={FILL_POS_DEFAULT}
+        intensity={fillIntensity}
+        color={fillColor}
       />
 
-      <CabinDomeLight nightMode={nightMode} />
+      <CabinDomeLight nightMode={effectiveNight} />
       <StudioEnvironment isUltra={isUltra} />
 
-      {/* Venues, Weather & Permanent Vehicle Lights live OUTSIDE car Suspense -> ZERO blank flash & ZERO shader recompile! */}
+      {/* Venues, Weather, VFX, Ghost & Permanent Vehicle Lights live OUTSIDE car Suspense -> ZERO shader recompile! */}
       <StudioVenues
-        venueId={venueId}
+        venueId={effectiveVenue}
         weatherMode={weatherMode}
         nightMode={effectiveNight}
+        timeOfDay={effectiveTod}
         qualityMode={qualityMode}
+        isPaintBoothMode={isPaintBoothMode}
       />
       <WeatherEffects3D weatherMode={weatherMode} nightMode={effectiveNight} />
       <VehicleLightRig />
+      <DrivingVfx3D />
+      <GhostCarStage />
 
       <ActiveCarStage />
+      <ShowroomCharacter />
 
-      <CameraRig />
+      <CameraRig effectiveVenue={effectiveVenue} />
       <PhotoCaptureBridge />
+      <PerfStatsBridge />
 
-      <StudioPostProcessing isUltra={isUltra} nightMode={nightMode} />
+      <StudioPostProcessing
+        isUltra={isUltra}
+        nightMode={effectiveNight}
+        bloomEnabled={bloomEnabled}
+      />
     </Canvas>
   );
-}
+});

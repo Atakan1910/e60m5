@@ -18,7 +18,7 @@ export function App() {
   // Sync audio synthesizer profile immediately & gently preload the next neighbor car during idle time
   useEffect(() => {
     const car = getCarById(activeCarId);
-    v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm);
+    v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm, car.id);
 
     // Idle lookahead preload of the next car in the same series so Next/Prev & rapid browsing feel instant
     const seriesCars = BMW_FLEET.filter((c) => c.seriesGroup === car.seriesGroup);

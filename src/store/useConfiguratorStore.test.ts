@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PAINT_OPTIONS } from '../config/e60Config';
 import {
+  DRIVE_CAMERA_ORDER,
   areAnyDoorsOpen,
   clampRideHeightMm,
   computeRadarFine,
+  getDriveCameraLabel,
   sanitizeHexColor,
   useConfiguratorStore,
 } from './useConfiguratorStore';
@@ -31,8 +33,13 @@ describe('E60 M5 Configurator Store', () => {
       engineRunning: false,
       revving: false,
       rpm: 0,
-      volume: 0.72,
+      volume: 0.3,
     });
+  });
+
+  it('defaults initial audio volume to 10% (0.1) gentle startup level', () => {
+    const initial = useConfiguratorStore.getInitialState();
+    expect(initial.volume).toBe(0.1);
   });
 
   it('exposes exactly the 4 requested paint options (siyah, bordo, lacivert, beyaz)', () => {
@@ -211,5 +218,173 @@ describe('E60 M5 Configurator Store', () => {
     expect(useConfiguratorStore.getState().radarTicketCount).toBe(0);
     expect(useConfiguratorStore.getState().totalFineTl).toBe(0);
     store.setVenueId('borusan');
+  });
+
+  it('activates scenic sunny clear daytime weather automatically on mountain trail venue and driving mode', () => {
+    const store = useConfiguratorStore.getState();
+    store.setWeatherMode('rain');
+    useConfiguratorStore.setState({ nightMode: true, headlightsOn: true });
+
+    store.setVenueId('mountain');
+    const st = useConfiguratorStore.getState();
+    expect(st.venueId).toBe('mountain');
+    expect(st.drivingMode).toBe('mountain');
+    expect(st.nightMode).toBe(false);
+    expect(st.weatherMode).toBe('clear');
+    expect(st.headlightsOn).toBe(false);
+    expect(st.engineRunning).toBe(true);
+    expect(st.speedKmh).toBe(10);
+    expect(st.gear).toBe(1);
+
+    const prevNonce = st.highwayResetNonce;
+    store.restartMountain();
+    const afterRestart = useConfiguratorStore.getState();
+    expect(afterRestart.drivingMode).toBe('mountain');
+    expect(afterRestart.venueId).toBe('mountain');
+    expect(afterRestart.nightMode).toBe(false);
+    expect(afterRestart.weatherMode).toBe('clear');
+    expect(afterRestart.mountainRouteDirection).toBe(1);
+    expect(afterRestart.mountainFinished).toBeNull();
+    expect(afterRestart.highwayResetNonce).toBe(prevNonce + 1);
+
+    // U-turn reverses direction cleanly between +1 (ascent) and -1 (return descent)
+    store.turnAroundMountain();
+    expect(useConfiguratorStore.getState().mountainRouteDirection).toBe(-1);
+    store.turnAroundMountain();
+    expect(useConfiguratorStore.getState().mountainRouteDirection).toBe(1);
+
+    // Reaching summit & turning around update store cleanly
+    store.setMountainFinished('summit');
+    expect(useConfiguratorStore.getState().mountainFinished).toBe('summit');
+    expect(useConfiguratorStore.getState().speedKmh).toBe(0);
+    store.turnAroundMountain();
+    expect(useConfiguratorStore.getState().mountainFinished).toBeNull();
+    expect(useConfiguratorStore.getState().mountainRouteDirection).toBe(-1);
+
+    // Toggle transmission (AT/MT), ABS, TCS, Traffic & Reset-to-Road (R)
+    store.toggleTransmissionMode();
+    expect(useConfiguratorStore.getState().transmissionMode).toBe('manual');
+    store.toggleTransmissionMode();
+    expect(useConfiguratorStore.getState().transmissionMode).toBe('auto');
+
+    store.toggleAbs();
+    expect(useConfiguratorStore.getState().absEnabled).toBe(false);
+    store.toggleAbs();
+    expect(useConfiguratorStore.getState().absEnabled).toBe(true);
+
+    store.toggleTcs();
+    expect(useConfiguratorStore.getState().tcsEnabled).toBe(false);
+    store.toggleTcs();
+    expect(useConfiguratorStore.getState().tcsEnabled).toBe(true);
+
+    store.toggleTraffic();
+    expect(useConfiguratorStore.getState().trafficEnabled).toBe(false);
+    store.toggleTraffic();
+    expect(useConfiguratorStore.getState().trafficEnabled).toBe(true);
+
+    store.jumpMountainToMeters(3200);
+    expect(useConfiguratorStore.getState().drivingMode).toBe('mountain');
+    expect(useConfiguratorStore.getState().mountainRouteDirection).toBe(1);
+    expect(useConfiguratorStore.getState().mountainFinished).toBeNull();
+
+    store.resetVehicleToRoad();
+    expect(useConfiguratorStore.getState().crashed).toBe(false);
+
+    // Exiting mountain back to static restores Borusan showroom cleanly
+    store.setDrivingMode('static');
+    expect(useConfiguratorStore.getState().venueId).toBe('borusan');
+    expect(useConfiguratorStore.getState().drivingMode).toBe('static');
+  });
+
+  it('cycles multi-camera modes (C) cleanly and syncs timeOfDay (noon/sunset/night) with nightMode', () => {
+    const store = useConfiguratorStore.getState();
+
+    // Time of Day 3-way sync
+    store.setTimeOfDay('noon');
+    expect(useConfiguratorStore.getState().timeOfDay).toBe('noon');
+    expect(useConfiguratorStore.getState().nightMode).toBe(false);
+
+    store.setTimeOfDay('sunset');
+    expect(useConfiguratorStore.getState().timeOfDay).toBe('sunset');
+    expect(useConfiguratorStore.getState().nightMode).toBe(false);
+
+    store.setTimeOfDay('night');
+    expect(useConfiguratorStore.getState().timeOfDay).toBe('night');
+    expect(useConfiguratorStore.getState().nightMode).toBe(true);
+
+    // Multi-camera cycling through all 5 modes
+    store.setDriveCameraMode('chase_near');
+    const seen: string[] = [useConfiguratorStore.getState().driveCameraMode];
+    for (let i = 0; i < DRIVE_CAMERA_ORDER.length - 1; i++) {
+      store.cycleDriveCameraMode();
+      const cur = useConfiguratorStore.getState();
+      seen.push(cur.driveCameraMode);
+      expect(getDriveCameraLabel(cur.driveCameraMode).length).toBeGreaterThan(2);
+      if (cur.driveCameraMode === 'cockpit') {
+        expect(cur.seatedSeat).toBe('driver');
+      } else {
+        expect(cur.seatedSeat).toBe('none');
+      }
+    }
+    expect(seen).toEqual([...DRIVE_CAMERA_ORDER]);
+
+    // Wraps smoothly back to chase_near
+    store.cycleDriveCameraMode();
+    expect(useConfiguratorStore.getState().driveCameraMode).toBe('chase_near');
+  });
+
+  it('defaults steeringMode to normal (Normal Sürüş) and switches cleanly between normal and drift modes', () => {
+    expect(useConfiguratorStore.getInitialState().steeringMode).toBe('normal');
+    const store = useConfiguratorStore.getState();
+
+    store.setSteeringMode('drift');
+    expect(useConfiguratorStore.getState().steeringMode).toBe('drift');
+
+    store.toggleSteeringMode();
+    expect(useConfiguratorStore.getState().steeringMode).toBe('normal');
+
+    store.toggleSteeringMode();
+    expect(useConfiguratorStore.getState().steeringMode).toBe('drift');
+
+    store.setSteeringMode('normal');
+    expect(useConfiguratorStore.getState().steeringMode).toBe('normal');
+  });
+
+  it('auto-opens hood in Tuning -> Motor tab and auto-closes hood when switching tabs or entering driving', () => {
+    const store = useConfiguratorStore.getState();
+    store.setActiveMenuTab('none');
+    store.closeAllPanels();
+
+    store.setActiveTuningSubTab('motor');
+    expect(useConfiguratorStore.getState().activeMenuTab).toBe('tuning');
+    expect(useConfiguratorStore.getState().hoodOpen).toBe(true);
+
+    store.setActiveTuningSubTab('paint');
+    expect(useConfiguratorStore.getState().hoodOpen).toBe(false);
+
+    store.setActiveTuningSubTab('motor');
+    expect(useConfiguratorStore.getState().hoodOpen).toBe(true);
+
+    store.setActiveMenuTab('garage');
+    expect(useConfiguratorStore.getState().hoodOpen).toBe(false);
+  });
+
+  it('guards numeric setters against NaN and Infinity values without corrupting state', () => {
+    const store = useConfiguratorStore.getState();
+    store.setVolume(0.45);
+    store.setVolume(Number.NaN);
+    expect(useConfiguratorStore.getState().volume).toBe(0.45);
+
+    store.setCameraSensitivity(1.2);
+    store.setCameraSensitivity(Number.POSITIVE_INFINITY);
+    expect(useConfiguratorStore.getState().cameraSensitivity).toBe(1.2);
+
+    store.setAudioMix({ engine: 0.8, exhaust: 0.7, effects: 0.6 });
+    store.setAudioMix({ engine: Number.NaN, exhaust: Number.NEGATIVE_INFINITY });
+    expect(useConfiguratorStore.getState().audioMix).toEqual({
+      engine: 0.8,
+      exhaust: 0.7,
+      effects: 0.6,
+    });
   });
 });

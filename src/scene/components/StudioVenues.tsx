@@ -1,5 +1,5 @@
 import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getCarById } from '../../config/bmwFleet';
 import { getCarDrivetrain } from '../../config/carDrivetrains';
@@ -9,6 +9,7 @@ import {
   liveDriveMotion,
   useConfiguratorStore,
   type QualityMode,
+  type TimeOfDay,
   type VenueId,
   type WeatherMode,
 } from '../../store/useConfiguratorStore';
@@ -16,6 +17,10 @@ import { v10Audio } from '../../audio/v10EngineAudio';
 import { BorusanShowroom } from './BorusanShowroom';
 import { GroundContactShadow } from './GroundContactShadow';
 import { HighwayTraffic3D } from './HighwayTraffic3D';
+import { HomeGarageVenue } from './HomeGarageVenue';
+import { MechanicShopVenue } from './MechanicShopVenue';
+import { MountainTrailVenue } from './MountainTrailVenue';
+import { TopSpeedVenue } from './TopSpeedVenue';
 import {
   HIGHWAY_ROAD_MAX_REL_S,
   HIGHWAY_ROAD_MIN_REL_S,
@@ -23,11 +28,17 @@ import {
   type RoadCurveSample,
 } from './highwayCurveMath';
 
+const _hwLampDummy = new THREE.Object3D();
+
+export type SceneVenueId = VenueId | 'home_garage' | 'mechanic_shop';
+
 interface StudioVenuesProps {
-  venueId: VenueId;
+  venueId: SceneVenueId;
   weatherMode: WeatherMode;
   nightMode: boolean;
+  timeOfDay?: TimeOfDay;
   qualityMode: QualityMode;
+  isPaintBoothMode?: boolean;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
@@ -284,28 +295,33 @@ function buildHighwayRoadTexture(): THREE.CanvasTexture | null {
   }
   ctx.putImageData(img, 0, 0);
 
-  // Continuous white outer shoulder lines
+  // Spacious 20 m Autobahn carriageway: 3 wide 4.6 m lanes (+4.6, 0, -4.6) + 3.6 m right emergency shoulder!
+  // x=+9.2 -> u=0.0, x=-10.8 -> u=1.0
+  // Left edge continuous white line (x=+7.1 -> u=0.105)
   ctx.fillStyle = '#d9e2ee';
-  ctx.fillRect(29, 0, 7, size);
-  ctx.fillRect(476, 0, 7, size);
+  ctx.fillRect(Math.round(size * 0.105), 0, 6, size);
+  // Right emergency shoulder divider (x=-6.9 -> u=0.805) — thick continuous motorway shoulder stripe
+  ctx.fillRect(Math.round(size * 0.805), 0, 8, size);
+  // Outer right shoulder boundary tick (x=-10.3 -> u=0.975)
+  ctx.fillStyle = 'rgba(220, 228, 240, 0.45)';
+  ctx.fillRect(Math.round(size * 0.975), 0, 4, size);
 
-  // Dashed highway lane dividers (3 wide Turkish Motorway lanes: Left +4.6, Center 0, Right -4.6)
+  // Dashed Autobahn lane dividers (x=+2.3 -> u=0.345, x=-2.3 -> u=0.575)
   ctx.fillStyle = '#e5edf7';
-  const laneXs = [176, 330];
+  const laneXs = [Math.round(size * 0.345), Math.round(size * 0.575)];
   for (const lx of laneXs) {
     for (let y = 20; y < size; y += 128) {
       ctx.fillRect(lx, y, 6, 61);
-      // Reflective white cat's-eye road stud ("kedi gözü") between dashes
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(lx + 1, y + 92, 4, 6);
       ctx.fillStyle = '#e5edf7';
     }
   }
-  // Subtle amber shoulder cat's-eyes along left/right emergency lines
+  // Reflective amber cat's-eyes along left guardrail & right emergency shoulder line
   ctx.fillStyle = '#ffbb33';
   for (let y = 64; y < size; y += 128) {
-    ctx.fillRect(39, y, 4, 5);
-    ctx.fillRect(469, y, 4, 5);
+    ctx.fillRect(Math.round(size * 0.125), y, 4, 5);
+    ctx.fillRect(Math.round(size * 0.825), y, 4, 5);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -313,6 +329,74 @@ function buildHighwayRoadTexture(): THREE.CanvasTexture | null {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 1);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function buildHighwayRoadRoughnessTexture(): THREE.CanvasTexture | null {
+  const size = 512;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 55103;
+  // 3 lanes: centers ~ 0.19, 0.50, 0.81 -> smooth wheel wear tracks inside each lane
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const noise = ((seed >>> 24) & 31) - 15;
+      const u = x / size;
+      const track =
+        Math.exp(-Math.pow((u - 0.14) / 0.045, 2)) +
+        Math.exp(-Math.pow((u - 0.25) / 0.045, 2)) +
+        Math.exp(-Math.pow((u - 0.44) / 0.045, 2)) +
+        Math.exp(-Math.pow((u - 0.56) / 0.045, 2)) +
+        Math.exp(-Math.pow((u - 0.75) / 0.045, 2)) +
+        Math.exp(-Math.pow((u - 0.86) / 0.045, 2));
+      const puddle = Math.sin(y * 0.036 + u * 11) * 14;
+      const v = Math.max(76, Math.min(244, Math.round(196 - track * 42 + puddle + noise * 0.8)));
+      const i = (y * size + x) * 4;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function buildHighwayRoadBumpTexture(): THREE.CanvasTexture | null {
+  const size = 512;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 88129;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const grain = ((seed >>> 24) & 63) - 32;
+      const v = Math.max(0, Math.min(255, Math.round(128 + grain * 0.85)));
+      const i = (y * size + x) * 4;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
   return tex;
 }
@@ -517,11 +601,12 @@ function buildExitCountdownTexture(bars: 1 | 2 | 3): THREE.CanvasTexture | null 
   return tex;
 }
 
-const LAMP_SLOTS = 14;
-const LAMP_SPACING = 16;
-const GANTRY_SPACING = 58;
+/** InstancedMesh Autobahn light masts spaced cleanly every 55 m for crisp 300+ km/h speed reference! */
+const LAMP_SLOTS = 8;
+const LAMP_SPACING = 55;
+const GANTRY_SPACING = 180;
 const ROADSIDE_SIGN_SLOTS = 6;
-const ROADSIDE_SIGN_SPACING = 28;
+const ROADSIDE_SIGN_SPACING = 85;
 const CURVE_CHEVRON_SLOTS = 12;
 const CURVE_CHEVRON_SPACING = 14;
 const ONCOMING_CAR_SLOTS = 6;
@@ -626,22 +711,27 @@ function updateCurvedRibbonGeometry(
   slices: number,
   profile: readonly RibbonProfilePt[],
   scratch: RoadCurveSample,
+  winMinS: number,
+  winMaxS: number,
+  uvMetersPerRepeat = 10.5,
 ): void {
   const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
   const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute;
   const pos = posAttr.array as Float32Array;
   const norm = normAttr.array as Float32Array;
+  const uvs = uvAttr.array as Float32Array;
   const k = profile.length;
-  const minS = HIGHWAY_ROAD_MIN_REL_S;
-  const spanS = HIGHWAY_ROAD_MAX_REL_S - HIGHWAY_ROAD_MIN_REL_S;
+  const spanS = winMaxS - winMinS;
 
   for (let i = 0; i <= slices; i++) {
-    const relS = minS + (i / slices) * spanS;
-    activeHighwayCourse.sampleAtRelS(relS, scratch);
+    const worldS = winMinS + (i / slices) * spanS;
+    activeHighwayCourse.sampleAtWorldS(worldS, scratch);
     const cosH = Math.cos(scratch.heading);
     const sinH = Math.sin(scratch.heading);
     const cosB = Math.cos(scratch.bank);
     const sinB = Math.sin(scratch.bank);
+    const vCoord = worldS / uvMetersPerRepeat;
 
     for (let j = 0; j < k; j++) {
       const pt = profile[j];
@@ -649,9 +739,13 @@ function updateCurvedRibbonGeometry(
       const bx = pt.x * cosB - pt.y * sinB;
       const by = pt.x * sinB + pt.y * cosB;
       const o3 = (i * k + j) * 3;
+      const o2 = (i * k + j) * 2;
       pos[o3] = scratch.x + cosH * bx;
       pos[o3 + 1] = scratch.y + by;
       pos[o3 + 2] = scratch.z - sinH * bx;
+
+      uvs[o2] = pt.u;
+      uvs[o2 + 1] = vCoord;
 
       const bnx = pt.nx * cosB - pt.ny * sinB;
       const bny = pt.nx * sinB + pt.ny * cosB;
@@ -662,57 +756,58 @@ function updateCurvedRibbonGeometry(
   }
   posAttr.needsUpdate = true;
   normAttr.needsUpdate = true;
+  uvAttr.needsUpdate = true;
 }
 
 const ROAD_SURFACE_PROFILE: readonly RibbonProfilePt[] = [
-  { x: 9.0, y: -0.005, u: 0, nx: 0, ny: 1 },
-  { x: -9.0, y: -0.005, u: 1, nx: 0, ny: 1 },
+  { x: 9.2, y: -0.005, u: 0, nx: 0, ny: 1 },
+  { x: -10.8, y: -0.005, u: 1, nx: 0, ny: 1 },
 ];
 
 const EMBANKMENT_PROFILE: readonly RibbonProfilePt[] = [
-  { x: 84, y: -0.14, u: 0, nx: 0, ny: 1 },
-  { x: -84, y: -0.14, u: 1, nx: 0, ny: 1 },
+  { x: 86, y: -0.14, u: 0, nx: 0, ny: 1 },
+  { x: -86, y: -0.14, u: 1, nx: 0, ny: 1 },
 ];
 
-// Opposite carriageway dark asphalt deck across the left central barrier (+11.2m .. +23.2m)
+// Opposite carriageway dark asphalt deck across the left central barrier (+11.8m .. +24.2m)
 const OPPOSITE_ROAD_PROFILE: readonly RibbonProfilePt[] = [
-  { x: 23.2, y: -0.02, u: 0, nx: 0, ny: 1 },
-  { x: 11.2, y: -0.02, u: 1, nx: 0, ny: 1 },
+  { x: 24.2, y: -0.02, u: 0, nx: 0, ny: 1 },
+  { x: 11.8, y: -0.02, u: 1, nx: 0, ny: 1 },
 ];
 
 const LEFT_BARRIER_PROFILE: readonly RibbonProfilePt[] = [
-  { x: 9.52, y: 0.88, u: 0, nx: 0, ny: 1 },
-  { x: 8.94, y: 0.88, u: 0.35, nx: -0.7, ny: 0.7 },
-  { x: 8.94, y: 0.0, u: 1, nx: -1, ny: 0 },
+  { x: 9.8, y: 0.88, u: 0, nx: 0, ny: 1 },
+  { x: 9.22, y: 0.88, u: 0.35, nx: -0.7, ny: 0.7 },
+  { x: 9.22, y: 0.0, u: 1, nx: -1, ny: 0 },
 ];
 
 const RIGHT_BARRIER_PROFILE: readonly RibbonProfilePt[] = [
-  { x: -8.94, y: 0.0, u: 0, nx: 1, ny: 0 },
-  { x: -8.94, y: 0.88, u: 0.65, nx: 0.7, ny: 0.7 },
-  { x: -9.52, y: 0.88, u: 1, nx: 0, ny: 1 },
+  { x: -10.82, y: 0.0, u: 0, nx: 1, ny: 0 },
+  { x: -10.82, y: 0.88, u: 0.65, nx: 0.7, ny: 0.7 },
+  { x: -11.4, y: 0.88, u: 1, nx: 0, ny: 1 },
 ];
 
 const LEFT_REFLECTOR_PROFILE: readonly RibbonProfilePt[] = [
-  { x: 8.88, y: 0.66, u: 0, nx: -1, ny: 0 },
-  { x: 8.88, y: 0.59, u: 1, nx: -1, ny: 0 },
+  { x: 9.16, y: 0.66, u: 0, nx: -1, ny: 0 },
+  { x: 9.16, y: 0.59, u: 1, nx: -1, ny: 0 },
 ];
 
 const RIGHT_REFLECTOR_PROFILE: readonly RibbonProfilePt[] = [
-  { x: -8.88, y: 0.59, u: 0, nx: 1, ny: 0 },
-  { x: -8.88, y: 0.66, u: 1, nx: 1, ny: 0 },
+  { x: -10.76, y: 0.59, u: 0, nx: 1, ny: 0 },
+  { x: -10.76, y: 0.66, u: 1, nx: 1, ny: 0 },
 ];
 
-// Arched motorway tunnel concrete vault profile (inward-facing normals, spans x = -9.6m .. +9.6m, crown y = 7.25m)
+// Arched motorway tunnel concrete vault profile (clears full 20 m 3-lane + emergency shoulder Autobahn!)
 const TUNNEL_VAULT_PROFILE: readonly RibbonProfilePt[] = [
-  { x: -9.6, y: 0.0, u: 0.0, nx: 1, ny: 0 },
-  { x: -9.6, y: 4.1, u: 0.18, nx: 0.96, ny: -0.26 },
-  { x: -7.8, y: 6.1, u: 0.34, nx: 0.62, ny: -0.78 },
-  { x: -3.6, y: 7.05, u: 0.44, nx: 0.22, ny: -0.97 },
-  { x: 0.0, y: 7.25, u: 0.5, nx: 0, ny: -1 },
-  { x: 3.6, y: 7.05, u: 0.56, nx: -0.22, ny: -0.97 },
-  { x: 7.8, y: 6.1, u: 0.66, nx: -0.62, ny: -0.78 },
-  { x: 9.6, y: 4.1, u: 0.82, nx: -0.96, ny: -0.26 },
-  { x: 9.6, y: 0.0, u: 1.0, nx: -1, ny: 0 },
+  { x: -11.4, y: 0.0, u: 0.0, nx: 1, ny: 0 },
+  { x: -11.4, y: 4.1, u: 0.18, nx: 0.96, ny: -0.26 },
+  { x: -9.2, y: 6.2, u: 0.34, nx: 0.62, ny: -0.78 },
+  { x: -4.2, y: 7.2, u: 0.44, nx: 0.22, ny: -0.97 },
+  { x: 0.0, y: 7.45, u: 0.5, nx: 0, ny: -1 },
+  { x: 4.2, y: 7.2, u: 0.56, nx: -0.22, ny: -0.97 },
+  { x: 9.0, y: 6.2, u: 0.66, nx: -0.62, ny: -0.78 },
+  { x: 10.2, y: 4.1, u: 0.82, nx: -0.96, ny: -0.26 },
+  { x: 10.2, y: 0.0, u: 1.0, nx: -1, ny: 0 },
 ];
 
 // Continuous overhead warm-LED tunnel ceiling strip
@@ -725,8 +820,8 @@ function updateCurvedRibbonSpan(
   geo: THREE.BufferGeometry,
   slices: number,
   profile: readonly RibbonProfilePt[],
-  minRelS: number,
-  maxRelS: number,
+  minWorldS: number,
+  maxWorldS: number,
   scratch: RoadCurveSample,
 ): void {
   const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
@@ -734,11 +829,11 @@ function updateCurvedRibbonSpan(
   const pos = posAttr.array as Float32Array;
   const norm = normAttr.array as Float32Array;
   const k = profile.length;
-  const spanS = maxRelS - minRelS;
+  const spanS = maxWorldS - minWorldS;
 
   for (let i = 0; i <= slices; i++) {
-    const relS = minRelS + (i / slices) * spanS;
-    activeHighwayCourse.sampleAtRelS(relS, scratch);
+    const worldS = minWorldS + (i / slices) * spanS;
+    activeHighwayCourse.sampleAtWorldS(worldS, scratch);
     const cosH = Math.cos(scratch.heading);
     const sinH = Math.sin(scratch.heading);
     const cosB = Math.cos(scratch.bank);
@@ -772,7 +867,9 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
   active: boolean;
 }) {
   const isWet = weatherMode === 'rain';
-  const roadTex = useMemo(() => cachedTex('hw_road', buildHighwayRoadTexture), []);
+  const roadTex = useMemo(() => cachedTex('hw_autobahn_road', buildHighwayRoadTexture), []);
+  const roadRoughTex = useMemo(() => cachedTex('hw_road_rough', buildHighwayRoadRoughnessTexture), []);
+  const roadBumpTex = useMemo(() => cachedTex('hw_road_bump', buildHighwayRoadBumpTexture), []);
   const gantryTextures = useMemo(
     () => GANTRY_SPECS.map((spec, idx) => cachedTex(`hw_gantry_${idx}`, () => buildHighwayGantryTexture(spec))),
     [],
@@ -784,7 +881,9 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
   const chevronTex = useMemo(() => cachedTex('hw_chevron', buildCurveChevronTexture), []);
   const policeSideTex = useMemo(() => cachedTex('hw_police_side', buildPoliceSideTexture), []);
 
-  const polesRef = useRef<(THREE.Group | null)[]>([]);
+  const lampPolesInstRef = useRef<THREE.InstancedMesh>(null);
+  const lampArmsInstRef = useRef<THREE.InstancedMesh>(null);
+  const lampHeadsInstRef = useRef<THREE.InstancedMesh>(null);
   const gantriesRef = useRef<(THREE.Group | null)[]>([]);
   const signsRef = useRef<(THREE.Group | null)[]>([]);
   const chevronsRef = useRef<(THREE.Group | null)[]>([]);
@@ -819,16 +918,15 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
     const rightReflector = createCurvedRibbonGeometry(ROAD_RIBBON_SLICES, RIGHT_REFLECTOR_PROFILE, 12);
     const tunnelVault = createCurvedRibbonGeometry(TUNNEL_RIBBON_SLICES, TUNNEL_VAULT_PROFILE, 14);
     const tunnelLight = createCurvedRibbonGeometry(TUNNEL_RIBBON_SLICES, TUNNEL_LIGHT_PROFILE, 14);
-    // Initialize immediately at s = 0 so initial paint is never degenerate
+    // Initialize immediately at s = 0 in world coordinates so initial paint is never degenerate
     const s = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, bank: 0, grade: 0 };
-    activeHighwayCourse.buildFrame(0);
-    updateCurvedRibbonGeometry(road, ROAD_RIBBON_SLICES, ROAD_SURFACE_PROFILE, s);
-    updateCurvedRibbonGeometry(ground, GROUND_RIBBON_SLICES, EMBANKMENT_PROFILE, s);
-    updateCurvedRibbonGeometry(oppositeRoad, GROUND_RIBBON_SLICES, OPPOSITE_ROAD_PROFILE, s);
-    updateCurvedRibbonGeometry(leftBarrier, ROAD_RIBBON_SLICES, LEFT_BARRIER_PROFILE, s);
-    updateCurvedRibbonGeometry(rightBarrier, ROAD_RIBBON_SLICES, RIGHT_BARRIER_PROFILE, s);
-    updateCurvedRibbonGeometry(leftReflector, ROAD_RIBBON_SLICES, LEFT_REFLECTOR_PROFILE, s);
-    updateCurvedRibbonGeometry(rightReflector, ROAD_RIBBON_SLICES, RIGHT_REFLECTOR_PROFILE, s);
+    updateCurvedRibbonGeometry(road, ROAD_RIBBON_SLICES, ROAD_SURFACE_PROFILE, s, -90, 225, 10.5);
+    updateCurvedRibbonGeometry(ground, GROUND_RIBBON_SLICES, EMBANKMENT_PROFILE, s, -90, 225, 40);
+    updateCurvedRibbonGeometry(oppositeRoad, GROUND_RIBBON_SLICES, OPPOSITE_ROAD_PROFILE, s, -90, 225, 12);
+    updateCurvedRibbonGeometry(leftBarrier, ROAD_RIBBON_SLICES, LEFT_BARRIER_PROFILE, s, -90, 225, 12);
+    updateCurvedRibbonGeometry(rightBarrier, ROAD_RIBBON_SLICES, RIGHT_BARRIER_PROFILE, s, -90, 225, 12);
+    updateCurvedRibbonGeometry(leftReflector, ROAD_RIBBON_SLICES, LEFT_REFLECTOR_PROFILE, s, -90, 225, 12);
+    updateCurvedRibbonGeometry(rightReflector, ROAD_RIBBON_SLICES, RIGHT_REFLECTOR_PROFILE, s, -90, 225, 12);
     return {
       road,
       ground,
@@ -1090,125 +1188,191 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
     };
   }, [curvedGeos, lampAssets]);
 
+  const lastHwSRef = useRef<number>(Number.NaN);
+  const lastHwFacingRef = useRef<boolean>(true);
+
   useFrame((state, delta) => {
     if (!active) return;
     const dt = Math.min(delta, 0.05);
     const store = useConfiguratorStore.getState();
-    const speedMps = store.drivingMode === 'highway' && !store.crashed ? Math.max(0, store.speedKmh / 3.6) : 0;
-    const worldS = liveDriveMotion.distanceMeters;
-
-    // 1. Rebuild curved motorway LUT for current odometer & bend all ribbons in place (~0.12ms, 0 allocations!)
-    activeHighwayCourse.buildFrame(worldS);
+    const carS = liveDriveMotion.routeProgressMeters;
     const s = scratchRef.current;
 
-    updateCurvedRibbonGeometry(curvedGeos.road, ROAD_RIBBON_SLICES, ROAD_SURFACE_PROFILE, s);
-    updateCurvedRibbonGeometry(curvedGeos.ground, GROUND_RIBBON_SLICES, EMBANKMENT_PROFILE, s);
-    updateCurvedRibbonGeometry(curvedGeos.oppositeRoad, GROUND_RIBBON_SLICES, OPPOSITE_ROAD_PROFILE, s);
-    updateCurvedRibbonGeometry(curvedGeos.leftBarrier, ROAD_RIBBON_SLICES, LEFT_BARRIER_PROFILE, s);
-    updateCurvedRibbonGeometry(curvedGeos.rightBarrier, ROAD_RIBBON_SLICES, RIGHT_BARRIER_PROFILE, s);
-    updateCurvedRibbonGeometry(curvedGeos.leftReflector, ROAD_RIBBON_SLICES, LEFT_REFLECTOR_PROFILE, s);
-    updateCurvedRibbonGeometry(curvedGeos.rightReflector, ROAD_RIBBON_SLICES, RIGHT_REFLECTOR_PROFILE, s);
+    // Orient 320 m world-space window toward actual car heading so 180° U-turns still show 220 m road ahead!
+    activeHighwayCourse.sampleAtWorldS(carS, s);
+    const facingForward =
+      Math.sin(liveDriveMotion.heading) * Math.sin(s.heading) +
+        Math.cos(liveDriveMotion.heading) * Math.cos(s.heading) >=
+      0;
+    const winMinS = Math.max(-100, carS - (facingForward ? 95 : 220));
+    const winMaxS = carS + (facingForward ? 225 : 95);
+
+    const hwDirty =
+      !Number.isFinite(lastHwSRef.current) ||
+      Math.abs(carS - lastHwSRef.current) >= 6.0 ||
+      facingForward !== lastHwFacingRef.current;
+    if (hwDirty) {
+      lastHwSRef.current = carS;
+      lastHwFacingRef.current = facingForward;
+
+      // 1. Update all motorway ribbons directly in fixed 3D WORLD coordinates (zero allocations!)
+      updateCurvedRibbonGeometry(curvedGeos.road, ROAD_RIBBON_SLICES, ROAD_SURFACE_PROFILE, s, winMinS, winMaxS, 10.5);
+      updateCurvedRibbonGeometry(curvedGeos.ground, GROUND_RIBBON_SLICES, EMBANKMENT_PROFILE, s, winMinS, winMaxS, 40);
+      updateCurvedRibbonGeometry(curvedGeos.oppositeRoad, GROUND_RIBBON_SLICES, OPPOSITE_ROAD_PROFILE, s, winMinS, winMaxS, 12);
+      updateCurvedRibbonGeometry(curvedGeos.leftBarrier, ROAD_RIBBON_SLICES, LEFT_BARRIER_PROFILE, s, winMinS, winMaxS, 12);
+      updateCurvedRibbonGeometry(curvedGeos.rightBarrier, ROAD_RIBBON_SLICES, RIGHT_BARRIER_PROFILE, s, winMinS, winMaxS, 12);
+      updateCurvedRibbonGeometry(curvedGeos.leftReflector, ROAD_RIBBON_SLICES, LEFT_REFLECTOR_PROFILE, s, winMinS, winMaxS, 12);
+      updateCurvedRibbonGeometry(curvedGeos.rightReflector, ROAD_RIBBON_SLICES, RIGHT_REFLECTOR_PROFILE, s, winMinS, winMaxS, 12);
+
+      // 2. InstancedMesh Autobahn LED light masts every 55 m on left (+9.7 m) & right (-11.3 m) barriers!
+      const poleMesh = lampPolesInstRef.current;
+      const armMesh = lampArmsInstRef.current;
+      const headMesh = lampHeadsInstRef.current;
+      if (poleMesh && armMesh && headMesh) {
+        const baseLampIdx = Math.floor(winMinS / LAMP_SPACING);
+        let inst = 0;
+        for (let i = 0; i < LAMP_SLOTS; i++) {
+          const targetS = (baseLampIdx + i) * LAMP_SPACING;
+          activeHighwayCourse.sampleAtWorldS(targetS, s);
+          const cosH = Math.cos(s.heading);
+          const sinH = Math.sin(s.heading);
+          const cosB = Math.cos(s.bank);
+          const sinB = Math.sin(s.bank);
+          for (let side = 0; side < 2; side++) {
+            const isLeft = side === 0;
+            const xBase = isLeft ? 9.7 : -11.3;
+            const armOffX = isLeft ? -1.2 : 1.2;
+            const headOffX = isLeft ? -2.25 : 2.25;
+
+            _hwLampDummy.rotation.order = 'YXZ';
+            _hwLampDummy.rotation.set(-s.grade, s.heading, s.bank);
+            _hwLampDummy.scale.set(1, 1, 1);
+
+            _hwLampDummy.position.set(
+              s.x + cosH * xBase * cosB,
+              s.y + xBase * sinB + 3.8,
+              s.z - sinH * xBase * cosB,
+            );
+            _hwLampDummy.updateMatrix();
+            poleMesh.setMatrixAt(inst, _hwLampDummy.matrix);
+
+            const xArm = xBase + armOffX;
+            _hwLampDummy.position.set(
+              s.x + cosH * xArm * cosB,
+              s.y + xArm * sinB + 7.45,
+              s.z - sinH * xArm * cosB,
+            );
+            _hwLampDummy.updateMatrix();
+            armMesh.setMatrixAt(inst, _hwLampDummy.matrix);
+
+            const xHead = xBase + headOffX;
+            _hwLampDummy.position.set(
+              s.x + cosH * xHead * cosB,
+              s.y + xHead * sinB + 7.36,
+              s.z - sinH * xHead * cosB,
+            );
+            _hwLampDummy.updateMatrix();
+            headMesh.setMatrixAt(inst, _hwLampDummy.matrix);
+            inst++;
+          }
+        }
+        poleMesh.instanceMatrix.needsUpdate = true;
+        armMesh.instanceMatrix.needsUpdate = true;
+        headMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      // 3. Align Turkish KGM overhead gantry bridges on fixed world-S grid
+      const baseGantryIdx = Math.max(0, Math.floor((winMinS - 26) / GANTRY_SPACING));
+      for (let i = 0; i < GANTRY_SPECS.length; i++) {
+        const g = gantriesRef.current[i];
+        if (!g) continue;
+        const targetS = (baseGantryIdx + i) * GANTRY_SPACING + 26;
+        if (targetS < winMinS - 10 || targetS > winMaxS + 10) {
+          g.visible = false;
+          continue;
+        }
+        g.visible = true;
+        activeHighwayCourse.sampleAtWorldS(targetS, s);
+        g.position.set(s.x, s.y, s.z);
+        g.rotation.order = 'YXZ';
+        g.rotation.set(0, s.heading, s.bank);
+      }
+
+      // 4. Align roadside 130 Radar, Exit Countdown & SOS boxes on fixed world-S grid
+      const baseSignIdx = Math.max(0, Math.floor((winMinS - 16) / ROADSIDE_SIGN_SPACING));
+      for (let i = 0; i < ROADSIDE_SIGN_SLOTS; i++) {
+        const sg = signsRef.current[i];
+        if (!sg) continue;
+        const targetS = (baseSignIdx + i) * ROADSIDE_SIGN_SPACING + 16;
+        if (targetS < winMinS - 8 || targetS > winMaxS + 8) {
+          sg.visible = false;
+          continue;
+        }
+        sg.visible = true;
+        activeHighwayCourse.sampleAtWorldS(targetS, s);
+        sg.position.set(s.x, s.y, s.z);
+        sg.rotation.order = 'YXZ';
+        sg.rotation.set(0, s.heading, s.bank);
+      }
+
+      // 5. Dynamically illuminate Turkish yellow/black curve chevron signs along OUTSIDE barrier of bends!
+      const baseChevS = Math.max(0, Math.floor(winMinS / CURVE_CHEVRON_SPACING) * CURVE_CHEVRON_SPACING);
+      let chevUsed = 0;
+      for (
+        let targetWorldS = baseChevS;
+        targetWorldS <= winMaxS - 8 && chevUsed < CURVE_CHEVRON_SLOTS;
+        targetWorldS += CURVE_CHEVRON_SPACING
+      ) {
+        activeHighwayCourse.sampleAtWorldS(targetWorldS, s);
+        const absK = Math.abs(s.curvature);
+        if (absK < 0.0032) continue;
+        const ch = chevronsRef.current[chevUsed++];
+        if (!ch) continue;
+        ch.visible = true;
+        const isLeftTurn = s.curvature > 0;
+        const sideX = isLeftTurn ? -9.5 : 9.5;
+        const cosH = Math.cos(s.heading);
+        const sinH = Math.sin(s.heading);
+        const cosB = Math.cos(s.bank);
+        const sinB = Math.sin(s.bank);
+        ch.position.set(
+          s.x + cosH * sideX * cosB,
+          s.y + sideX * sinB + 0.08,
+          s.z - sinH * sideX * cosB,
+        );
+        ch.rotation.order = 'YXZ';
+        ch.rotation.set(0, s.heading + (isLeftTurn ? 0.16 : -0.16), 0);
+        ch.scale.set(isLeftTurn ? 1 : -1, 1, 1);
+      }
+      for (let i = chevUsed; i < CURVE_CHEVRON_SLOTS; i++) {
+        const ch = chevronsRef.current[i];
+        if (ch) ch.visible = false;
+      }
+    }
 
     if (roadTex) {
-      // Exact 1:1 meter-locked asphalt & dashed stripe motion toward -Z as car advances!
-      roadTex.offset.y = (worldS / 10.5) % 1;
+      roadTex.offset.y = 0;
+      if (roadRoughTex) roadRoughTex.offset.y = 0;
+      if (roadBumpTex) roadBumpTex.offset.y = 0;
     }
 
-    // 2. Align all street lamps along the curved road spine
-    const totalLen = LAMP_SLOTS * LAMP_SPACING;
-    for (let i = 0; i < LAMP_SLOTS; i++) {
-      const grp = polesRef.current[i];
-      if (!grp) continue;
-      let relS = i * LAMP_SPACING - (worldS % totalLen);
-      while (relS < -42) relS += totalLen;
-      while (relS > totalLen - 42) relS -= totalLen;
-      activeHighwayCourse.sampleAtRelS(relS, s);
-      grp.position.set(s.x, s.y, s.z);
-      grp.rotation.order = 'YXZ';
-      grp.rotation.set(-s.grade, s.heading, s.bank);
-    }
-
-    // 3. Align Turkish KGM overhead gantry bridges along curves
-    const totalG = GANTRY_SPECS.length * GANTRY_SPACING;
-    for (let i = 0; i < GANTRY_SPECS.length; i++) {
-      const g = gantriesRef.current[i];
-      if (!g) continue;
-      let relS = i * GANTRY_SPACING + 26 - (worldS % totalG);
-      while (relS < -34) relS += totalG;
-      while (relS > totalG - 34) relS -= totalG;
-      activeHighwayCourse.sampleAtRelS(relS, s);
-      g.position.set(s.x, s.y, s.z);
-      g.rotation.order = 'YXZ';
-      g.rotation.set(0, s.heading, s.bank);
-    }
-
-    // 4. Align roadside 130 Radar, Exit Countdown & SOS boxes along curves
-    const totalS = ROADSIDE_SIGN_SLOTS * ROADSIDE_SIGN_SPACING;
-    for (let i = 0; i < ROADSIDE_SIGN_SLOTS; i++) {
-      const sg = signsRef.current[i];
-      if (!sg) continue;
-      let relS = i * ROADSIDE_SIGN_SPACING + 16 - (worldS % totalS);
-      while (relS < -32) relS += totalS;
-      while (relS > totalS - 32) relS -= totalS;
-      activeHighwayCourse.sampleAtRelS(relS, s);
-      sg.position.set(s.x, s.y, s.z);
-      sg.rotation.order = 'YXZ';
-      sg.rotation.set(0, s.heading, s.bank);
-    }
-
-    // 5. Dynamically illuminate Turkish yellow/black curve chevron signs along the OUTSIDE barrier of bends!
-    const baseGridS = Math.floor(worldS / CURVE_CHEVRON_SPACING) * CURVE_CHEVRON_SPACING;
-    for (let i = 0; i < CURVE_CHEVRON_SLOTS; i++) {
-      const ch = chevronsRef.current[i];
-      if (!ch) continue;
-      const targetWorldS = baseGridS + (i + 1) * CURVE_CHEVRON_SPACING;
-      const relS = targetWorldS - worldS;
-      if (relS < 8 || relS > HIGHWAY_ROAD_MAX_REL_S - 10) {
-        ch.visible = false;
-        continue;
-      }
-      activeHighwayCourse.sampleAtRelS(relS, s);
-      const absK = Math.abs(s.curvature);
-      if (absK < 0.0032) {
-        ch.visible = false;
-        continue;
-      }
-      ch.visible = true;
-      const isLeftTurn = s.curvature > 0;
-      // Place chevron on the OUTSIDE barrier (-9.45m right barrier for left bend, +9.45m left barrier for right bend)
-      const sideX = isLeftTurn ? -9.5 : 9.5;
-      const cosH = Math.cos(s.heading);
-      const sinH = Math.sin(s.heading);
-      const cosB = Math.cos(s.bank);
-      const sinB = Math.sin(s.bank);
-      ch.position.set(
-        s.x + cosH * sideX * cosB,
-        s.y + sideX * sinB + 0.08,
-        s.z - sinH * sideX * cosB,
-      );
-      ch.rotation.order = 'YXZ';
-      ch.rotation.set(0, s.heading + (isLeftTurn ? 0.16 : -0.16), 0);
-      // Chevron graphic points LEFT (<<<) when scale.x = 1; flip to RIGHT (>>>) on right bends!
-      ch.scale.set(isLeftTurn ? 1 : -1, 1, 1);
-    }
-
-    // 6. Distant oncoming traffic headlight stream on separated opposite motorway carriageway (left side +14..+19m)
+    // 6. Distant oncoming traffic headlight stream on separated opposite motorway carriageway (world-S!)
     const oncomingArr = oncomingSRef.current;
     for (let i = 0; i < ONCOMING_CAR_SLOTS; i++) {
       const og = oncomingRef.current[i];
-      const oppSpeedMps = 26 + (i % 3) * 6; // 94..137 km/h opposing traffic!
-      oncomingArr[i] -= (speedMps + oppSpeedMps) * dt;
-      if (oncomingArr[i] < -44) {
-        oncomingArr[i] += 250 + (i % 3) * 18;
+      const oppSpeedMps = 26 + (i % 3) * 6;
+      oncomingArr[i] -= oppSpeedMps * dt;
+      if (oncomingArr[i] < winMinS - 18 || oncomingArr[i] > winMaxS + 45) {
+        oncomingArr[i] = winMaxS - 6 - (i * 34) % 210;
       }
       if (!og) continue;
-      const relS = oncomingArr[i];
-      if (relS > HIGHWAY_ROAD_MAX_REL_S - 4) {
+      const targetS = oncomingArr[i];
+      if (targetS < winMinS || targetS > winMaxS - 4) {
         og.visible = false;
         continue;
       }
       og.visible = true;
-      activeHighwayCourse.sampleAtRelS(relS, s);
+      activeHighwayCourse.sampleAtWorldS(targetS, s);
       const laneOff = i % 2 === 0 ? 14.5 : 19.2;
       const cosH = Math.cos(s.heading);
       const sinH = Math.sin(s.heading);
@@ -1217,23 +1381,22 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       og.rotation.set(s.grade, s.heading + Math.PI, -s.bank);
     }
 
-    // 7. Roadside EDS Speed Radar Cameras on right shoulder (4 km spacing!) -> flashes & issues speeding ticket above 130 km/h!
-    if (worldS < 4) {
+    // 7. Roadside EDS Speed Radar Cameras on right shoulder (4 km spacing!)
+    if (carS < 4) {
       lastTicketedRadarIdxRef.current = -1;
     }
     const baseRadarIdx = Math.max(
       0,
-      Math.floor((worldS - RADAR_FIRST_WORLD_S + 26) / RADAR_CAMERA_SPACING),
+      Math.floor((carS - RADAR_FIRST_WORLD_S + 26) / RADAR_CAMERA_SPACING),
     );
     const nextRadarWorldS = RADAR_FIRST_WORLD_S + baseRadarIdx * RADAR_CAMERA_SPACING;
-    // Position dedicated 130 RADAR KONTROL warning sign 160m ahead of each 4 km radar unit!
     if (radarWarningRef.current) {
-      const warnRelS = nextRadarWorldS - RADAR_WARNING_LEAD_METERS - worldS;
-      if (warnRelS < -24 || warnRelS > HIGHWAY_ROAD_MAX_REL_S - 6) {
+      const warnWorldS = nextRadarWorldS - RADAR_WARNING_LEAD_METERS;
+      if (warnWorldS < winMinS || warnWorldS > winMaxS - 6) {
         radarWarningRef.current.visible = false;
       } else {
         radarWarningRef.current.visible = true;
-        activeHighwayCourse.sampleAtRelS(warnRelS, s);
+        activeHighwayCourse.sampleAtWorldS(warnWorldS, s);
         radarWarningRef.current.position.set(s.x, s.y, s.z);
         radarWarningRef.current.rotation.order = 'YXZ';
         radarWarningRef.current.rotation.set(0, s.heading, s.bank);
@@ -1244,13 +1407,12 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       if (!unit) continue;
       const radarIdx = baseRadarIdx + ri;
       const radarWorldS = RADAR_FIRST_WORLD_S + radarIdx * RADAR_CAMERA_SPACING;
-      const relS = radarWorldS - worldS;
-      if (relS < -32 || relS > HIGHWAY_ROAD_MAX_REL_S - 6) {
+      if (radarWorldS < winMinS || radarWorldS > winMaxS - 6) {
         unit.visible = false;
         continue;
       }
       unit.visible = true;
-      activeHighwayCourse.sampleAtRelS(relS, s);
+      activeHighwayCourse.sampleAtWorldS(radarWorldS, s);
       const shoulderX = -7.85;
       const cosH = Math.cos(s.heading);
       const sinH = Math.sin(s.heading);
@@ -1264,19 +1426,20 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       unit.rotation.order = 'YXZ';
       unit.rotation.set(0, s.heading, s.bank);
 
-      // Trigger speeding ticket the exact moment player blasts past the radar over 130 km/h!
+      const relToRadar = radarWorldS - carS;
+      const absSpdKmh = Math.abs(liveDriveMotion.speedKmh);
       if (
         store.drivingMode === 'highway' &&
         !store.crashed &&
-        relS <= 3.5 &&
-        relS >= -6.5 &&
-        store.speedKmh > HIGHWAY_SPEED_LIMIT_KMH &&
+        relToRadar <= 3.5 &&
+        relToRadar >= -6.5 &&
+        absSpdKmh > HIGHWAY_SPEED_LIMIT_KMH &&
         lastTicketedRadarIdxRef.current !== radarIdx
       ) {
         lastTicketedRadarIdxRef.current = radarIdx;
         radarFlashIntensityRef.current = 1.0;
         const activeCarName = getCarById(store.activeCarId).fullName;
-        store.issueRadarTicket(store.speedKmh, activeCarName, worldS);
+        store.issueRadarTicket(Math.round(absSpdKmh), activeCarName, carS);
         v10Audio.playRadarFlash();
       }
     }
@@ -1300,18 +1463,16 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
     lampAssets.policeHazardMat.emissiveIntensity = Math.sin(t * 7.2) > 0 ? 3.2 : 0.15;
 
     // 8. Curved Illuminated Motorway Tunnel ("Bolu / Avrasya Tüneli") + Live Exhaust Reverb Echo!
-    const tunIdx = Math.max(0, Math.floor((worldS - TUNNEL_FIRST_S + 80) / LANDMARK_INTERVAL));
+    const tunIdx = Math.max(0, Math.floor((carS - TUNNEL_FIRST_S + 80) / LANDMARK_INTERVAL));
     const tunStartS = TUNNEL_FIRST_S + tunIdx * LANDMARK_INTERVAL;
     const tunEndS = tunStartS + TUNNEL_LENGTH;
-    const tunRelStart = tunStartS - worldS;
-    const tunRelEnd = tunEndS - worldS;
-    const tunVisible = tunRelEnd > HIGHWAY_ROAD_MIN_REL_S && tunRelStart < HIGHWAY_ROAD_MAX_REL_S;
+    const tunVisible = tunEndS > winMinS && tunStartS < winMaxS;
     if (tunnelGroupRef.current) {
       tunnelGroupRef.current.visible = tunVisible;
     }
     if (tunVisible) {
-      const clampedStart = Math.max(HIGHWAY_ROAD_MIN_REL_S, tunRelStart);
-      const clampedEnd = Math.min(HIGHWAY_ROAD_MAX_REL_S, tunRelEnd);
+      const clampedStart = Math.max(winMinS, tunStartS);
+      const clampedEnd = Math.min(winMaxS, tunEndS);
       if (clampedEnd - clampedStart > 4) {
         updateCurvedRibbonSpan(
           curvedGeos.tunnelVault,
@@ -1331,20 +1492,20 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
         );
       }
       if (tunnelEntranceRef.current) {
-        const showEnt = tunRelStart >= HIGHWAY_ROAD_MIN_REL_S && tunRelStart <= HIGHWAY_ROAD_MAX_REL_S;
+        const showEnt = tunStartS >= winMinS && tunStartS <= winMaxS;
         tunnelEntranceRef.current.visible = showEnt;
         if (showEnt) {
-          activeHighwayCourse.sampleAtRelS(tunRelStart, s);
+          activeHighwayCourse.sampleAtWorldS(tunStartS, s);
           tunnelEntranceRef.current.position.set(s.x, s.y, s.z);
           tunnelEntranceRef.current.rotation.order = 'YXZ';
           tunnelEntranceRef.current.rotation.set(0, s.heading, s.bank);
         }
       }
       if (tunnelExitRef.current) {
-        const showExit = tunRelEnd >= HIGHWAY_ROAD_MIN_REL_S && tunRelEnd <= HIGHWAY_ROAD_MAX_REL_S;
+        const showExit = tunEndS >= winMinS && tunEndS <= winMaxS;
         tunnelExitRef.current.visible = showExit;
         if (showExit) {
-          activeHighwayCourse.sampleAtRelS(tunRelEnd, s);
+          activeHighwayCourse.sampleAtWorldS(tunEndS, s);
           tunnelExitRef.current.position.set(s.x, s.y, s.z);
           tunnelExitRef.current.rotation.order = 'YXZ';
           tunnelExitRef.current.rotation.set(0, s.heading, s.bank);
@@ -1352,25 +1513,23 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       }
     }
     const insideTunnel =
-      store.drivingMode === 'highway' && !store.crashed && tunRelStart <= 6 && tunRelEnd >= -4;
+      store.drivingMode === 'highway' && !store.crashed && carS >= tunStartS - 6 && carS <= tunEndS + 4;
+    liveDriveMotion.inTunnel = insideTunnel;
     v10Audio.setTunnelEcho(insideTunnel ? 1 : 0);
 
     // 9. Towering Illuminated Cable-Stayed Suspension Bridge ("Yavuz Sultan Selim / Osmangazi Köprüsü")
-    const brIdx = Math.max(0, Math.floor((worldS - BRIDGE_FIRST_S + 160) / LANDMARK_INTERVAL));
+    const brIdx = Math.max(0, Math.floor((carS - BRIDGE_FIRST_S + 160) / LANDMARK_INTERVAL));
     const brBaseS = BRIDGE_FIRST_S + brIdx * LANDMARK_INTERVAL;
     for (let pi = 0; pi < 2; pi++) {
       const pylon = bridgePylonsRef.current[pi];
       if (!pylon) continue;
-      const pylonRelS = brBaseS + pi * BRIDGE_PYLON_SPAN - worldS;
-      if (pylonRelS < HIGHWAY_ROAD_MIN_REL_S - 10 || pylonRelS > HIGHWAY_ROAD_MAX_REL_S + 10) {
+      const pylonWorldS = brBaseS + pi * BRIDGE_PYLON_SPAN;
+      if (pylonWorldS < winMinS - 10 || pylonWorldS > winMaxS + 10) {
         pylon.visible = false;
         continue;
       }
       pylon.visible = true;
-      activeHighwayCourse.sampleAtRelS(
-        Math.max(HIGHWAY_ROAD_MIN_REL_S, Math.min(HIGHWAY_ROAD_MAX_REL_S, pylonRelS)),
-        s,
-      );
+      activeHighwayCourse.sampleAtWorldS(pylonWorldS, s);
       pylon.position.set(s.x, s.y, s.z);
       pylon.rotation.order = 'YXZ';
       pylon.rotation.set(0, s.heading, s.bank);
@@ -1380,14 +1539,17 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
 
   return (
     <group name="venue_night_highway" visible={active}>
-      {/* Dynamic Curved 3-Lane Night Motorway Asphalt Ribbon */}
-      <mesh geometry={curvedGeos.road} frustumCulled={false}>
+      {/* Dynamic Curved 3-Lane Night Motorway Asphalt Ribbon (Albedo + Roughness + Bump PBR) */}
+      <mesh geometry={curvedGeos.road} receiveShadow frustumCulled={false}>
         <meshStandardMaterial
           map={roadTex}
+          roughnessMap={roadRoughTex ?? undefined}
+          bumpMap={roadBumpTex ?? undefined}
+          bumpScale={0.028}
           color={isWet ? '#18202c' : '#262b35'}
-          roughness={isWet ? 0.16 : 0.44}
-          metalness={isWet ? 0.42 : 0.15}
-          envMapIntensity={isWet ? 1.5 : 0.9}
+          roughness={isWet ? 0.16 : 0.78}
+          metalness={isWet ? 0.42 : 0.08}
+          envMapIntensity={isWet ? 1.8 : 0.95}
         />
       </mesh>
       {/* Separated Opposite Carriageway Deck */}
@@ -1696,27 +1858,24 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
         </group>
       ))}
 
-      {/* Repeating High-Mast Highway LED Street Lamps Sweeping Around Curves */}
-      {Array.from({ length: LAMP_SLOTS }).map((_, i) => (
-        <group
-          key={i}
-          ref={(el) => {
-            polesRef.current[i] = el;
-          }}
-          position={[0, 0, i * LAMP_SPACING - 30]}
-        >
-          {[-9.4, 9.4].map((x, sideIdx) => (
-            <group key={sideIdx} position={[x, 0, 0]}>
-              <mesh position={[0, 3.8, 0]} geometry={lampAssets.poleGeo} material={lampAssets.poleMat} />
-              <mesh position={[x > 0 ? -1.2 : 1.2, 7.45, 0]} geometry={lampAssets.armGeo} material={lampAssets.poleMat} />
-              {/* Glowing LED Highway Luminaire */}
-              <mesh position={[x > 0 ? -2.25 : 2.25, 7.36, 0]} geometry={lampAssets.headGeo} material={lampAssets.headMat} />
-            </group>
-          ))}
-        </group>
-      ))}
+      {/* InstancedMesh High-Mast Autobahn LED Street Lamps every 55 m (3 draw calls, ZERO extra lights!) */}
+      <instancedMesh
+        ref={lampPolesInstRef}
+        args={[lampAssets.poleGeo, lampAssets.poleMat, LAMP_SLOTS * 2]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={lampArmsInstRef}
+        args={[lampAssets.armGeo, lampAssets.poleMat, LAMP_SLOTS * 2]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={lampHeadsInstRef}
+        args={[lampAssets.headGeo, lampAssets.headMat, LAMP_SLOTS * 2]}
+        frustumCulled={false}
+      />
 
-      {/* 3 Distinct Authentic Turkish KGM Overhead Highway Gantry Bridges */}
+      {/* 3 Distinct Authentic Turkish KGM Overhead Highway Gantry Bridges (spans full 20 m Autobahn!) */}
       {GANTRY_SPECS.map((_, gi) => {
         const tex = gantryTextures[gi] ?? null;
         return (
@@ -1728,15 +1887,15 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
             position={[0, 0, gi * GANTRY_SPACING + 26]}
           >
             {/* Steel Lattice Gantry Towers */}
-            {[-9.6, 9.6].map((tx, tidx) => (
+            {[-11.4, 10.0].map((tx, tidx) => (
               <mesh key={tidx} position={[tx, 3.8, 0]}>
                 <boxGeometry args={[0.42, 7.6, 0.42]} />
                 <meshStandardMaterial color="#4e5868" metalness={0.72} roughness={0.38} />
               </mesh>
             ))}
             {/* Overhead Truss Span */}
-            <mesh position={[0, 7.3, 0]}>
-              <boxGeometry args={[19.8, 0.55, 0.42]} />
+            <mesh position={[-0.7, 7.3, 0]}>
+              <boxGeometry args={[22.0, 0.55, 0.42]} />
               <meshStandardMaterial color="#4e5868" metalness={0.72} roughness={0.38} />
             </mesh>
             {/* Illuminated KGM Green Destination Signboard */}
@@ -1870,7 +2029,7 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       })}
 
       {/* Realistic 3-Lane Night Highway AI Traffic (mounted once, toggled via active -> 0ms re-entry!) */}
-      <HighwayTraffic3D active={active} />
+      <HighwayTraffic3D active={active} mode="highway" />
     </group>
   );
 });
@@ -2036,15 +2195,19 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
     };
   }, [screenBundle]);
 
-  const textures = { roller: rollerTex, screen: screenBundle?.tex ?? null, hazard: hazardTex };
+  const textures = useMemo(
+    () => ({ roller: rollerTex, screen: screenBundle?.tex ?? null, hazard: hazardTex }),
+    [rollerTex, screenBundle, hazardTex],
+  );
 
   useFrame((_, delta) => {
     if (!active) return;
     const dt = Math.min(delta, 0.05);
     const store = useConfiguratorStore.getState();
-    const speedMps = store.drivingMode === 'dyno' ? store.speedKmh / 3.6 : 0;
+    const speedMps = store.drivingMode === 'dyno' ? Math.abs(liveDriveMotion.speedKmh) / 3.6 : 0;
     const rollerAngVel = speedMps / 0.24; // 48cm dyno roller diameter
-    for (const r of rollerRefs.current) {
+    for (let i = 0; i < rollerRefs.current.length; i++) {
+      const r = rollerRefs.current[i];
       if (r) r.rotation.x -= rollerAngVel * dt;
     }
     if (fanBladeRef.current) {
@@ -2237,10 +2400,15 @@ const WhitePhotoStudioVenue = memo(function WhitePhotoStudioVenue({ active }: { 
 const VenueLightRig = memo(function VenueLightRig({
   venueId,
   nightMode,
+  timeOfDay = 'noon',
+  isPaintBoothMode = false,
 }: {
-  venueId: VenueId;
+  venueId: SceneVenueId;
   nightMode: boolean;
+  timeOfDay?: TimeOfDay;
+  isPaintBoothMode?: boolean;
 }) {
+  const isSunset = timeOfDay === 'sunset' && !nightMode;
   let l1: { pos: [number, number, number]; int: number; dist: number; col: string } = {
     pos: [-10.4, 5.1, -4.4],
     int: 0,
@@ -2264,18 +2432,75 @@ const VenueLightRig = memo(function VenueLightRig({
     l1 = { pos: [-10.4, 5.1, -4.4], int: 4.8, dist: 18, col: '#ffe3bd' };
     l2 = { pos: [5.6, 5.1, -4.4], int: 4.4, dist: 18, col: '#ffe3bd' };
     l3 = { pos: [-6.4, 0.65, -4.75], int: 2.2, dist: 8, col: '#dcebff' };
+  } else if (venueId === 'home_garage') {
+    // Cozy warm residential garage overhead LED + soft frosted-window daylight + warm workbench bounce
+    l1 = { pos: [0.6, 3.25, 1.8], int: 3.2, dist: 15, col: '#ffebd2' };
+    l2 = { pos: [-4.2, 2.25, -1.2], int: 1.7, dist: 13, col: '#dceeff' };
+    l3 = { pos: [4.0, 2.1, 1.6], int: 1.6, dist: 12, col: '#ffd9ad' };
+  } else if (venueId === 'mechanic_shop') {
+    if (isPaintBoothMode) {
+      // High-contrast neutral-white Paint Booth lighting for accurate paint & clearcoat reflections
+      l1 = { pos: [0, 4.4, 1.2], int: 4.5, dist: 18, col: '#ffffff' };
+      l2 = { pos: [4.8, 2.6, 0.5], int: 2.8, dist: 16, col: '#f2f8ff' };
+      l3 = { pos: [-4.8, 2.6, -0.5], int: 2.4, dist: 16, col: '#f8fbff' };
+    } else {
+      // Los Santos Customs industrial workshop: crisp cool-white shop overhead + warm amber accent
+      l1 = { pos: [0, 4.5, 1.5], int: 3.8, dist: 18, col: '#edf6ff' };
+      l2 = { pos: [-4.6, 2.8, -3.5], int: 2.0, dist: 16, col: '#b8dcff' };
+      l3 = { pos: [4.5, 2.4, -3.8], int: 2.2, dist: 15, col: '#ffc278' };
+    }
   } else if (venueId === 'parking') {
-    l1 = { pos: [0, 3.25, 0], int: 1.8, dist: 14, col: '#e6f2ff' };
-    l2 = { pos: [-4.5, 2.8, -6], int: 0.9, dist: 10, col: '#ffd09a' };
+    // Dramatic warm overhead garage spot + cool cyan-blue rim + low warm accent (constant 3 lights -> 0 shader recompile!)
+    l1 = { pos: [1.6, 3.65, 2.4], int: 3.4, dist: 16, col: '#ffe4c4' };
+    l2 = { pos: [-4.4, 2.75, -4.6], int: 2.0, dist: 14, col: '#8ec8ff' };
+    l3 = { pos: [4.2, 1.45, -2.4], int: 1.5, dist: 12, col: '#ffc98c' };
   } else if (venueId === 'highway') {
-    l1 = { pos: [0, 5.5, 4], int: 1.8, dist: 20, col: '#ffd6a0' };
-    l2 = { pos: [0, 4.5, -5], int: 1.1, dist: 16, col: '#a4c8ff' };
+    l1 = { pos: [0, 5.5, 4], int: isSunset ? 2.1 : 1.8, dist: 20, col: isSunset ? '#ffad66' : '#ffd6a0' };
+    l2 = { pos: [0, 4.5, -5], int: 1.1, dist: 16, col: isSunset ? '#8ca8e8' : '#a4c8ff' };
+  } else if (venueId === 'topspeed') {
+    l1 = {
+      pos: [-5, 6.2, 5],
+      int: nightMode ? 1.7 : isSunset ? 1.9 : 1.2,
+      dist: 24,
+      col: nightMode ? '#d8eaff' : isSunset ? '#ffad66' : '#fff5e0',
+    };
+    l2 = {
+      pos: [5, 4.4, -5],
+      int: nightMode ? 1.1 : 0.7,
+      dist: 18,
+      col: nightMode ? '#9ec2ff' : '#c0e0ff',
+    };
+  } else if (venueId === 'mountain') {
+    l1 = {
+      pos: [-6, 6.5, 5],
+      int: nightMode ? 0.9 : isSunset ? 1.85 : 1.35,
+      dist: 24,
+      col: isSunset ? '#ffa65c' : '#fff2d4',
+    };
+    l2 = {
+      pos: [6, 3.8, -4],
+      int: nightMode ? 0.45 : isSunset ? 0.85 : 0.75,
+      dist: 18,
+      col: isSunset ? '#8aa6e0' : '#b8e0ff',
+    };
   } else if (venueId === 'dyno') {
     l1 = { pos: [0, 4.2, 1], int: 2.2, dist: 16, col: '#edf5ff' };
   }
 
+  const groupRef = useRef<THREE.Group>(null);
+  const isRoadVenue = venueId === 'highway' || venueId === 'topspeed' || venueId === 'mountain';
+
+  useFrame(() => {
+    if (!groupRef.current) return;
+    if (isRoadVenue) {
+      groupRef.current.position.set(liveDriveMotion.x, liveDriveMotion.y, liveDriveMotion.z);
+    } else {
+      groupRef.current.position.set(0, 0, 0);
+    }
+  }, -3);
+
   return (
-    <group name="persistent_venue_light_rig">
+    <group ref={groupRef} name="persistent_venue_light_rig">
       <pointLight position={l1.pos} intensity={l1.int} distance={l1.dist} color={l1.col} />
       <pointLight position={l2.pos} intensity={l2.int} distance={l2.dist} color={l2.col} />
       <pointLight position={l3.pos} intensity={l3.int} distance={l3.dist} color={l3.col} />
@@ -2287,26 +2512,59 @@ export const StudioVenues = memo(function StudioVenues({
   venueId,
   weatherMode,
   nightMode,
+  timeOfDay = 'noon',
   qualityMode,
+  isPaintBoothMode = false,
 }: StudioVenuesProps) {
-  // Lazy-mount each venue ONCE on first visit, then toggle visibility -> instant (<1ms) venue switches!
-  const [mounted, setMounted] = useState<Record<VenueId, boolean>>({
+  const { gl, scene, camera } = useThree();
+  // Lazy-mount each venue ONCE on first visit (home_garage & mechanic_shop stay unmounted until tab clicked!), then toggle visible (<1ms)!
+  const [mounted, setMounted] = useState<Record<SceneVenueId, boolean>>({
     borusan: venueId === 'borusan',
     parking: venueId === 'parking',
     highway: venueId === 'highway',
+    topspeed: venueId === 'topspeed',
+    mountain: venueId === 'mountain',
     dyno: venueId === 'dyno',
     studio: venueId === 'studio',
+    home_garage: venueId === 'home_garage',
+    mechanic_shop: venueId === 'mechanic_shop',
   });
 
   useEffect(() => {
     setMounted((prev) => (prev[venueId] ? prev : { ...prev, [venueId]: true }));
   }, [venueId]);
 
-  // Quietly pre-warm ALL 4 non-default venues one-by-one during browser idle slices via startTransition
-  // so neither initial tab clicks nor first-time venue visits (including Otoyol & Dyno) stall!
+  // Pre-upload cached procedural venue CanvasTextures & async-compile shaders whenever a new venue mounts!
+  useEffect(() => {
+    venueTexCache.forEach((tex) => {
+      if (tex) {
+        try {
+          gl.initTexture(tex);
+        } catch {
+          // ignore in headless test environments
+        }
+      }
+    });
+    if (typeof gl.compileAsync === 'function') {
+      void gl.compileAsync(scene, camera).catch(() => {
+        // ignore if renderer disposed
+      });
+    }
+  }, [mounted, gl, scene, camera]);
+
+  // Quietly pre-warm ALL non-default venues (including Garaj & Modifiye) one-by-one during browser idle slices via startTransition
   useEffect(() => {
     let cancelled = false;
-    const queue: VenueId[] = ['studio', 'parking', 'dyno', 'highway'];
+    const queue: SceneVenueId[] = [
+      'home_garage',
+      'mechanic_shop',
+      'studio',
+      'parking',
+      'dyno',
+      'topspeed',
+      'mountain',
+      'highway',
+    ];
     let idx = 0;
     let timerId = 0;
     let idleId = 0;
@@ -2353,7 +2611,14 @@ export const StudioVenues = memo(function StudioVenues({
 
   return (
     <>
-      <VenueLightRig venueId={venueId} nightMode={nightMode} />
+      <VenueLightRig
+        venueId={venueId}
+        nightMode={nightMode}
+        timeOfDay={timeOfDay}
+        isPaintBoothMode={isPaintBoothMode}
+      />
+      {mounted.home_garage && <HomeGarageVenue active={venueId === 'home_garage'} />}
+      {mounted.mechanic_shop && <MechanicShopVenue active={venueId === 'mechanic_shop'} />}
       {mounted.borusan && (
         <BorusanShowroom
           nightMode={nightMode}
@@ -2371,6 +2636,25 @@ export const StudioVenues = memo(function StudioVenues({
       )}
       {mounted.highway && (
         <NightHighwayVenue weatherMode={weatherMode} active={venueId === 'highway'} />
+      )}
+      {mounted.topspeed && (
+        <TopSpeedVenue
+          weatherMode={weatherMode}
+          nightMode={nightMode}
+          timeOfDay={timeOfDay}
+          active={venueId === 'topspeed'}
+        />
+      )}
+      {mounted.mountain && (
+        <>
+          <MountainTrailVenue
+            weatherMode={weatherMode}
+            nightMode={nightMode}
+            timeOfDay={timeOfDay}
+            active={venueId === 'mountain'}
+          />
+          <HighwayTraffic3D active={venueId === 'mountain'} mode="mountain" />
+        </>
       )}
       {mounted.dyno && <DynoBayVenue active={venueId === 'dyno'} />}
       {mounted.studio && <WhitePhotoStudioVenue active={venueId === 'studio'} />}

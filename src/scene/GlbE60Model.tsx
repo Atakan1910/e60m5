@@ -1,23 +1,65 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { createPortal, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { getCarBrand, getCarById, getCarPaintById, type BmwCarId } from '../config/bmwFleet';
+import {
+  getCarBrand,
+  getCarById,
+  getCarPaintById,
+  type BmwCarId,
+  type BmwCarSpec,
+} from '../config/bmwFleet';
 import { getCarDrivetrain } from '../config/carDrivetrains';
 import { getWheelById } from '../config/e60Config';
 import {
   computeTunedPerformance,
+  getSuspensionStiffnessMult,
+  getWheelSizeScale,
   getWindowTintSpec,
   resolvePaintMaterialParams,
+  type SpoilerId,
+  type TunedPerformanceSpec,
 } from '../config/tuningConfig';
 import {
+  isRoadDrivingMode,
   liveDriveMotion,
   useConfiguratorStore,
+  type ConfiguratorState,
   type GlbRigReport,
 } from '../store/useConfiguratorStore';
-import { stepDrivingPhysics, stepEngineRpm, v10Audio } from '../audio/v10EngineAudio';
+import {
+  activeGhostPlayback,
+  activeGhostRecorder,
+  computeGhostDeltaAtWorldS,
+  loadBestGhost,
+  saveBestGhostIfFaster,
+  type GhostDeltaResult,
+} from './components/ghostRecorderMath';
+import {
+  createInitialDriftState,
+  createInitialTimeAttackState,
+  finalizeDriftScore,
+  saveBestDriftScoreIfHigher,
+  saveBestTimeAttackSecIfFaster,
+  stepDriftChallenge,
+  stepTimeAttack,
+  type DriftChallengeState,
+  type TimeAttackState,
+} from './components/gameModeMath';
+import {
+  stepDrivingPhysics,
+  stepEngineRpm,
+  v10Audio,
+  type DrivingPhysicsOptions,
+  type DrivingPhysicsState,
+} from '../audio/v10EngineAudio';
 import { evaluateAngelEyesEffect } from './angelEyesEffects';
 import { BmwEngineBay } from './components/BmwEngineBay';
+import { GroundContactShadow } from './components/GroundContactShadow';
+import {
+  evaluateBrakeRotorGlow,
+  stepBrakeRotorHeat,
+} from './components/drivingVfxMath';
 import {
   computeSteeringColumnPitchRad,
   createCockpitClusterController,
@@ -25,10 +67,31 @@ import {
 } from './components/CockpitClusterCanvas';
 import { activeHighwayCourse, type RoadCurveSample } from './components/highwayCurveMath';
 import {
-  createInitialHandlingState,
-  stepHighwayHandling,
-  type HighwayHandlingState,
-} from './components/highwayHandlingMath';
+  MOUNTAIN_FINISH_S,
+  activeMountainRoute,
+  isInsideMountainTunnel,
+} from './components/mountainRouteMath';
+import {
+  TOP_SPEED_ASPHALT_HALF_WIDTH,
+  TOP_SPEED_BARRIER_HALF_WIDTH,
+  activeTopSpeedCourse,
+  loadBestDragyRecord,
+  resetDragyRun,
+  saveBestDragyRecord,
+  stepDragyTelemetry,
+} from './components/topSpeedTrackMath';
+import {
+  DRIFT_MAX_STEER_ANGLE_RAD,
+  MAX_STEER_ANGLE_RAD,
+  createInitialVehiclePhysicsState,
+  stepVehiclePhysicsFixed,
+  type VehiclePhysicsInput,
+  type VehiclePhysicsState,
+} from './components/vehiclePhysicsMath';
+import {
+  sharedGamepadPoller,
+  type GamepadDriveSnapshot,
+} from './components/gamepadInput';
 import { batchRigidGroupByMaterial } from './meshBatcher';
 import { forgetPreloadedUrl, LruCarCache } from './carResourceCache';
 import {
@@ -43,17 +106,23 @@ import {
   type OpticPartKind,
 } from './e60LciOptics';
 import {
+  buildSpoilerGeometryBundle,
   classifyBmwDoorComponent,
   classifyBmwOpticComponent,
   classifyG80Attachment,
   classifyG80OpticPath,
+  computeAckermannWheelSteerY,
+  computeDynamicSpoilerPlacement,
   createF10LciHeadlightGeometries,
   createF80CoronaRingGeometry,
   createF90IconHexDrlGeometries,
+  getSharedCarbonFiberTextures,
+  isBrakeRotorMaterialOrMesh,
   isG80SplitDoorMesh,
   isSplittableDoorMesh,
   isSplittableOpticMesh,
   partitionGeometryByTriangleCentroid,
+  type DynamicSpoilerPlacement,
 } from './bmwCadProfiles';
 
 export type MeshRole =
@@ -84,6 +153,8 @@ const CLEAR_HEADLIGHT_GLASS_RE =
   /(glass_hl|glass_lights|glass_ridges|glass_squares|glass_lens|lighhglass|Glass_Thin_wall|glass_clear|HeadLightsGlass|Taillight_Glass|BrakeLightsGlass|MI_Glass_Light|glass_blue|light_glass|Light_glass|clearglass\.068|M_LGlass_OuterClear|M_LightGlassNormal_Clear|991_2phong13SG1|^d_glass$)/i;
 const DARK_TRIM_MAT_RE =
   /(black|plasticblack|extblack|grille|grills|carbon|undercar|charcoal|carpet|leather|alcantara|int_alc|puzo|sery|salon|torpeda|reflectDark|interiorbase|hoodliner|wiper|rubbertrim|frame_ext|plastic_smooth|plastic_gloss|Base$)/i;
+const CHROME_TRIM_MAT_RE =
+  /(chrome|alum|silver|inox|exhaust|muffler|mirror_?glass|metal_?bright)/i;
 
 const HOOD_NODE_RE =
   /^(?!.*stiv_r34_hood_Toyota_Supra_Badge).*(hooda|detach_hood|LOD_A_HOOD|SK_Hood|SM_Hood_|Hood(Paint|Carbon|Coloured|Grille)|Hood6_|m8f92_hood|stiv_r34_hood|bonnet_ok1|etk800_hood|(^|\/)HOOD(\/|$)|hood|bonnet|kaput)/i;
@@ -200,7 +271,11 @@ interface OpticMaterialsBundle {
 }
 
 interface WheelCornerPivot {
+  /** Outer contact-patch group handling vertical camber lift & Z-axis camber tuck */
   pivot: THREE.Group;
+  /** Dedicated Y-axis kingpin steering pivot (±30° max on front wheels, 0 on rear — zero gimbal lock!) */
+  steerPivot: THREE.Group;
+  /** Inner axle-hub group handling ONLY X-axis wheel rolling spin */
   spinPivot: THREE.Group;
   side: 1 | -1;
   isFront: boolean;
@@ -220,6 +295,7 @@ interface RiggedCarAsset {
   texturedAngelMats: THREE.MeshStandardMaterial[];
   tailMats: THREE.MeshStandardMaterial[];
   wheelMats: THREE.MeshStandardMaterial[];
+  rotorMats: THREE.MeshStandardMaterial[];
   gaugeMats: THREE.MeshStandardMaterial[];
   opticMaterials: OpticMaterialsBundle;
   pivots: {
@@ -232,6 +308,8 @@ interface RiggedCarAsset {
     steeringSpinPivot: THREE.Group | null;
   };
   clusterAnchor: { x: number; y: number; z: number; width: number; height: number } | null;
+  spoilerPlacement: DynamicSpoilerPlacement;
+  spoilerMountPivot: THREE.Group;
   cockpitCluster?: CockpitClusterController | null;
   cockpitTopSpeedKmh?: number;
   clonedMaterials: Set<THREE.Material>;
@@ -239,9 +317,62 @@ interface RiggedCarAsset {
   report: GlbRigReport;
 }
 
+const MATERIAL_TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+  'emissiveMap',
+  'bumpMap',
+  'alphaMap',
+  'clearcoatMap',
+  'clearcoatRoughnessMap',
+  'clearcoatNormalMap',
+] as const;
+
+function collectMaterialTextures(
+  mat: THREE.Material,
+  out: Set<THREE.Texture>,
+): void {
+  const rec = mat as unknown as Record<string, unknown>;
+  for (let i = 0; i < MATERIAL_TEXTURE_SLOTS.length; i++) {
+    const val = rec[MATERIAL_TEXTURE_SLOTS[i]];
+    if (val instanceof THREE.Texture) {
+      out.add(val);
+    }
+  }
+}
+
 function disposeRiggedCarAsset(entry: RiggedCarAsset, clearGltf: boolean): void {
-  entry.clonedMaterials.forEach((m) => m.dispose());
+  const disposedGeos = new Set<THREE.BufferGeometry>(entry.splitGeometries);
   entry.splitGeometries.forEach((g) => g.dispose());
+
+  if (clearGltf) {
+    // Also release non-split cloned GLTF geometries & unique GPU textures when evicted from LRU cache
+    const sharedCarbon = getSharedCarbonFiberTextures();
+    const texturesToDispose = new Set<THREE.Texture>();
+    entry.clonedMaterials.forEach((m) => collectMaterialTextures(m, texturesToDispose));
+    if (sharedCarbon) {
+      texturesToDispose.delete(sharedCarbon.map);
+      texturesToDispose.delete(sharedCarbon.bumpMap);
+    }
+    const disposeTreeGeos = (root: THREE.Object3D) => {
+      root.traverse((o) => {
+        if (o instanceof THREE.Mesh && o.geometry instanceof THREE.BufferGeometry) {
+          if (!disposedGeos.has(o.geometry)) {
+            disposedGeos.add(o.geometry);
+            o.geometry.dispose();
+          }
+        }
+      });
+    };
+    disposeTreeGeos(entry.sprungWrapper);
+    disposeTreeGeos(entry.unsprungWrapper);
+    texturesToDispose.forEach((t) => t.dispose());
+  }
+
+  entry.clonedMaterials.forEach((m) => m.dispose());
   entry.opticMaterials.angelRing.dispose();
   entry.opticMaterials.eyebrow.dispose();
   entry.opticMaterials.leftSignal.dispose();
@@ -252,6 +383,82 @@ function disposeRiggedCarAsset(entry: RiggedCarAsset, clearGltf: boolean): void 
   if (clearGltf && !entry.url.startsWith('blob:')) {
     forgetPreloadedUrl(entry.url);
     useGLTF.clear(entry.url);
+  }
+}
+
+// Persistent shared spoiler materials allocated ONCE -> ZERO material recreation or shader recompile on spoiler/paint change!
+interface SharedSpoilerMaterials {
+  ducktail: THREE.MeshPhysicalMaterial;
+  carbon: THREE.MeshPhysicalMaterial;
+  strut: THREE.MeshPhysicalMaterial;
+}
+
+let cachedSharedSpoilerMaterials: SharedSpoilerMaterials | null = null;
+
+function getSharedSpoilerMaterials(): SharedSpoilerMaterials {
+  if (cachedSharedSpoilerMaterials) return cachedSharedSpoilerMaterials;
+  const carbonTextures = getSharedCarbonFiberTextures();
+  const ducktail = new THREE.MeshPhysicalMaterial({
+    color: '#10141c',
+    metalness: 0.85,
+    roughness: 0.16,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.45,
+  });
+  const carbon = new THREE.MeshPhysicalMaterial({
+    color: '#ffffff',
+    map: carbonTextures?.map ?? null,
+    bumpMap: carbonTextures?.bumpMap ?? null,
+    bumpScale: 0.002,
+    roughness: 0.22,
+    metalness: 0.18,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.45,
+  });
+  const strut = new THREE.MeshPhysicalMaterial({
+    color: '#1c212b',
+    metalness: 0.88,
+    roughness: 0.24,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 1.3,
+  });
+  cachedSharedSpoilerMaterials = { ducktail, carbon, strut };
+  return cachedSharedSpoilerMaterials;
+}
+
+/**
+ * Pre-uploads every texture on a car asset + shared spoiler carbon maps to the GPU
+ * and queues an async shader compile so the first visible frame & mid-drive changes never hitch.
+ */
+function warmRiggedCarOnGpu(
+  gl: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  asset: RiggedCarAsset,
+): void {
+  const textures = new Set<THREE.Texture>();
+  asset.clonedMaterials.forEach((m) => collectMaterialTextures(m, textures));
+  if (asset.cockpitCluster?.texture) {
+    textures.add(asset.cockpitCluster.texture);
+  }
+  const spoilerMats = getSharedSpoilerMaterials();
+  collectMaterialTextures(spoilerMats.carbon, textures);
+
+  textures.forEach((tex) => {
+    try {
+      gl.initTexture(tex);
+    } catch {
+      // ignore in headless test environments
+    }
+  });
+
+  if (typeof gl.compileAsync === 'function') {
+    void gl.compileAsync(scene, camera).catch(() => {
+      // ignore if renderer disposed mid-compile
+    });
   }
 }
 
@@ -315,54 +522,241 @@ interface GlbE60ModelProps {
   fileName: string;
 }
 
+/**
+ * Millimeter-fitted, surface-scanned procedural Rear Spoiler rendered directly inside
+ * `rigged.spoilerMountPivot` (parented to `trunkPivot` when present so it lifts with the trunk!).
+ * Uses pre-allocated persistent shared MeshPhysicalMaterials -> ZERO shader recompiles on spoiler or paint swap!
+ */
+const DynamicSpoilerAttachment = memo(function DynamicSpoilerAttachment({
+  spoiler,
+  placement,
+}: {
+  spoiler: Exclude<SpoilerId, 'none'>;
+  placement: DynamicSpoilerPlacement;
+}) {
+  const bundle = useMemo(
+    () => buildSpoilerGeometryBundle(spoiler, placement),
+    [spoiler, placement],
+  );
+
+  useEffect(() => {
+    return () => {
+      bundle.dispose();
+    };
+  }, [bundle]);
+
+  const mats = useMemo(() => getSharedSpoilerMaterials(), []);
+  const pitchX =
+    (spoiler === 'gt_wing'
+      ? -placement.surfacePitchRad * 0.45
+      : -placement.surfacePitchRad * 0.85) + placement.pitchOverrideRad;
+
+  return (
+    <group
+      name="dynamic_spoiler_assembly"
+      position={[0, bundle.localOffsetY, bundle.localOffsetZ]}
+      rotation={[pitchX, 0, 0]}
+    >
+      {/* Primary Wing / Lip / Ducktail Element (reuses persistent shared materials — zero shader recompile!) */}
+      <mesh
+        geometry={bundle.primaryGeo}
+        material={spoiler === 'ducktail' ? mats.ducktail : mats.carbon}
+        castShadow
+        receiveShadow
+      />
+
+      {/* Contoured Carbon Endplates (GT Wing) */}
+      {bundle.endplateGeo && (
+        <mesh
+          geometry={bundle.endplateGeo}
+          material={mats.carbon}
+          castShadow
+          receiveShadow
+        />
+      )}
+
+      {/* Twin CNC Anodized Aluminum Struts & Flush Base Brackets (GT Wing) */}
+      {bundle.strutGeo && (
+        <mesh
+          geometry={bundle.strutGeo}
+          material={mats.strut}
+          castShadow
+          receiveShadow
+        />
+      )}
+    </group>
+  );
+});
+
+/** Isolated spoiler leaf so toggling spoiler NEVER re-renders GlbE60Model! */
+const DynamicSpoilerSlot = memo(function DynamicSpoilerSlot({
+  placement,
+  mountPivot,
+}: {
+  placement: DynamicSpoilerPlacement;
+  mountPivot: THREE.Group;
+}) {
+  const spoiler = useConfiguratorStore((s) => s.spoiler);
+  if (spoiler === 'none') return null;
+  return createPortal(
+    <DynamicSpoilerAttachment spoiler={spoiler} placement={placement} />,
+    mountPivot,
+  );
+});
+
+/** Isolated Engine Bay leaf so toggling hood/engine NEVER re-renders GlbE60Model! */
+const EngineBaySlot = memo(function EngineBaySlot({
+  car,
+  hasHoodPivot,
+}: {
+  car: BmwCarSpec;
+  hasHoodPivot: boolean;
+}) {
+  const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
+  const engineRunning = useConfiguratorStore((s) => s.engineRunning);
+  if (
+    !hoodOpen ||
+    !hasHoodPivot ||
+    car.id === 'g80-m3' ||
+    car.id === 'w124-500e' ||
+    car.id === 'w210-e55' ||
+    car.id === 'w211-e55' ||
+    car.id === 'rs6-c7' ||
+    car.id === 'supra-mk4'
+  ) {
+    return null;
+  }
+  return (
+    <BmwEngineBay
+      car={car}
+      hoodOpen={hoodOpen}
+      engineRunning={engineRunning}
+      bayScale={car.lengthMeters / 4.85}
+    />
+  );
+});
+
+/** Isolated Trunk leaf so toggling trunk NEVER re-renders GlbE60Model! */
+const TrunkSlot = memo(function TrunkSlot({
+  carId,
+  hasTrunkPivot,
+  scale,
+}: {
+  carId: BmwCarId;
+  hasTrunkPivot: boolean;
+  scale: number;
+}) {
+  const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
+  if (carId === 'g80-m3' || carId === 'supra-mk4') return null;
+  return <TrunkCompartment trunkOpen={trunkOpen && hasTrunkPivot} scale={scale} />;
+});
+
 export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: GlbE60ModelProps) {
   const gltf = useGLTF(url);
+  const { gl, scene, camera } = useThree();
 
-  const paintId = useConfiguratorStore((s) => s.paintId);
-  const paintFinish = useConfiguratorStore((s) => s.paintFinish);
-  const customPaintHex = useConfiguratorStore((s) => s.customPaintHex);
-  const windowTint = useConfiguratorStore((s) => s.windowTint);
-  const wheelId = useConfiguratorStore((s) => s.wheelId);
-  const tuningStage = useConfiguratorStore((s) => s.tuningStage);
-  const varexOpen = useConfiguratorStore((s) => s.varexOpen);
-  const nightMode = useConfiguratorStore((s) => s.nightMode);
-  const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
-  const angelEyesOn = useConfiguratorStore((s) => s.angelEyesOn);
-  const angelEyesColor = useConfiguratorStore((s) => s.angelEyesColor);
-  const angelEyesEffect = useConfiguratorStore((s) => s.angelEyesEffect);
-  const angelEyesEffectNonce = useConfiguratorStore((s) => s.angelEyesEffectNonce);
-  const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
-  const signalMode = useConfiguratorStore((s) => s.signalMode);
-  const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
-  const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
-  const doors = useConfiguratorStore((s) => s.doors);
-  const engineRunning = useConfiguratorStore((s) => s.engineRunning);
+  // Only subscribe to lifecycle-level mode/reset keys in React -> paint, wheels, tint, spoiler, rideHeight,
+  // angelEyes, VAREX, doors & audio changes apply imperatively via store.subscribe with ZERO React re-renders!
   const drivingMode = useConfiguratorStore((s) => s.drivingMode);
-  const crashed = useConfiguratorStore((s) => s.crashed);
+  const gameMode = useConfiguratorStore((s) => s.gameMode);
   const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
-  const setGlbReport = useConfiguratorStore((s) => s.setGlbReport);
 
   const car = getCarById(carId);
   const baseDrivetrain = getCarDrivetrain(car.id);
-  const tunedPerf = useMemo(
-    () => computeTunedPerformance(car, baseDrivetrain, tuningStage),
-    [car, baseDrivetrain, tuningStage],
+
+  // Imperative tuned performance & chassis parameters synced instantaneously via store.subscribe!
+  const tunedPerfRef = useRef<TunedPerformanceSpec>(
+    (() => {
+      const s = useConfiguratorStore.getState();
+      return computeTunedPerformance(car, baseDrivetrain, s.tuningStage, {
+        turboIntake: s.turboIntake,
+        gearRatioPreset: s.gearRatioPreset,
+      });
+    })(),
   );
-  const paint = getCarPaintById(car, paintId);
-  const wheel = getWheelById(wheelId);
+  const wheelScaleRef = useRef<number>(getWheelSizeScale(useConfiguratorStore.getState().wheelSizeInch));
+  const suspensionStiffnessMultRef = useRef<number>(
+    getSuspensionStiffnessMult(useConfiguratorStore.getState().suspensionStiffness),
+  );
+  const clusterMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   const vehicleRootRef = useRef<THREE.Group>(null);
   const sprungRef = useRef<THREE.Group>(null);
   const rpmRef = useRef(0);
   const speedRef = useRef(0);
   const gearRef = useRef(0);
-  const laneXRef = useRef(0);
-  const latVelRef = useRef(0);
-  const steerAngleRef = useRef(0);
-  const handlingRef = useRef<HighwayHandlingState>(createInitialHandlingState());
-  const prevSpeedRef = useRef(0);
+  const vehiclePhysRef = useRef<VehiclePhysicsState>(createInitialVehiclePhysicsState());
+  const timeAttackRef = useRef<TimeAttackState>(createInitialTimeAttackState(false));
+  const driftStateRef = useRef<DriftChallengeState>(createInitialDriftState());
+  const ghostDeltaScratchRef = useRef<GhostDeltaResult>({
+    timeDeltaSec: 0,
+    speedDeltaKmh: 0,
+    valid: false,
+  });
+  // Pre-allocated zero-GC scratch inputs for 60 FPS useFrame physics calls!
+  const physInputScratchRef = useRef<VehiclePhysicsInput>({
+    dt: 0,
+    throttle: 0,
+    brake: 0,
+    steerInput: 0,
+    handbrake: false,
+    engineRunning: false,
+    transmissionMode: 'auto',
+    manualShiftCommand: 0,
+    steeringMode: 'normal',
+    absEnabled: true,
+    tcsEnabled: true,
+    horsepower: car.horsepower,
+    redlineRpm: car.redlineRpm,
+    drivetrain: baseDrivetrain,
+    throttleResponseMult: 1.0,
+    popMultiplier: 1.0,
+    suspensionStiffnessMult: 1.0,
+    weatherMode: 'clear',
+    roadQuery: activeHighwayCourse,
+    asphaltHalfWidth: 7.0,
+    barrierHalfWidth: 10.1,
+    launchHold: false,
+    forceStopBrake: false,
+  });
+  const dynoStateScratchRef = useRef<DrivingPhysicsState>({
+    rpm: 0,
+    speedKmh: 0,
+    gear: 0,
+    flameTrigger: 0,
+    shiftCutTimer: 0,
+    reverseHoldTimer: 0,
+  });
+  const dynoOptsScratchRef = useRef<DrivingPhysicsOptions>({
+    transmissionMode: 'auto',
+    manualShiftCommand: 0,
+    throttleAmount: 0,
+    brakeAmount: 0,
+    handbrake: false,
+    absEnabled: true,
+    tcsEnabled: true,
+    throttleResponseMult: 1.0,
+    allowReverse: false,
+    disableAutoCreep: true,
+  });
+  const stageRecordedRef = useRef(false);
   const prevGearRef = useRef(0);
-  const shiftKickRef = useRef(0);
+  const shiftCutTimerRef = useRef(0);
+  const reverseHoldTimerRef = useRef(0);
+  const brakeHeatRef = useRef(0);
+  const prevRotorGlowActiveRef = useRef(false);
+  const rotorColorScratchRef = useRef(new THREE.Color('#000000'));
+  const rotorGlowScratchRef = useRef({ r: 0, g: 0, b: 0, emissiveIntensity: 0 });
+  const lastRoadResetNonceRef = useRef(liveDriveMotion.roadResetNonce);
+  const gamepadRef = useRef<GamepadDriveSnapshot>({
+    connected: false,
+    steerInput: 0,
+    throttle: 0,
+    brake: 0,
+    handbrake: false,
+    shiftCommand: 0,
+    resetPressed: false,
+  });
   const curveAlertTimerRef = useRef(0);
   const roadSampleRef = useRef<RoadCurveSample>({
     x: 0,
@@ -373,16 +767,8 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     bank: 0,
     grade: 0,
   });
-  const aheadSampleRef = useRef<RoadCurveSample>({
-    x: 0,
-    y: 0,
-    z: 0,
-    heading: 0,
-    curvature: 0,
-    bank: 0,
-    grade: 0,
-  });
-  const rpmSyncTimer = useRef(0);
+  const clusterSyncTimerRef = useRef(0);
+  const wasCockpitCamRef = useRef(false);
   const signalClockRef = useRef(0);
   const signalWasActiveRef = useRef(false);
   const prevThrottleRef = useRef(false);
@@ -656,6 +1042,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     const texturedAngelMats: THREE.MeshStandardMaterial[] = [];
     const tailMats: THREE.MeshStandardMaterial[] = [];
     const wheelMats: THREE.MeshStandardMaterial[] = [];
+    const rotorMats: THREE.MeshStandardMaterial[] = [];
     const gaugeMats: THREE.MeshStandardMaterial[] = [];
 
     const hoodMeshes: THREE.Mesh[] = [];
@@ -698,7 +1085,8 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         !origMat.map &&
         !origMat.transparent &&
         (CLEAR_HEADLIGHT_GLASS_RE.test(origMat.name || '') || CLEAR_HEADLIGHT_GLASS_RE.test(meshName));
-      const cacheKey = `${origMat.uuid}|${role}|${forceDoubleSide ? 1 : 0}|${isHeadlightLensGlass ? 1 : 0}`;
+      const isBrakeRotor = role !== 'paint' && role !== 'wheel' && role !== 'tire' && isBrakeRotorMaterialOrMesh(meshName, origMat.name || '');
+      const cacheKey = `${origMat.uuid}|${role}|${forceDoubleSide ? 1 : 0}|${isHeadlightLensGlass ? 1 : 0}|${isBrakeRotor ? 1 : 0}`;
       const existing = materialUpgradeCache.get(cacheKey);
       if (existing) return existing;
 
@@ -714,14 +1102,46 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
           metalness: 0.85,
           roughness: 0.16,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.05,
-          envMapIntensity: 1.45,
+          clearcoatRoughness: 0.06,
+          envMapIntensity: 1.55,
           side: forceDoubleSide ? THREE.DoubleSide : origMat.side,
         });
         clonedMaterials.add(physMat);
         paintMats.push(physMat);
         materialUpgradeCache.set(cacheKey, physMat);
         return physMat;
+      }
+
+      // Upgrade cabin window glass to physical dielectric (ior 1.5, crisp HDRI Fresnel reflections)
+      if (
+        role === 'glass' &&
+        !isHeadlightLensGlass &&
+        !CLEAR_HEADLIGHT_GLASS_RE.test(origMat.name || '') &&
+        !CLEAR_HEADLIGHT_GLASS_RE.test(meshName) &&
+        !/light_glass/i.test(origMat.name || '')
+      ) {
+        const glassPhys = new THREE.MeshPhysicalMaterial({
+          color: origMat.map ? origMat.color : new THREE.Color('#0c131d'),
+          map: origMat.map,
+          transparent: true,
+          opacity: origMat.transparent ? Math.max(0.28, origMat.opacity) : 0.44,
+          roughness: 0.05,
+          metalness: 0.12,
+          ior: 1.5,
+          reflectivity: 0.92,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.04,
+          envMapIntensity: 1.45,
+          depthWrite: false,
+          side:
+            forceDoubleSide || /Window_Material/i.test(origMat.name || '')
+              ? THREE.DoubleSide
+              : origMat.side,
+        });
+        clonedMaterials.add(glassPhys);
+        glassMats.push(glassPhys);
+        materialUpgradeCache.set(cacheKey, glassPhys);
+        return glassPhys;
       }
 
       const mat = origMat.clone();
@@ -851,27 +1271,25 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         }
         if (!mat.map && mat.color.r > 0.7 && mat.color.g > 0.7 && mat.color.b > 0.7) {
           mat.color.set('#b8c0cc');
-          mat.metalness = 0.82;
-          mat.roughness = 0.25;
+          mat.metalness = 0.86;
+          mat.roughness = 0.22;
         }
-        mat.envMapIntensity = 0.82;
+        mat.envMapIntensity = 1.25;
         wheelMats.push(mat);
       } else if (role === 'tire') {
-        // Enforce realistic matte rubber across ALL textured & untextured tires (fixes shiny metallic RX-7, F80, W204, W210, W211, E30-F10 tires!)
+        // Enforce realistic matte rubber across ALL textured & untextured tires (fixes shiny metallic tires!)
         if (!mat.map) {
           mat.color.set('#14161a');
         }
-        mat.metalness = Math.min(mat.metalness, 0.05);
-        mat.roughness = Math.max(mat.roughness, 0.86);
-        mat.envMapIntensity = 0.45;
+        mat.metalness = Math.min(mat.metalness, 0.03);
+        mat.roughness = Math.max(mat.roughness, 0.88);
+        mat.envMapIntensity = 0.35;
       } else if (role === 'glass') {
         const isHeadlightLens =
           CLEAR_HEADLIGHT_GLASS_RE.test(origMat.name || '') || CLEAR_HEADLIGHT_GLASS_RE.test(meshName);
-        // Ensure CSR2 rear/side windows render cleanly from both angles (fixes G82 M4 CSL rear window backface culling!)
         if (/Window_Material/i.test(origMat.name || '')) {
           mat.side = THREE.DoubleSide;
         }
-        // Clear dark smoked light_glass on W205 C63 so crimson LED taillights shine crisply!
         if (car.id === 'w205-c63' && /^light_glass$/i.test(origMat.name || '')) {
           mat.color.set('#dce8f5');
           mat.transparent = true;
@@ -879,7 +1297,6 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
           mat.roughness = 0.04;
           mat.depthWrite = false;
         } else if (!mat.map && !mat.transparent) {
-          // Untextured opaque white/grey glass exports -> crisp transparent headlight cover or tinted cabin glass
           if (isHeadlightLens) {
             mat.color.set('#dce8f5');
             mat.transparent = true;
@@ -891,12 +1308,11 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
             mat.color.set('#0e1520');
             mat.transparent = true;
             mat.opacity = 0.44;
-            mat.roughness = 0.06;
+            mat.roughness = 0.05;
             mat.metalness = 0.22;
             mat.depthWrite = false;
           }
         }
-        // Track cabin windows (excluding clear headlight/taillight covers) for live Window Tint customization!
         if (!isHeadlightLens && !/light_glass/i.test(origMat.name || '')) {
           mat.transparent = true;
           mat.depthWrite = false;
@@ -905,6 +1321,18 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       } else if (role === 'gauge') {
         mat.toneMapped = false;
         gaugeMats.push(mat);
+      } else if (isBrakeRotor) {
+        if (!mat.map) {
+          mat.color.set('#7c8594');
+        }
+        mat.metalness = Math.max(mat.metalness, 0.84);
+        mat.roughness = Math.min(mat.roughness, 0.32);
+        mat.envMapIntensity = 1.15;
+        rotorMats.push(mat);
+      } else if (!mat.map && CHROME_TRIM_MAT_RE.test(origMat.name || '')) {
+        mat.metalness = Math.max(mat.metalness, 0.94);
+        mat.roughness = Math.min(mat.roughness, 0.14);
+        mat.envMapIntensity = 1.38;
       } else if (!mat.map && DARK_TRIM_MAT_RE.test(origMat.name || '')) {
         // Restore dark satin automotive grilles, rubber trims, & interior plastics on untextured GLBs (W124, W212, RS6 C7/C8)
         const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b;
@@ -2092,9 +2520,10 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
           const discMat = new THREE.MeshStandardMaterial({
             color: '#707988',
             metalness: 0.84,
-            roughness: 0.32,
+            roughness: 0.3,
           });
           clonedMaterials.add(discMat);
+          rotorMats.push(discMat);
           obj.material = discMat;
           unsprungMeshes.push(obj);
           continue;
@@ -3346,20 +3775,28 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         finalRotating.push(...rotatingMeshes);
       }
 
-      // Outer camber/steering pivot at exact tire contact patch; inner spinPivot at EXACT sub-mm axle hub!
+      // Clean 3-level zero-gimbal-lock wheel hierarchy:
+      // 1) wheelPivot (contact patch + Z camber)
+      // 2) steerPivot (ONLY Y-axis steering ±30° max on front wheels; stationary brake calipers attach here!)
+      // 3) spinPivot (ONLY X-axis axle hub rolling spin; rotating tire/rim/rotor attach here!)
       const wheelPivot = new THREE.Group();
-      wheelPivot.rotation.order = 'YXZ';
+      wheelPivot.rotation.order = 'ZYX';
       wheelPivot.position.set(hubX, groundMinY, hubZ);
       unsprungWrapper.add(wheelPivot);
 
+      const steerPivot = new THREE.Group();
+      steerPivot.rotation.order = 'YXZ';
+      wheelPivot.add(steerPivot);
+
       const hubHeight = Math.max(0.18, hubY - groundMinY);
       const spinPivot = new THREE.Group();
+      spinPivot.rotation.order = 'XYZ';
       spinPivot.position.set(0, hubHeight, 0);
-      wheelPivot.add(spinPivot);
+      steerPivot.add(spinPivot);
       unsprungWrapper.updateMatrixWorld(true);
 
       for (const m of caliperMeshes) {
-        wheelPivot.attach(m);
+        steerPivot.attach(m);
       }
       for (const m of finalRotating) {
         spinPivot.attach(m);
@@ -3372,6 +3809,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       }
       wheelCornerPivots.push({
         pivot: wheelPivot,
+        steerPivot,
         spinPivot,
         side: key.endsWith('l') ? 1 : -1,
         isFront: key.startsWith('f'),
@@ -3610,6 +4048,12 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     }
     if (trunkPivot) movableParts.push('Bagaj');
 
+    // 4c. Dynamic Surface-Scanned Spoiler Placement (runs BEFORE batching while CAD mesh names are intact!)
+    const spoilerPlacement = computeDynamicSpoilerPlacement(sprungWrapper, trunkPivot, {
+      override: car.spoilerAnchor,
+      fallbackLengthMeters: car.lengthMeters,
+    });
+
     // 5. Smart Shadow Culling + Universal Rigid-Group Material Batching
     // Collapses 2,660-mesh cars (Porsche 992, G82 M4 CSL, G63 AMG, GT-R R35, RS6 C8, etc.) down to ~25-45 draw calls!
     const trimShadowCast = (root: THREE.Object3D) => {
@@ -3629,7 +4073,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     for (const corner of wheelCornerPivots) {
       const spinBatch = batchRigidGroupByMaterial(corner.spinPivot);
       splitGeometries.push(...spinBatch.mergedGeometries);
-      const calBatch = batchRigidGroupByMaterial(corner.pivot, new Set([corner.spinPivot]));
+      const calBatch = batchRigidGroupByMaterial(corner.steerPivot, new Set([corner.spinPivot]));
       splitGeometries.push(...calBatch.mergedGeometries);
     }
 
@@ -3650,6 +4094,20 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     const staticBatch = batchRigidGroupByMaterial(sprungWrapper, new Set(articulatedPivots));
     splitGeometries.push(...staticBatch.mergedGeometries);
 
+    // Mount dedicated dynamic spoiler pivot AFTER batching (parented to trunkPivot when available so it swings with trunk!)
+    const spoilerMountPivot = new THREE.Group();
+    spoilerMountPivot.name = 'dynamic_spoiler_mount_pivot';
+    spoilerMountPivot.position.set(
+      spoilerPlacement.localAnchor.x,
+      spoilerPlacement.localAnchor.y,
+      spoilerPlacement.localAnchor.z,
+    );
+    if (spoilerPlacement.attachToTrunkPivot && trunkPivot) {
+      trunkPivot.add(spoilerMountPivot);
+    } else {
+      sprungWrapper.add(spoilerMountPivot);
+    }
+
     const asset: RiggedCarAsset = {
       url,
       sprungWrapper,
@@ -3661,10 +4119,13 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       texturedAngelMats,
       tailMats,
       wheelMats,
+      rotorMats,
       gaugeMats,
       opticMaterials,
       pivots: { hoodPivot, trunkPivot, flPivot, frPivot, rlPivot, rrPivot, steeringSpinPivot },
       clusterAnchor,
+      spoilerPlacement,
+      spoilerMountPivot,
       clonedMaterials,
       splitGeometries,
       report: {
@@ -3681,14 +4142,14 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       riggedCarCache.set(cacheKey, asset);
     }
     return asset;
-  }, [gltf.scene, fileName, car.id, car.lengthMeters, url]);
+  }, [gltf.scene, fileName, car.id, car.lengthMeters, car.spoilerAnchor, url]);
 
   const opticMaterials = rigged.opticMaterials;
 
   // Live 3D Cockpit Instrument Cluster (cached on RiggedCarAsset so warm car switches do 0 canvas rebuilds / 0 GPU uploads!)
   const cockpitCluster = useMemo(() => {
     if (!rigged.clusterAnchor) return null;
-    const topSpeed = tunedPerf.drivetrain.topSpeedKmh;
+    const topSpeed = Math.max(baseDrivetrain.topSpeedKmh, tunedPerfRef.current.drivetrain.topSpeedKmh);
     if (rigged.cockpitCluster && rigged.cockpitTopSpeedKmh === topSpeed) {
       return rigged.cockpitCluster;
     }
@@ -3697,12 +4158,14 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     rigged.cockpitCluster = ctrl;
     rigged.cockpitTopSpeedKmh = topSpeed;
     return ctrl;
-  }, [rigged, car, tunedPerf.drivetrain.topSpeedKmh]);
+  }, [rigged, car, baseDrivetrain.topSpeedKmh]);
 
   useEffect(() => {
-    setGlbReport(rigged.report);
+    useConfiguratorStore.getState().setGlbReport(rigged.report);
     liveDriveMotion.hasHoodPivot = Boolean(rigged.pivots.hoodPivot);
     liveDriveMotion.hasTrunkPivot = Boolean(rigged.pivots.trunkPivot);
+    // Pre-upload all car & spoiler textures to GPU + async shader compile so first frame & paint/mod changes never hitch!
+    warmRiggedCarOnGpu(gl, scene, camera, rigged);
     // Expose lightweight read-only wheel rig diagnostics for automated 48-car verification
     const win = window as unknown as {
       __studioWheelAudit?: () => {
@@ -3722,7 +4185,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         }>;
       };
     };
-    win.__studioWheelAudit = () => {
+    const auditFn = () => {
       const tmpV = new THREE.Vector3();
       const tmpHubWorld = new THREE.Vector3();
       return {
@@ -3766,164 +4229,335 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
             pivotZ: Number(corner.pivot.position.z.toFixed(3)),
             radius: Number(corner.radius.toFixed(3)),
             spinRotX: Number(corner.spinPivot.rotation.x.toFixed(4)),
-            steerRotY: Number(corner.pivot.rotation.y.toFixed(4)),
+            steerRotY: Number(corner.steerPivot.rotation.y.toFixed(4)),
             eccentricity: Number(eccentricity.toFixed(4)),
             spinMeshCount,
           };
         }),
       };
     };
+    win.__studioWheelAudit = auditFn;
     return () => {
-      // Only dispose non-cached custom dropped blob GLBs on unmount; fleet cars live in 10-car LRU cache!
+      if (win.__studioWheelAudit === auditFn) {
+        delete win.__studioWheelAudit;
+      }
+      // Only dispose non-cached custom dropped blob GLBs on unmount; fleet cars live in 18-car LRU cache!
       if (rigged.url.startsWith('blob:')) {
-        disposeRiggedCarAsset(rigged, false);
+        disposeRiggedCarAsset(rigged, true);
       }
     };
-  }, [rigged, setGlbReport, car.id]);
+  }, [rigged, car.id, gl, scene, camera]);
 
-  // Live Clearcoat Paint + Finish (Parlak/Saten/Mat/Krom) + Free Color Picker (pure uniform writes!)
+  // Imperative Zero-React-Re-Render Zustand Subscription for Paint, Finish, Tint, Wheels, Optics, Tuning & Audio!
+  // Mutates Three.js material uniforms IN-PLACE — NEVER creates new materials, NEVER triggers material.needsUpdate!
   useEffect(() => {
-    const resolved = resolvePaintMaterialParams(paint, paintFinish, customPaintHex);
-    for (const mat of rigged.paintMats) {
-      mat.color.set(resolved.hex);
-      mat.metalness = resolved.metalness;
-      mat.roughness = resolved.roughness;
-      mat.clearcoat = resolved.clearcoat;
-      mat.clearcoatRoughness = resolved.clearcoatRoughness;
-    }
-  }, [paint, paintFinish, customPaintHex, rigged.paintMats]);
+    const sharedSpoiler = getSharedSpoilerMaterials();
 
-  // Live Cabin Window Tint Updates (Açık / Orta / Koyu / Zifiri — pure uniform writes!)
-  useEffect(() => {
-    const tint = getWindowTintSpec(windowTint);
-    for (const mat of rigged.glassMats) {
-      mat.color.set(tint.color);
-      mat.opacity = tint.opacity;
-    }
-  }, [windowTint, rigged.glassMats]);
-
-  // Sync exact car engine layout, redline & real E60 M5 S85 sample bank with audio engine!
-  useEffect(() => {
-    v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm, car.id);
-  }, [car.engineLayout, car.redlineRpm, car.id]);
-
-  // Keep VAREX Valved Exhaust & Stage Tuning acoustic profile synced with engine synth
-  useEffect(() => {
-    v10Audio.setVarexOpen(varexOpen, false);
-  }, [varexOpen]);
-
-  useEffect(() => {
-    v10Audio.setTuningConfig(tuningStage, tunedPerf.hasTurboBov);
-  }, [tuningStage, tunedPerf.hasTurboBov]);
-
-  // Live Wheel Finish Updates (pure uniform writes — preserves rubber roughness maps on combined CSR2 3DWheel textures!)
-  useEffect(() => {
-    for (const mat of rigged.wheelMats) {
-      mat.color.set(wheel.color);
-      const isCombinedWheelTireTex =
-        Boolean(mat.map) && /(3DWheel|Wheel[12]A)/i.test(mat.name || '');
-      if (isCombinedWheelTireTex) {
-        mat.metalness = mat.metalnessMap ? Math.min(wheel.metalness, 0.78) : 0.16;
-        mat.roughness = mat.roughnessMap ? 1.0 : 0.64;
-      } else {
-        mat.metalness = wheel.metalness;
-        mat.roughness = wheel.roughness;
+    const applyPaint = (st: ConfiguratorState) => {
+      const paint = getCarPaintById(car, st.paintId);
+      const resolved = resolvePaintMaterialParams(paint, st.paintFinish, st.customPaintHex);
+      // Enforce clearcoat >= 0.01 so Three.js NEVER toggles #define USE_CLEARCOAT & recompiles shaders!
+      const safeClearcoat = Math.max(0.01, resolved.clearcoat);
+      for (let i = 0; i < rigged.paintMats.length; i++) {
+        const mat = rigged.paintMats[i];
+        mat.color.set(resolved.hex);
+        mat.metalness = resolved.metalness;
+        mat.roughness = resolved.roughness;
+        mat.clearcoat = safeClearcoat;
+        mat.clearcoatRoughness = resolved.clearcoatRoughness;
       }
-      mat.envMapIntensity = 0.82;
-    }
-  }, [wheel, rigged.wheelMats]);
+      // Keep shared ducktail spoiler paint in lockstep with car body paint (zero material recreation!)
+      sharedSpoiler.ducktail.color.set(resolved.hex);
+      sharedSpoiler.ducktail.metalness = resolved.metalness;
+      sharedSpoiler.ducktail.roughness = resolved.roughness;
+      sharedSpoiler.ducktail.clearcoat = Math.max(0.01, resolved.clearcoat);
+      sharedSpoiler.ducktail.clearcoatRoughness = resolved.clearcoatRoughness;
+    };
 
-  // Reset Angel Eyes effect clock whenever effect changes or user re-triggers Welcome Fade
-  useEffect(() => {
+    const applyWindowTint = (st: ConfiguratorState) => {
+      const tint = getWindowTintSpec(st.windowTint);
+      for (let i = 0; i < rigged.glassMats.length; i++) {
+        const mat = rigged.glassMats[i];
+        mat.color.set(tint.color);
+        mat.opacity = tint.opacity;
+      }
+    };
+
+    const applyWheels = (st: ConfiguratorState) => {
+      const wheel = getWheelById(st.wheelId);
+      for (let i = 0; i < rigged.wheelMats.length; i++) {
+        const mat = rigged.wheelMats[i];
+        mat.color.set(wheel.color);
+        const isCombinedWheelTireTex =
+          Boolean(mat.map) && /(3DWheel|Wheel[12]A)/i.test(mat.name || '');
+        if (isCombinedWheelTireTex) {
+          mat.metalness = mat.metalnessMap ? Math.min(wheel.metalness, 0.78) : 0.16;
+          mat.roughness = mat.roughnessMap ? 1.0 : 0.64;
+        } else {
+          mat.metalness = wheel.metalness;
+          mat.roughness = wheel.roughness;
+        }
+        mat.envMapIntensity = 1.25;
+      }
+    };
+
+    const applyOptics = (st: ConfiguratorState) => {
+      effectBaseColorRef.current.set(st.angelEyesColor);
+      const ringInt = st.angelEyesOn ? (st.nightMode ? 5.2 : 3.0) : 0;
+      opticMaterials.angelRing.color.set(st.angelEyesOn ? st.angelEyesColor : '#252a32');
+      opticMaterials.angelRing.emissive.set(st.angelEyesColor);
+      opticMaterials.angelRing.emissiveIntensity = ringInt;
+
+      for (let i = 0; i < rigged.texturedAngelMats.length; i++) {
+        const mat = rigged.texturedAngelMats[i];
+        mat.emissive.set(st.angelEyesColor);
+        mat.emissiveIntensity = st.angelEyesOn ? (st.nightMode ? 4.4 : 2.5) : 0;
+      }
+
+      const browOn = st.angelEyesOn || st.headlightsOn;
+      opticMaterials.eyebrow.color.set(browOn ? '#ff9824' : '#322b24');
+      opticMaterials.eyebrow.emissiveIntensity = browOn ? (st.nightMode ? 2.6 : 1.4) : 0;
+
+      opticMaterials.whiteEyebrow.color.set(browOn ? '#eef6ff' : '#2a303a');
+      opticMaterials.whiteEyebrow.emissiveIntensity = browOn ? (st.nightMode ? 3.2 : 1.8) : 0;
+
+      const xenonInt = st.headlightsOn ? (st.nightMode ? 5.0 : 2.5) : 0;
+      for (let i = 0; i < rigged.xenonMats.length; i++) {
+        const mat = rigged.xenonMats[i];
+        mat.emissive.set('#e2f0ff');
+        mat.emissiveIntensity = xenonInt;
+      }
+
+      prevBrakingRef.current = st.braking;
+      const tailInt = st.braking ? 7.4 : browOn ? (st.nightMode ? 2.8 : 1.3) : 0.1;
+      for (let i = 0; i < rigged.tailMats.length; i++) {
+        const mat = rigged.tailMats[i];
+        mat.emissive.set(st.braking ? '#ff0816' : '#ff1224');
+        mat.emissiveIntensity = tailInt;
+      }
+
+      const gaugeInt = cockpitCluster ? 0.04 : st.nightMode || st.engineRunning ? 0.65 : 0.12;
+      for (let i = 0; i < rigged.gaugeMats.length; i++) {
+        const mat = rigged.gaugeMats[i];
+        mat.emissive.set('#ff8800');
+        mat.emissiveIntensity = gaugeInt;
+      }
+
+      if (clusterMatRef.current) {
+        clusterMatRef.current.emissiveIntensity =
+          st.engineRunning || st.angelEyesOn || st.headlightsOn ? 1.05 : 0.22;
+      }
+    };
+
+    const applyTuning = (st: ConfiguratorState) => {
+      const nextPerf = computeTunedPerformance(car, baseDrivetrain, st.tuningStage, {
+        turboIntake: st.turboIntake,
+        gearRatioPreset: st.gearRatioPreset,
+      });
+      tunedPerfRef.current = nextPerf;
+      v10Audio.setTuningConfig(st.tuningStage, nextPerf.hasTurboBov);
+    };
+
+    // Initial synchronous apply on car mount
+    const initSt = useConfiguratorStore.getState();
+    v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm, car.id);
+    v10Audio.setVarexOpen(initSt.varexOpen, false);
+    v10Audio.setAudioMix(initSt.audioMix);
+    wheelScaleRef.current = getWheelSizeScale(initSt.wheelSizeInch);
+    suspensionStiffnessMultRef.current = getSuspensionStiffnessMult(initSt.suspensionStiffness);
     effectClockRef.current = 0;
-  }, [angelEyesEffect, angelEyesEffectNonce, car.id]);
+    applyPaint(initSt);
+    applyWindowTint(initSt);
+    applyWheels(initSt);
+    applyOptics(initSt);
+    applyTuning(initSt);
 
-  // Live Authentic Angel Eyes + Eyebrow + Xenon + Rear Celis LEDs + Interior Gauges (pure uniform writes!)
-  useEffect(() => {
-    effectBaseColorRef.current.set(angelEyesColor);
-    const ringInt = angelEyesOn ? (nightMode ? 5.2 : 3.0) : 0;
-    opticMaterials.angelRing.color.set(angelEyesOn ? angelEyesColor : '#252a32');
-    opticMaterials.angelRing.emissive.set(angelEyesColor);
-    opticMaterials.angelRing.emissiveIntensity = ringInt;
+    const unsub = useConfiguratorStore.subscribe((st, prev) => {
+      if (
+        st.paintId !== prev.paintId ||
+        st.paintFinish !== prev.paintFinish ||
+        st.customPaintHex !== prev.customPaintHex
+      ) {
+        applyPaint(st);
+      }
+      if (st.windowTint !== prev.windowTint) {
+        applyWindowTint(st);
+      }
+      if (st.wheelId !== prev.wheelId) {
+        applyWheels(st);
+      }
+      if (st.wheelSizeInch !== prev.wheelSizeInch) {
+        wheelScaleRef.current = getWheelSizeScale(st.wheelSizeInch);
+      }
+      if (st.suspensionStiffness !== prev.suspensionStiffness) {
+        suspensionStiffnessMultRef.current = getSuspensionStiffnessMult(st.suspensionStiffness);
+      }
+      if (
+        st.tuningStage !== prev.tuningStage ||
+        st.turboIntake !== prev.turboIntake ||
+        st.gearRatioPreset !== prev.gearRatioPreset
+      ) {
+        applyTuning(st);
+      }
+      if (st.varexOpen !== prev.varexOpen) {
+        v10Audio.setVarexOpen(st.varexOpen, false);
+      }
+      if (st.audioMix !== prev.audioMix) {
+        v10Audio.setAudioMix(st.audioMix);
+      }
+      if (
+        st.angelEyesEffect !== prev.angelEyesEffect ||
+        st.angelEyesEffectNonce !== prev.angelEyesEffectNonce
+      ) {
+        effectClockRef.current = 0;
+      }
+      if (
+        st.angelEyesOn !== prev.angelEyesOn ||
+        st.angelEyesColor !== prev.angelEyesColor ||
+        st.headlightsOn !== prev.headlightsOn ||
+        st.nightMode !== prev.nightMode ||
+        st.engineRunning !== prev.engineRunning
+      ) {
+        applyOptics(st);
+      }
+    });
 
-    for (const mat of rigged.texturedAngelMats) {
-      mat.emissive.set(angelEyesColor);
-      mat.emissiveIntensity = angelEyesOn ? (nightMode ? 4.4 : 2.5) : 0;
-    }
-
-    const browOn = angelEyesOn || headlightsOn;
-    opticMaterials.eyebrow.color.set(browOn ? '#ff9824' : '#322b24');
-    opticMaterials.eyebrow.emissiveIntensity = browOn ? (nightMode ? 2.6 : 1.4) : 0;
-
-    opticMaterials.whiteEyebrow.color.set(browOn ? '#eef6ff' : '#2a303a');
-    opticMaterials.whiteEyebrow.emissiveIntensity = browOn ? (nightMode ? 3.2 : 1.8) : 0;
-
-    const xenonInt = headlightsOn ? (nightMode ? 5.0 : 2.5) : 0;
-    for (const mat of rigged.xenonMats) {
-      mat.emissive.set('#e2f0ff');
-      mat.emissiveIntensity = xenonInt;
-    }
-
-    const isBraking = useConfiguratorStore.getState().braking;
-    prevBrakingRef.current = isBraking;
-    const tailInt = isBraking ? 7.4 : browOn ? (nightMode ? 2.8 : 1.3) : 0.1;
-    for (const mat of rigged.tailMats) {
-      mat.emissive.set(isBraking ? '#ff0816' : '#ff1224');
-      mat.emissiveIntensity = tailInt;
-    }
-
-    // When our live frameless OEM 3D dial overlay sits directly on top of native gauges, keep the underlying
-    // static gauge texture dimmed so old static numbers never double-render behind the live moving needles!
-    const gaugeInt = cockpitCluster ? 0.04 : nightMode || engineRunning ? 0.65 : 0.12;
-    for (const mat of rigged.gaugeMats) {
-      mat.emissive.set('#ff8800');
-      mat.emissiveIntensity = gaugeInt;
-    }
-  }, [
-    angelEyesOn,
-    angelEyesColor,
-    headlightsOn,
-    nightMode,
-    engineRunning,
-    opticMaterials,
-    rigged.xenonMats,
-    rigged.texturedAngelMats,
-    rigged.tailMats,
-    rigged.gaugeMats,
-    cockpitCluster,
-  ]);
+    return unsub;
+  }, [car, baseDrivetrain, rigged, opticMaterials, cockpitCluster]);
 
   useEffect(() => {
     const st = useConfiguratorStore.getState();
     rpmRef.current = st.rpm;
     speedRef.current = st.speedKmh;
     gearRef.current = st.gear;
-    laneXRef.current = 0;
-    latVelRef.current = 0;
-    steerAngleRef.current = 0;
-    handlingRef.current = createInitialHandlingState();
-    prevSpeedRef.current = st.speedKmh;
+    const isRoadNow = isRoadDrivingMode(drivingMode);
+    const spawnS = drivingMode === 'mountain' ? liveDriveMotion.routeProgressMeters : 0;
+    const spawnSample = roadSampleRef.current;
+    if (drivingMode === 'mountain') {
+      activeMountainRoute.sampleAtWorldS(spawnS, spawnSample);
+    } else if (drivingMode === 'topspeed') {
+      activeTopSpeedCourse.sampleAtWorldS(0, spawnSample);
+    } else if (drivingMode === 'highway') {
+      activeHighwayCourse.sampleAtWorldS(0, spawnSample);
+    } else {
+      spawnSample.x = 0;
+      spawnSample.y = 0;
+      spawnSample.z = 0;
+      spawnSample.heading = 0;
+    }
+    const spawnHeading =
+      drivingMode === 'mountain' && st.mountainRouteDirection === -1
+        ? spawnSample.heading + Math.PI
+        : spawnSample.heading;
+    const curGameMode = st.gameMode;
+    const initSpeedMps =
+      isRoadNow &&
+      drivingMode !== 'topspeed' &&
+      !(drivingMode === 'mountain' && curGameMode === 'time_attack')
+        ? Math.max(0, st.speedKmh / 3.6)
+        : 0;
+    const nextPhys = createInitialVehiclePhysicsState(
+      isRoadNow ? spawnSample.x : 0,
+      isRoadNow ? spawnSample.y : 0,
+      isRoadNow ? spawnSample.z : 0,
+      isRoadNow ? spawnHeading : 0,
+      initSpeedMps,
+    );
+    nextPhys.worldS = spawnS;
+    nextPhys.rpm = st.rpm;
+    nextPhys.gear = st.gear;
+    vehiclePhysRef.current = nextPhys;
+
+    const startWithCountdown =
+      drivingMode === 'mountain' && curGameMode === 'time_attack' && st.mountainRouteDirection === 1;
+    timeAttackRef.current = createInitialTimeAttackState(startWithCountdown);
+    driftStateRef.current = createInitialDriftState();
+    stageRecordedRef.current = false;
+    activeGhostRecorder.reset();
+    if (drivingMode === 'mountain') {
+      activeGhostPlayback.recording = loadBestGhost('mountain_6400', car.id);
+      activeGhostPlayback.loadedKey = `mountain_6400__${car.id}`;
+    }
+    if (drivingMode === 'topspeed') {
+      liveDriveMotion.dragyBest = loadBestDragyRecord(car.id);
+      resetDragyRun(liveDriveMotion.dragy, 0, 0);
+    }
+    liveDriveMotion.x = nextPhys.x;
+    liveDriveMotion.y = nextPhys.y;
+    liveDriveMotion.z = nextPhys.z;
+    liveDriveMotion.vx = nextPhys.vx;
+    liveDriveMotion.vz = nextPhys.vz;
+    liveDriveMotion.heading = nextPhys.heading;
+    liveDriveMotion.yawRate = 0;
+    liveDriveMotion.vLong = nextPhys.vLong;
+    liveDriveMotion.vLat = 0;
+    liveDriveMotion.alphaFront = 0;
+    liveDriveMotion.alphaRear = 0;
+    liveDriveMotion.steerAngle = 0;
+    liveDriveMotion.fzFront = nextPhys.fzFront;
+    liveDriveMotion.fzRear = nextPhys.fzRear;
+    liveDriveMotion.countdownSec = timeAttackRef.current.countdownSec;
+    liveDriveMotion.raceElapsedSec = 0;
+    liveDriveMotion.sectorSplits = [null, null, null];
+    liveDriveMotion.lastSectorIdx = -1;
+    liveDriveMotion.lastSectorDeltaSec = null;
+    liveDriveMotion.ghostDeltaSec = 0;
+    liveDriveMotion.ghostSpeedDeltaKmh = 0;
+    liveDriveMotion.ghostDeltaValid = false;
+    liveDriveMotion.driftTotalScore = 0;
+    liveDriveMotion.driftActivePoints = 0;
+    liveDriveMotion.driftCombo = 1;
+    liveDriveMotion.driftIsActive = false;
+    liveDriveMotion.driftComboBrokenTimer = 0;
+    liveDriveMotion.driftLastBrokenPoints = 0;
+    liveDriveMotion.peakLatG = 0;
+    liveDriveMotion.peakLongG = 0;
     prevGearRef.current = st.gear;
-    shiftKickRef.current = 0;
     curveAlertTimerRef.current = 0;
     liveDriveMotion.laneX = 0;
+    liveDriveMotion.laneY = nextPhys.y;
     liveDriveMotion.latVel = 0;
-    liveDriveMotion.yawRad = 0;
+    liveDriveMotion.yawRad = nextPhys.heading;
+    liveDriveMotion.rootRotX = 0;
+    liveDriveMotion.rootRotZ = 0;
     liveDriveMotion.rollRad = 0;
     liveDriveMotion.pitchRad = 0;
     liveDriveMotion.lateralG = 0;
+    liveDriveMotion.longG = 0;
     liveDriveMotion.barrierScrape = 0;
     v10Audio.updateRoadDynamics(0, 0, false, 0);
     v10Audio.setTunnelEcho(0);
     if (vehicleRootRef.current) {
-      vehicleRootRef.current.position.set(0, 0, 0);
-      vehicleRootRef.current.rotation.set(0, 0, 0);
+      vehicleRootRef.current.rotation.order = 'YXZ';
+      vehicleRootRef.current.position.set(nextPhys.x, nextPhys.y, nextPhys.z);
+      vehicleRootRef.current.rotation.set(0, nextPhys.heading, 0);
     }
   }, [drivingMode, car.id, highwayResetNonce]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const lerpSpeed = 1 - Math.exp(-7.2 * dt);
+
+    // Read hot driving & cosmetic state imperatively from store -> ZERO React re-renders!
+    const liveInput = useConfiguratorStore.getState();
+    const {
+      hoodOpen,
+      trunkOpen,
+      doors,
+      engineRunning,
+      crashed,
+      varexOpen,
+      tuningStage,
+      nightMode,
+      rideHeightMm,
+      angelEyesOn,
+      angelEyesEffect,
+      headlightsOn,
+      signalMode,
+    } = liveInput;
+    const tunedPerf = tunedPerfRef.current;
+    const wheelScale = wheelScaleRef.current;
+    const suspensionStiffnessMult = suspensionStiffnessMultRef.current;
 
     const { hoodPivot, trunkPivot, flPivot, frPivot, rlPivot, rrPivot } = rigged.pivots;
     if (hoodPivot) {
@@ -3970,13 +4604,80 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       );
     }
 
-    // RPM, Speed, Gear, Stage Tuning, Turbo BOV & Multi-Engine Audio!
-    // Read hot driving inputs directly from store -> ZERO React re-renders on W/A/S/D!
-    const liveInput = useConfiguratorStore.getState();
-    const revving = liveInput.revving;
-    const braking = liveInput.braking;
-    const steerDir = liveInput.steerDir;
+    // RPM, Speed, Gear, Stage Tuning, Gamepad, Turbo BOV & Multi-Engine Audio!
+    const gp = sharedGamepadPoller.poll(gamepadRef.current);
+    liveDriveMotion.gamepadConnected = gp.connected;
+
+    // Handle R ("Yola Sıfırla") or Gamepad Y button: resets rigid body cleanly onto nearest road centerline!
+    if (gp.resetPressed && isRoadDrivingMode(drivingMode)) {
+      liveInput.resetVehicleToRoad();
+    }
+    if (liveDriveMotion.roadResetNonce !== lastRoadResetNonceRef.current) {
+      lastRoadResetNonceRef.current = liveDriveMotion.roadResetNonce;
+      const curPhys = vehiclePhysRef.current;
+      const targetS = drivingMode === 'topspeed' ? 0 : Math.max(0, curPhys.worldS);
+      const resetSample = roadSampleRef.current;
+      if (drivingMode === 'mountain') {
+        activeMountainRoute.sampleAtWorldS(targetS, resetSample);
+      } else if (drivingMode === 'topspeed') {
+        activeTopSpeedCourse.sampleAtWorldS(0, resetSample);
+        resetDragyRun(liveDriveMotion.dragy, 0, 0);
+      } else {
+        activeHighwayCourse.sampleAtWorldS(targetS, resetSample);
+      }
+      const resetHeading =
+        drivingMode === 'mountain' && liveInput.mountainRouteDirection === -1
+          ? resetSample.heading + Math.PI
+          : resetSample.heading;
+      const fresh = createInitialVehiclePhysicsState(
+        resetSample.x,
+        resetSample.y,
+        resetSample.z,
+        resetHeading,
+        0,
+      );
+      fresh.worldS = targetS;
+      fresh.rpm = engineRunning ? 1050 : 0;
+      fresh.gear = 1;
+      vehiclePhysRef.current = fresh;
+      speedRef.current = 0;
+      shiftCutTimerRef.current = 0;
+      reverseHoldTimerRef.current = 0;
+    }
+
+    const throttleAmount = Math.max(liveInput.revving ? 1 : 0, gp.throttle);
+    const brakeAmount = Math.max(liveInput.braking ? 1 : 0, gp.brake);
+    const revving = throttleAmount > 0.04;
+    const handbrake = liveInput.handbrake || gp.handbrake;
+    const steerInput = Math.abs(gp.steerInput) > 0.02 ? gp.steerInput : liveInput.steerDir;
     const weatherMode = liveInput.weatherMode;
+    const transmissionMode = liveInput.transmissionMode;
+    const steeringMode = liveInput.steeringMode;
+    const absEnabled = liveInput.absEnabled;
+    const tcsEnabled = liveInput.tcsEnabled;
+
+    // Consume single-frame manual shift command from keyboard (E/Q or Shift/Ctrl) or Gamepad (RB/LB)
+    let manualShiftCmd: -1 | 0 | 1 = liveDriveMotion.pendingManualShift;
+    if (manualShiftCmd === 0 && gp.shiftCommand !== 0) {
+      manualShiftCmd = gp.shiftCommand;
+    }
+    liveDriveMotion.pendingManualShift = 0;
+
+    const isRoadDriving = isRoadDrivingMode(drivingMode);
+    const isMountain = drivingMode === 'mountain';
+    const isTopSpeed = drivingMode === 'topspeed';
+    const mountainFinished = isMountain ? liveInput.mountainFinished : null;
+    const mountainDir = isMountain ? liveInput.mountainRouteDirection : 1;
+    const phys = vehiclePhysRef.current;
+
+    // Finish line detection purely from world-space road projection (NEVER rail-driven!)
+    const inMountainFinishStop =
+      isMountain &&
+      mountainFinished === null &&
+      ((mountainDir === 1 && phys.worldS >= MOUNTAIN_FINISH_S) ||
+        (mountainDir === -1 && phys.worldS <= 0 && liveDriveMotion.distanceMeters > 80));
+
+    const braking = brakeAmount > 0.05 || inMountainFinishStop;
 
     if (braking !== prevBrakingRef.current) {
       prevBrakingRef.current = braking;
@@ -3992,7 +4693,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     let nextSpeed = 0;
     let nextGear = 0;
 
-    const effectiveThrottle = revving && !braking;
+    const effectiveThrottle = revving && !braking && !inMountainFinishStop;
     const totalPopMult = tunedPerf.popMultiplier * (varexOpen ? 1.65 : 1.0);
 
     // Trigger authentic Turbo Blow-Off Valve flutter ("SU-TU-TU-TU") when lifting off throttle at boost RPM!
@@ -4008,244 +4709,555 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     }
     prevThrottleRef.current = effectiveThrottle;
 
-    if (crashed && drivingMode === 'highway') {
-      // Freeze car immediately at impact point with hazards flashing until user clicks "Yeniden Başlat"
-      nextRpm = 0;
-      nextSpeed = 0;
-      nextGear = 0;
-    } else if (drivingMode === 'dyno' || drivingMode === 'highway') {
-      const phys = stepDrivingPhysics(
-        {
-          rpm: rpmRef.current,
-          speedKmh: speedRef.current,
-          gear: gearRef.current,
-          flameTrigger: 0,
-        },
-        drivingMode,
+    // Time Attack 3-2-1 start countdown (launch-control revving allowed, rigid-body held until GO!)
+    const isTimeAttackCountdown =
+      isMountain &&
+      gameMode === 'time_attack' &&
+      mountainDir === 1 &&
+      mountainFinished === null &&
+      !crashed &&
+      timeAttackRef.current.countdownSec > 0;
+
+    if (isTimeAttackCountdown) {
+      stepTimeAttack(
+        timeAttackRef.current,
+        dt,
+        phys.worldS,
+        MOUNTAIN_FINISH_S,
+        activeGhostPlayback.recording?.sectorTimesSec ?? null,
+      );
+      liveDriveMotion.countdownSec = timeAttackRef.current.countdownSec;
+    } else {
+      liveDriveMotion.countdownSec = 0;
+    }
+
+    const steerLerp = 1 - Math.exp(-10.5 * dt);
+
+    if (isRoadDriving) {
+      if (crashed || (isMountain && mountainFinished !== null)) {
+        // Vehicle frozen on crash / finish modal
+        nextRpm = isMountain && mountainFinished !== null && engineRunning ? 850 : 0;
+        nextSpeed = 0;
+        nextGear = 0;
+        phys.vx = 0;
+        phys.vz = 0;
+        phys.yawRate = 0;
+        liveDriveMotion.finishingMountain = false;
+      } else {
+        // Freeze Time Attack stopwatch & persist Ghost immediately upon crossing finishS!
+        if (inMountainFinishStop && !stageRecordedRef.current) {
+          stageRecordedRef.current = true;
+          liveDriveMotion.finishingMountain = true;
+          if (mountainDir === 1) {
+            stepTimeAttack(
+              timeAttackRef.current,
+              0,
+              MOUNTAIN_FINISH_S,
+              MOUNTAIN_FINISH_S,
+              activeGhostPlayback.recording?.sectorTimesSec ?? null,
+            );
+            const ta = timeAttackRef.current;
+            const totalTimeSec = ta.elapsedSec;
+            const s0 = ta.sectorSplits[0] ?? totalTimeSec / 3;
+            const s1 = ta.sectorSplits[1] ?? totalTimeSec / 3;
+            const s2 = ta.sectorSplits[2] ?? Math.max(0.01, totalTimeSec - s0 - s1);
+            liveDriveMotion.raceElapsedSec = totalTimeSec;
+            liveDriveMotion.sectorSplits[0] = s0;
+            liveDriveMotion.sectorSplits[1] = s1;
+            liveDriveMotion.sectorSplits[2] = s2;
+
+            if (gameMode === 'time_attack' && totalTimeSec > 0.5) {
+              activeGhostRecorder.appendFinalSample(
+                totalTimeSec,
+                MOUNTAIN_FINISH_S,
+                phys.signedDist,
+                phys.heading,
+                phys.bodyPitch,
+                phys.bodyRoll,
+                -phys.steerAngle / MAX_STEER_ANGLE_RAD,
+                Math.abs(phys.vLong * 3.6),
+              );
+              const rec = activeGhostRecorder.finalize(
+                'mountain_6400',
+                car.id,
+                totalTimeSec,
+                [s0, s1, s2],
+                liveDriveMotion.maxSpeedKmh,
+              );
+              const beatGhost = saveBestGhostIfFaster(rec);
+              if (beatGhost) {
+                activeGhostPlayback.recording = rec;
+              }
+            }
+          }
+        }
+
+        // === FIXED 120 HZ FORZA HORIZON 5 (SIMCADE) 3D RIGID-BODY 4-WHEEL PHYSICS (ZERO ALLOCATIONS!) ===
+        const pIn = physInputScratchRef.current;
+        pIn.dt = dt;
+        pIn.throttle = throttleAmount;
+        pIn.brake = brakeAmount;
+        pIn.steerInput = inMountainFinishStop ? 0 : steerInput;
+        pIn.handbrake = handbrake;
+        pIn.engineRunning = engineRunning;
+        pIn.transmissionMode = transmissionMode;
+        pIn.manualShiftCommand = manualShiftCmd;
+        pIn.steeringMode = steeringMode;
+        pIn.absEnabled = absEnabled;
+        pIn.tcsEnabled = tcsEnabled;
+        pIn.horsepower = tunedPerf.horsepower;
+        pIn.redlineRpm = car.redlineRpm;
+        pIn.drivetrain = tunedPerf.drivetrain;
+        pIn.throttleResponseMult = tunedPerf.throttleResponseMult;
+        pIn.popMultiplier = totalPopMult;
+        pIn.suspensionStiffnessMult = suspensionStiffnessMult;
+        pIn.weatherMode = weatherMode;
+        pIn.roadQuery = isMountain
+          ? activeMountainRoute
+          : isTopSpeed
+            ? activeTopSpeedCourse
+            : activeHighwayCourse;
+        pIn.asphaltHalfWidth = isMountain
+          ? 4.2
+          : isTopSpeed
+            ? TOP_SPEED_ASPHALT_HALF_WIDTH
+            : 7.0;
+        pIn.barrierHalfWidth = isMountain
+          ? 5.45
+          : isTopSpeed
+            ? TOP_SPEED_BARRIER_HALF_WIDTH
+            : 10.1;
+        pIn.launchHold = isTimeAttackCountdown;
+        pIn.forceStopBrake = inMountainFinishStop;
+        stepVehiclePhysicsFixed(phys, pIn);
+
+        nextRpm = phys.rpm;
+        nextSpeed = phys.vLong * 3.6;
+        nextGear = phys.gear;
+
+        // Top Speed / Drag Strip Dragy GPS telemetry (0-100, 100-200, 0-400m + Trap, Vmax)
+        if (isTopSpeed) {
+          stepDragyTelemetry(
+            liveDriveMotion.dragy,
+            liveDriveMotion.dragyBest,
+            dt,
+            nextSpeed,
+            phys.x,
+            phys.z,
+          );
+          if (liveDriveMotion.dragy.dirtyBest) {
+            saveBestDragyRecord(car.id, liveDriveMotion.dragyBest);
+          }
+        }
+
+        // Exhaust pops are triggered strictly on gear shifts (no continuous throttle/limiter flame pops)
+
+        // Odometer tracks true world-space distance travelled (scalar telemetry only — never moves car!)
+        const worldStepDist = Math.hypot(phys.vx, phys.vz) * dt;
+        liveDriveMotion.distanceMeters += worldStepDist;
+        const absSpdKmh = Math.hypot(phys.vx, phys.vz) * 3.6;
+        if (absSpdKmh > liveDriveMotion.maxSpeedKmh) {
+          liveDriveMotion.maxSpeedKmh = absSpdKmh;
+        }
+
+        // Tactile camera shake & metallic barrier impact audio (zero rail sticking!)
+        if (phys.wallShakeImpulse > 0.05) {
+          liveDriveMotion.crashShake = Math.max(liveDriveMotion.crashShake, phys.wallShakeImpulse);
+        }
+        if (phys.barrierImpactVelMps >= 1.8 && phys.barrierImpactVelMps < 11.5) {
+          v10Audio.playBarrierBump(phys.barrierImpactVelMps);
+        }
+
+        // Catastrophic high-speed head-on barrier impact triggers crash modal
+        if (
+          phys.barrierImpactVelMps >= 11.5 &&
+          absSpdKmh >= 145 &&
+          !useConfiguratorStore.getState().crashed
+        ) {
+          liveDriveMotion.crashShake = 1.0;
+          v10Audio.playCrashImpact();
+          v10Audio.stop();
+          const wallLabel = isMountain
+            ? phys.signedDist > 0
+              ? 'Dağ Yamacı Kayası'
+              : 'Vadi Bariyeri'
+            : 'Otoyol Beton Bariyeri';
+          useConfiguratorStore.getState().triggerCrash({
+            impactSpeedKmh: Math.round(absSpdKmh),
+            vehicleLabel: wallLabel,
+            maxSpeedKmh: Math.max(Math.round(absSpdKmh), Math.round(liveDriveMotion.maxSpeedKmh)),
+            distanceKm: Number((liveDriveMotion.distanceMeters / 1000).toFixed(2)),
+          });
+        }
+
+        // Complete Mountain Finish once rigid-body brakes bring vehicle cleanly to rest inside Finish Plaza!
+        if (inMountainFinishStop && absSpdKmh < 1.5) {
+          liveDriveMotion.finishingMountain = false;
+          const finalDrift = finalizeDriftScore(driftStateRef.current);
+          liveDriveMotion.driftTotalScore = finalDrift;
+          const driftRecord = saveBestDriftScoreIfHigher(finalDrift);
+          const ta = timeAttackRef.current;
+          const isTaAscent = gameMode === 'time_attack' && mountainDir === 1 && ta.elapsedSec > 0.5;
+          const timeRecord = isTaAscent
+            ? saveBestTimeAttackSecIfFaster('mountain_6400', ta.elapsedSec)
+            : { isNewRecord: false, bestSec: useConfiguratorStore.getState().bestTimeAttackSec };
+          const bestGhost = activeGhostPlayback.recording ?? loadBestGhost('mountain_6400', car.id);
+          useConfiguratorStore.getState().completeMountainStage({
+            gameMode,
+            endpoint: mountainDir === 1 ? 'summit' : 'start',
+            totalTimeSec: ta.elapsedSec,
+            sectorTimes: [ta.sectorSplits[0], ta.sectorSplits[1], ta.sectorSplits[2]],
+            bestSectorTimes: bestGhost ? bestGhost.sectorTimesSec : null,
+            isNewTimeRecord: timeRecord.isNewRecord,
+            bestTimeSec: timeRecord.bestSec,
+            maxSpeedKmh: Math.round(liveDriveMotion.maxSpeedKmh),
+            distanceKm: Number((liveDriveMotion.distanceMeters / 1000).toFixed(2)),
+            driftScore: finalDrift,
+            isNewDriftRecord: driftRecord.isNewRecord,
+            bestDriftScore: driftRecord.best,
+            hasGhostAvailable: Boolean(bestGhost && bestGhost.sampleCount >= 2),
+          });
+        }
+
+        // FAZ 3: Time Attack Stopwatch, 3 Sector Splits, 20 Hz Zero-GC Ghost Recording & Drift Challenge
+        if (isMountain && !inMountainFinishStop && !isTimeAttackCountdown) {
+          if (mountainDir === 1) {
+            stepTimeAttack(
+              timeAttackRef.current,
+              dt,
+              phys.worldS,
+              MOUNTAIN_FINISH_S,
+              activeGhostPlayback.recording?.sectorTimesSec ?? null,
+            );
+            const ta = timeAttackRef.current;
+            liveDriveMotion.raceElapsedSec = ta.elapsedSec;
+            liveDriveMotion.sectorSplits[0] = ta.sectorSplits[0];
+            liveDriveMotion.sectorSplits[1] = ta.sectorSplits[1];
+            liveDriveMotion.sectorSplits[2] = ta.sectorSplits[2];
+            liveDriveMotion.lastSectorIdx = ta.lastCompletedSectorIdx;
+            liveDriveMotion.lastSectorDeltaSec = ta.lastSectorDeltaSec;
+
+            if (gameMode === 'time_attack' && ta.running) {
+              activeGhostRecorder.recordStep(
+                dt,
+                ta.elapsedSec,
+                phys.worldS,
+                phys.signedDist,
+                phys.heading,
+                phys.bodyPitch,
+                phys.bodyRoll,
+                -phys.steerAngle / MAX_STEER_ANGLE_RAD,
+                absSpdKmh,
+              );
+              const deltaRes = computeGhostDeltaAtWorldS(
+                activeGhostPlayback.recording,
+                ta.elapsedSec,
+                phys.worldS,
+                absSpdKmh,
+                ghostDeltaScratchRef.current,
+              );
+              liveDriveMotion.ghostDeltaSec = deltaRes.timeDeltaSec;
+              liveDriveMotion.ghostSpeedDeltaKmh = deltaRes.speedDeltaKmh;
+              liveDriveMotion.ghostDeltaValid = deltaRes.valid;
+            } else {
+              liveDriveMotion.ghostDeltaValid = false;
+            }
+          }
+
+        }
+
+        // Live FH5 Drift Score & Combo feedback across all road venues (mountain, highway, topspeed)
+        if (!inMountainFinishStop && !isTimeAttackCountdown) {
+          stepDriftChallenge(
+            driftStateRef.current,
+            dt,
+            nextSpeed,
+            phys.driftAngleRad,
+            phys.driftIntensity,
+            phys.barrierScrape,
+            phys.barrierImpactVelMps,
+          );
+          const ds = driftStateRef.current;
+          liveDriveMotion.driftTotalScore = Math.round(ds.totalScore);
+          liveDriveMotion.driftActivePoints = Math.round(ds.activeChainPoints);
+          liveDriveMotion.driftCombo = ds.comboMultiplier;
+          liveDriveMotion.driftIsActive = ds.isDrifting || ds.activeChainPoints > 0;
+          liveDriveMotion.driftComboBrokenTimer = ds.comboBrokenTimerSec;
+          liveDriveMotion.driftLastBrokenPoints = ds.lastBrokenPoints;
+        }
+      }
+
+      // Mirror alpha-interpolated world-space rigid-body pose into mutable liveDriveMotion channel (ZERO stutter & ZERO re-renders!)
+      liveDriveMotion.x = phys.renderX;
+      liveDriveMotion.y = phys.renderY;
+      liveDriveMotion.z = phys.renderZ;
+      liveDriveMotion.vx = phys.vx;
+      liveDriveMotion.vz = phys.vz;
+      liveDriveMotion.heading = phys.renderHeading;
+      liveDriveMotion.yawRate = phys.yawRate;
+      liveDriveMotion.vLong = phys.vLong;
+      liveDriveMotion.vLat = phys.vLat;
+      liveDriveMotion.alphaFront = phys.alphaFront;
+      liveDriveMotion.alphaRear = phys.alphaRear;
+      liveDriveMotion.steerAngle = phys.steerAngle;
+      liveDriveMotion.counterSteerBias = phys.counterSteerBias;
+      liveDriveMotion.driftAngleRad = phys.driftAngleRad;
+      liveDriveMotion.fzFront = phys.fzFront;
+      liveDriveMotion.fzRear = phys.fzRear;
+      liveDriveMotion.wheelSpin[0] = phys.wheelSpin[0];
+      liveDriveMotion.wheelSpin[1] = phys.wheelSpin[1];
+      liveDriveMotion.wheelSpin[2] = phys.wheelSpin[2];
+      liveDriveMotion.wheelSpin[3] = phys.wheelSpin[3];
+      liveDriveMotion.susp[0] = phys.susp[0];
+      liveDriveMotion.susp[1] = phys.susp[1];
+      liveDriveMotion.susp[2] = phys.susp[2];
+      liveDriveMotion.susp[3] = phys.susp[3];
+
+      liveDriveMotion.routeProgressMeters = Math.max(0, phys.worldS);
+      liveDriveMotion.laneX = phys.signedDist;
+      liveDriveMotion.laneY = phys.y;
+      liveDriveMotion.latVel = phys.vLat;
+      liveDriveMotion.steerInput = steerInput;
+      liveDriveMotion.steerAngleNorm = -phys.visualSteerAngle / MAX_STEER_ANGLE_RAD;
+      liveDriveMotion.frontWheelSteerRad = phys.visualSteerAngle;
+      liveDriveMotion.lateralG = phys.lateralG;
+      liveDriveMotion.longG = phys.longG;
+      if (Math.abs(phys.lateralG) > liveDriveMotion.peakLatG) {
+        liveDriveMotion.peakLatG = Math.abs(phys.lateralG);
+      }
+      if (Math.abs(phys.longG) > liveDriveMotion.peakLongG) {
+        liveDriveMotion.peakLongG = Math.abs(phys.longG);
+      }
+      const totalFz = Math.max(1, phys.fzFront + phys.fzRear);
+      liveDriveMotion.frontGripLoad = phys.fzFront / totalFz;
+      liveDriveMotion.rearGripLoad = phys.fzRear / totalFz;
+      liveDriveMotion.roadCurvature = phys.roadCurvature;
+      liveDriveMotion.roadBankRad = phys.roadBank;
+      liveDriveMotion.roadGradeRad = phys.roadGrade;
+      liveDriveMotion.barrierScrape = phys.barrierScrape;
+      liveDriveMotion.barrierSide = phys.barrierSide;
+      liveDriveMotion.driftIntensity = phys.driftIntensity;
+      liveDriveMotion.tireSlipRatio = phys.tireSlipRatio;
+      liveDriveMotion.wheelSpinRatio = phys.wheelSpinRatio;
+      liveDriveMotion.rearWheelsLocked = phys.rearWheelsLocked;
+      liveDriveMotion.surfaceType = phys.surfaceType;
+      liveDriveMotion.absActive = phys.absActive;
+
+      // Update upcoming curve alert, altitude & tunnel state at ~10 Hz (HUD/audio query only!)
+      curveAlertTimerRef.current += dt;
+      if (curveAlertTimerRef.current >= 0.1) {
+        curveAlertTimerRef.current = 0;
+        if (isTopSpeed) {
+          liveDriveMotion.upcomingCurveDir = 0;
+          liveDriveMotion.upcomingCurveSeverity = 0;
+          liveDriveMotion.upcomingCurveChicane = false;
+          liveDriveMotion.inTunnel = false;
+        } else {
+          const roadFwdDot =
+            Math.sin(phys.heading) * Math.sin(phys.roadHeading) +
+            Math.cos(phys.heading) * Math.cos(phys.roadHeading);
+          const travelDir: 1 | -1 = roadFwdDot >= 0 ? 1 : -1;
+          const alert = isMountain
+            ? activeMountainRoute.getUpcomingCurveAlert(phys.worldS, travelDir)
+            : activeHighwayCourse.getUpcomingCurveAlert(phys.worldS);
+          liveDriveMotion.upcomingCurveDir = alert.direction;
+          liveDriveMotion.upcomingCurveSeverity = alert.severity;
+          liveDriveMotion.upcomingCurveChicane = alert.isChicane;
+          if (isMountain) {
+            liveDriveMotion.altitudeMeters = activeMountainRoute.sampleAltitudeMeters(phys.worldS);
+            const inMtTunnel = isInsideMountainTunnel(phys.worldS);
+            liveDriveMotion.inTunnel = inMtTunnel;
+            v10Audio.setTunnelEcho(inMtTunnel ? 0.85 : 0);
+          }
+        }
+      }
+
+      const peakSlipDeg =
+        Math.max(
+          Math.abs(phys.alphaFront),
+          Math.abs(phys.alphaRear),
+          Math.abs(phys.driftAngleRad),
+        ) * (180 / Math.PI);
+      v10Audio.updateRoadDynamics(
+        crashed ? 0 : Math.hypot(phys.vx, phys.vz) * 3.6,
+        crashed ? 0 : Math.max(Math.abs(phys.lateralG), phys.driftIntensity * 1.1),
+        weatherMode === 'rain',
+        phys.barrierScrape,
+        crashed ? 0 : phys.tireSlipRatio,
+        crashed ? 0 : phys.driftIntensity,
+        phys.surfaceType,
+        crashed ? 0 : peakSlipDeg,
+      );
+    } else if (drivingMode === 'dyno') {
+      const ds = dynoStateScratchRef.current;
+      ds.rpm = rpmRef.current;
+      ds.speedKmh = speedRef.current;
+      ds.gear = gearRef.current;
+      ds.flameTrigger = 0;
+      ds.shiftCutTimer = shiftCutTimerRef.current;
+      ds.reverseHoldTimer = reverseHoldTimerRef.current;
+      const dOpts = dynoOptsScratchRef.current;
+      dOpts.transmissionMode = transmissionMode;
+      dOpts.manualShiftCommand = manualShiftCmd;
+      dOpts.throttleAmount = throttleAmount;
+      dOpts.brakeAmount = brakeAmount;
+      dOpts.handbrake = handbrake;
+      dOpts.absEnabled = absEnabled;
+      dOpts.tcsEnabled = tcsEnabled;
+      dOpts.throttleResponseMult = tunedPerf.throttleResponseMult;
+      const dynoPhys = stepDrivingPhysics(
+        ds,
+        'dyno',
         revving,
         dt,
         car.redlineRpm,
         tunedPerf.horsepower,
         engineRunning,
-        braking,
+        brakeAmount > 0.05,
         tunedPerf.drivetrain,
         totalPopMult,
+        dOpts,
       );
-      nextRpm = phys.rpm;
-      nextSpeed = phys.speedKmh;
-      nextGear = phys.gear;
-      if (engineRunning && phys.flameTrigger > 0.2) {
-        v10Audio.triggerBackfire(phys.flameTrigger * (varexOpen ? 1.3 : 1.0));
-      }
-      if (drivingMode === 'highway') {
-        if (nextSpeed > liveDriveMotion.maxSpeedKmh) {
-          liveDriveMotion.maxSpeedKmh = nextSpeed;
-        }
-        liveDriveMotion.distanceMeters += (nextSpeed / 3.6) * dt;
-      }
+      nextRpm = dynoPhys.rpm;
+      nextSpeed = dynoPhys.speedKmh;
+      nextGear = dynoPhys.gear;
+      shiftCutTimerRef.current = dynoPhys.shiftCutTimer ?? 0;
+      phys.wheelSpin[0] += ((nextSpeed / 3.6) / 0.34) * dt;
+      phys.wheelSpin[1] = phys.wheelSpin[0];
+      phys.wheelSpin[2] = phys.wheelSpin[0];
+      phys.wheelSpin[3] = phys.wheelSpin[0];
+      v10Audio.updateRoadDynamics(0, 0, false, 0, 0, 0, 'asphalt');
+      v10Audio.setTunnelEcho(0);
     } else {
       nextRpm = stepEngineRpm(rpmRef.current, engineRunning, revving && !braking, dt, car.redlineRpm);
       nextSpeed = 0;
       nextGear = 0;
+      phys.steerAngle = THREE.MathUtils.lerp(phys.steerAngle, 0, steerLerp);
+      phys.visualSteerAngle = THREE.MathUtils.lerp(phys.visualSteerAngle, 0, steerLerp);
+      phys.counterSteerBias = 0;
+      phys.driftAngleRad = 0;
+      liveDriveMotion.x = 0;
+      liveDriveMotion.y = 0;
+      liveDriveMotion.z = 0;
+      liveDriveMotion.vx = 0;
+      liveDriveMotion.vz = 0;
+      liveDriveMotion.heading = 0;
+      liveDriveMotion.yawRate = 0;
+      liveDriveMotion.vLong = 0;
+      liveDriveMotion.vLat = 0;
+      liveDriveMotion.steerAngle = phys.steerAngle;
+      liveDriveMotion.counterSteerBias = 0;
+      liveDriveMotion.driftAngleRad = 0;
+      liveDriveMotion.laneX = 0;
+      liveDriveMotion.laneY = 0;
+      liveDriveMotion.barrierScrape = 0;
+      liveDriveMotion.inTunnel = false;
+      liveDriveMotion.finishingMountain = false;
+      v10Audio.updateRoadDynamics(0, 0, false, 0, 0, 0, 'asphalt');
+      v10Audio.setTunnelEcho(0);
     }
 
     rpmRef.current = nextRpm;
     speedRef.current = nextSpeed;
     gearRef.current = nextGear;
 
-    const longAccelMps2 = (nextSpeed - prevSpeedRef.current) / (3.6 * Math.max(dt, 0.005));
-    if (drivingMode === 'highway' && !crashed && nextGear > prevGearRef.current && nextSpeed > 35) {
-      shiftKickRef.current = 1.0;
+    if (isRoadDriving && !crashed && engineRunning) {
+      const shiftedDown =
+        phys.downshiftEvent || (nextGear < prevGearRef.current && nextGear > 0 && prevGearRef.current > 0);
+      const shiftedUp =
+        phys.upshiftEvent || (nextGear > prevGearRef.current && nextGear > 0 && prevGearRef.current > 0);
+      if (shiftedDown) {
+        v10Audio.playDownshiftRevMatch(nextRpm, varexOpen ? 1.3 : 1.0);
+        v10Audio.triggerBackfire(0.85 * (varexOpen ? 1.25 : 0.9));
+      } else if (shiftedUp) {
+        v10Audio.playGearShift(true, transmissionMode === 'manual');
+        v10Audio.triggerBackfire(0.95 * (varexOpen ? 1.25 : 0.9));
+      }
     }
-    prevSpeedRef.current = nextSpeed;
     prevGearRef.current = nextGear;
-    shiftKickRef.current = Math.max(0, shiftKickRef.current - dt * 5.2);
+
+    // Dynamic thermal brake disc glow (emissive cherry-orange during sustained / hard braking)
+    const nextBrakeHeat = stepBrakeRotorHeat(brakeHeatRef.current, braking, Math.abs(nextSpeed), dt);
+    brakeHeatRef.current = nextBrakeHeat;
+    liveDriveMotion.brakeHeat = nextBrakeHeat;
+    liveDriveMotion.brakingActive = braking;
+    liveDriveMotion.speedKmh = nextSpeed;
+    liveDriveMotion.throttleAmount = effectiveThrottle ? throttleAmount : 0;
+    liveDriveMotion.brakeAmount = brakeAmount;
+    liveDriveMotion.rpmLive = nextRpm;
+    liveDriveMotion.gearLive = nextGear;
+    liveDriveMotion.redlineLive = car.redlineRpm;
+
+    if (rigged.rotorMats.length > 0 && (nextBrakeHeat > 0.004 || prevRotorGlowActiveRef.current)) {
+      const glow = evaluateBrakeRotorGlow(nextBrakeHeat, rotorGlowScratchRef.current);
+      const isHot = glow.emissiveIntensity > 0.004;
+      prevRotorGlowActiveRef.current = isHot;
+      rotorColorScratchRef.current.setRGB(glow.r, glow.g, glow.b);
+      for (const rMat of rigged.rotorMats) {
+        rMat.emissive.copy(rotorColorScratchRef.current);
+        rMat.emissiveIntensity = isHot ? glow.emissiveIntensity : 0;
+      }
+    }
 
     if (engineRunning && !crashed) {
       v10Audio.update(nextRpm, effectiveThrottle);
     }
 
-    // Forza/AC-Grade Cornering Physics: Pacejka lateral tire grip saturation, progressive speed-adaptive
-    // steering + counter-steer assist, rear slip-angle yaw & 2nd-order spring-damper weight transfer!
-    const steerLerp = 1 - Math.exp(-9.5 * dt);
-
-    let effectiveYaw = 0;
-    let targetRoadBank = 0;
-    let targetRoadGrade = 0;
-    let targetRoadY = 0;
-
-    if (drivingMode === 'highway') {
-      const worldS = liveDriveMotion.distanceMeters;
-      activeHighwayCourse.buildFrame(worldS);
-      const roadNow = activeHighwayCourse.sampleAtRelS(0, roadSampleRef.current);
-      const roadAhead = activeHighwayCourse.sampleAtRelS(32, aheadSampleRef.current);
-
-      targetRoadBank = roadNow.bank;
-      targetRoadGrade = roadNow.grade;
-      liveDriveMotion.roadCurvature = roadNow.curvature;
-      liveDriveMotion.roadBankRad = roadNow.bank;
-      liveDriveMotion.roadGradeRad = roadNow.grade;
-      liveDriveMotion.lookAheadHeading = roadAhead.heading;
-
-      if (!crashed) {
-        // Subtle gravity load on viaduct climbs / descents
-        if (nextSpeed > 15 && Math.abs(roadNow.grade) > 0.002) {
-          const gradeDeltaKmh = -9.81 * Math.sin(roadNow.grade) * 3.6 * 0.45 * dt;
-          nextSpeed = THREE.MathUtils.clamp(nextSpeed + gradeDeltaKmh, 10, tunedPerf.drivetrain.topSpeedKmh);
-          speedRef.current = nextSpeed;
-        }
-
-        const handled = stepHighwayHandling(handlingRef.current, {
-          dt,
-          speedKmh: nextSpeed,
-          longAccelMps2,
-          steerDir,
-          braking,
-          throttle: effectiveThrottle,
-          shiftKick: shiftKickRef.current,
-          roadCurvature: roadNow.curvature,
-          roadBankRad: roadNow.bank,
-          lookAheadHeading: roadAhead.heading,
-          weatherMode,
-          rideHeightMm,
-          horsepower: tunedPerf.horsepower,
-        });
-        handlingRef.current = handled.state;
-        if (handled.barrierSpeedLossKmh > 0) {
-          nextSpeed = Math.max(0, nextSpeed - handled.barrierSpeedLossKmh);
-          speedRef.current = nextSpeed;
-        }
-
-        laneXRef.current = handled.state.laneX;
-        latVelRef.current = handled.state.latVel;
-        steerAngleRef.current = handled.state.steerAngle;
-        effectiveYaw = handled.state.yawRad;
-        liveDriveMotion.latVel = handled.state.latVel;
-        liveDriveMotion.lateralG = handled.state.lateralG;
-        liveDriveMotion.barrierScrape = handled.state.barrierScrape;
-      } else {
-        latVelRef.current = 0;
-        steerAngleRef.current = THREE.MathUtils.lerp(steerAngleRef.current, 0, steerLerp);
-        liveDriveMotion.latVel = 0;
-        liveDriveMotion.lateralG = 0;
-        liveDriveMotion.barrierScrape = 0;
-      }
-
-      targetRoadY = laneXRef.current * Math.sin(roadNow.bank);
-
-      // Update upcoming curve HUD telemetry at ~10 Hz (zero allocations on steady frames)
-      curveAlertTimerRef.current += dt;
-      if (curveAlertTimerRef.current >= 0.1) {
-        curveAlertTimerRef.current = 0;
-        const alert = activeHighwayCourse.getUpcomingCurveAlert(worldS);
-        liveDriveMotion.upcomingCurveDir = alert.direction;
-        liveDriveMotion.upcomingCurveSeverity = alert.severity;
-        liveDriveMotion.upcomingCurveChicane = alert.isChicane;
-      }
-
-      v10Audio.updateRoadDynamics(
-        crashed ? 0 : nextSpeed,
-        crashed ? 0 : liveDriveMotion.lateralG,
-        weatherMode === 'rain',
-        liveDriveMotion.barrierScrape,
-      );
-    } else {
-      laneXRef.current = THREE.MathUtils.lerp(laneXRef.current, 0, lerpSpeed);
-      steerAngleRef.current = THREE.MathUtils.lerp(steerAngleRef.current, 0, steerLerp);
-      latVelRef.current = 0;
-      handlingRef.current = createInitialHandlingState();
-      liveDriveMotion.latVel = 0;
-      liveDriveMotion.lateralG = 0;
-      liveDriveMotion.roadCurvature = 0;
-      liveDriveMotion.roadBankRad = 0;
-      liveDriveMotion.roadGradeRad = 0;
-      liveDriveMotion.lookAheadHeading = 0;
-      liveDriveMotion.upcomingCurveDir = 0;
-      liveDriveMotion.upcomingCurveSeverity = 0;
-      liveDriveMotion.upcomingCurveChicane = false;
-      liveDriveMotion.barrierScrape = 0;
-      v10Audio.updateRoadDynamics(0, 0, false, 0);
-      v10Audio.setTunnelEcho(0);
-    }
-
+    // Apply Alpha-Interpolated 3D World-Space Rigid Body Pose directly to vehicleRootRef (ZERO 1-vs-2 substep jitter!)
     if (vehicleRootRef.current) {
       vehicleRootRef.current.rotation.order = 'YXZ';
-      vehicleRootRef.current.position.x = laneXRef.current;
-      vehicleRootRef.current.position.y = THREE.MathUtils.lerp(
-        vehicleRootRef.current.position.y,
-        targetRoadY,
-        1 - Math.exp(-14 * dt),
-      );
-      vehicleRootRef.current.rotation.x = THREE.MathUtils.lerp(
-        vehicleRootRef.current.rotation.x,
-        -targetRoadGrade,
-        lerpSpeed,
-      );
-      // handlingRef.current.yawRad is already smoothly filtered inside stepHighwayHandling;
-      // apply directly in highway mode to eliminate double-lerp phase lag between yaw & laneX!
-      vehicleRootRef.current.rotation.y =
-        drivingMode === 'highway'
-          ? effectiveYaw
-          : THREE.MathUtils.lerp(vehicleRootRef.current.rotation.y, effectiveYaw, steerLerp);
-      vehicleRootRef.current.rotation.z = THREE.MathUtils.lerp(
-        vehicleRootRef.current.rotation.z,
-        targetRoadBank,
-        lerpSpeed,
-      );
-      liveDriveMotion.laneX = vehicleRootRef.current.position.x;
-      liveDriveMotion.laneY = vehicleRootRef.current.position.y;
+      if (isRoadDriving) {
+        vehicleRootRef.current.position.set(phys.renderX, phys.renderY, phys.renderZ);
+        vehicleRootRef.current.rotation.set(
+          phys.renderGroundPitch,
+          phys.renderHeading,
+          phys.renderGroundRoll,
+        );
+      } else {
+        vehicleRootRef.current.position.set(0, 0, 0);
+        vehicleRootRef.current.rotation.set(0, 0, 0);
+      }
       liveDriveMotion.rootRotX = vehicleRootRef.current.rotation.x;
       liveDriveMotion.yawRad = vehicleRootRef.current.rotation.y;
       liveDriveMotion.rootRotZ = vehicleRootRef.current.rotation.z;
     }
 
-    rpmSyncTimer.current += dt;
-    if (rpmSyncTimer.current >= 0.05) {
-      rpmSyncTimer.current = 0;
-      const st = useConfiguratorStore.getState();
-      // Update live 3D in-car instrument cluster (speedo + tacho + gear + shift lights) at ~20 Hz!
-      cockpitCluster?.update(
-        nextRpm,
-        nextSpeed,
-        nextGear,
-        engineRunning && !crashed,
-        angelEyesOn || headlightsOn || nightMode,
-      );
-      const roundedRpm = Math.round(nextRpm);
-      const roundedSpeed = Math.round(nextSpeed);
-      if (
-        Math.abs(st.rpm - roundedRpm) > 4 ||
-        (roundedRpm <= 855 && st.rpm !== roundedRpm) ||
-        st.speedKmh !== roundedSpeed ||
-        st.gear !== nextGear
-      ) {
-        st.setTelemetry(roundedRpm, roundedSpeed, nextGear);
+    // Cockpit 3D CanvasTexture gauge updates ONLY while Cockpit/Seated camera is active, capped at 15 Hz (~66.7ms)!
+    // Zero GPU texture uploads in Chase / Hood / Orbit / Showroom cameras, and ZERO Zustand setState churn at 60 FPS!
+    const isCockpitCam =
+      liveInput.seatedSeat !== 'none' || liveInput.driveCameraMode === 'cockpit';
+    if (isCockpitCam && cockpitCluster) {
+      clusterSyncTimerRef.current += dt;
+      if (!wasCockpitCamRef.current || clusterSyncTimerRef.current >= 1 / 15) {
+        clusterSyncTimerRef.current = 0;
+        cockpitCluster.update(
+          nextRpm,
+          nextSpeed,
+          nextGear,
+          engineRunning && !crashed,
+          angelEyesOn || headlightsOn || nightMode,
+        );
       }
+    } else {
+      clusterSyncTimerRef.current = 0;
     }
+    wasCockpitCamRef.current = isCockpitCam;
 
-    // Smooth Air Suspension Lowering + subtle realistic highway road heave / engine idle vibration!
+    // Sprung Chassis: Air Suspension + Real 2nd-Order Spring-Damper Roll & Pitch from 4-Wheel Weight Transfer!
     const targetDropY = rideHeightMm / 1000;
     if (sprungRef.current) {
       let vibY = 0;
       const t = state.clock.elapsedTime;
-      if (drivingMode === 'highway') {
-        const speedNorm = Math.min(1, nextSpeed / 260);
+      if (isRoadDriving) {
         const isInCabin = liveInput.seatedSeat !== 'none';
-        // Keep interior cockpit 100% jitter-free at 200-330 km/h while preserving organic exterior road heave!
-        const vibScale = isInCabin ? 0 : 1.0;
-        const scrapeBuzz = Math.sin(t * 78) * 0.0065 * liveDriveMotion.barrierScrape * vibScale;
+        // ZERO artificial sine road vibration during smooth driving; buzz ONLY during actual barrier scrape!
         vibY =
-          (Math.sin(t * 14) * 0.0042 +
-            Math.sin(t * 29) * 0.0022 +
-            Math.sin(t * 53) * 0.0014 * speedNorm) *
-            speedNorm *
-            vibScale +
-          scrapeBuzz;
-        // True 2nd-order spring-damper roll & pitch weight transfer from highwayHandlingMath!
-        sprungRef.current.rotation.x = handlingRef.current.pitchRad;
-        sprungRef.current.rotation.z = handlingRef.current.rollRad;
+          !isInCabin && phys.barrierScrape > 0.08
+            ? Math.sin(t * 72) * 0.004 * phys.barrierScrape
+            : 0;
+        sprungRef.current.rotation.x = phys.renderBodyPitch;
+        sprungRef.current.rotation.z = phys.renderBodyRoll;
       } else if (drivingMode === 'dyno') {
-        // Subtle torque squat during full-throttle dyno pull & forward nose-dive under braking!
         const squat = braking && nextSpeed > 3 ? 0.018 : revving && !braking ? -0.016 : -0.002;
         sprungRef.current.rotation.x = THREE.MathUtils.lerp(sprungRef.current.rotation.x, squat, lerpSpeed);
         sprungRef.current.rotation.z = THREE.MathUtils.lerp(sprungRef.current.rotation.z, 0, lerpSpeed);
@@ -4271,18 +5283,10 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       liveDriveMotion.rollRad = sprungRef.current.rotation.z;
     }
 
-    // Live Cockpit Steering Wheel Animation (negative Z = authentic LEFT turn on A, positive Z = RIGHT turn on D!)
+    // Live Cockpit Steering Wheel Animation (mirrors FH5 smart steer + auto counter-steer 1:1!)
     const { steeringSpinPivot } = rigged.pivots;
     if (steeringSpinPivot) {
-      const curveTurnHint =
-        drivingMode === 'highway' && !crashed
-          ? THREE.MathUtils.clamp(liveDriveMotion.roadCurvature * 48, -0.45, 0.45)
-          : 0;
-      const targetWheelZ = -THREE.MathUtils.clamp(
-        steerAngleRef.current * 1.45 + curveTurnHint,
-        -1.65,
-        1.65,
-      );
+      const targetWheelZ = THREE.MathUtils.clamp(-phys.visualSteerAngle * 3.1, -1.75, 1.75);
       steeringSpinPivot.rotation.z = THREE.MathUtils.lerp(
         steeringSpinPivot.rotation.z,
         targetWheelZ,
@@ -4290,29 +5294,31 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       );
     }
 
-    // Subtle realistic suspension compression negative camber + LIVE SPINNING WHEELS in Dyno & Night Highway!
-    const dropFactor = Math.max(0, (-rideHeightMm - 25) / 55); // 0..1
-    const targetCamberRad = dropFactor * 0.052; // up to ~3.0 deg tuck
-    const wheelSpeedMps = drivingMode !== 'static' ? nextSpeed / 3.6 : 0;
+    // Zero-Gimbal-Lock 4-Wheel Hierarchy driven 1:1 by FH5 smart steering + auto counter-steer (visualSteerAngle), wheelSpin[4] & susp[4]!
+    const dropFactor = Math.max(0, (-rideHeightMm - 25) / 55);
+    const targetCamberRad = dropFactor * 0.052;
+    const centerFrontSteerY = phys.visualSteerAngle;
+
+    const activeMaxSteerLock =
+      steeringMode === 'drift' ? DRIFT_MAX_STEER_ANGLE_RAD : MAX_STEER_ANGLE_RAD;
     for (const corner of rigged.wheelCornerPivots) {
-      // Front wheels steer smoothly left (+Y) / right (-Y) + subtle curve turn-in in Night Highway!
-      const curveSteerHint =
-        drivingMode === 'highway' && !crashed
-          ? THREE.MathUtils.clamp(liveDriveMotion.roadCurvature * 24, -0.18, 0.18)
-          : 0;
-      const targetSteerY = corner.isFront
-        ? THREE.MathUtils.clamp(steerAngleRef.current * 0.34 + curveSteerHint, -0.44, 0.44)
-        : 0;
-      corner.pivot.rotation.y = THREE.MathUtils.lerp(corner.pivot.rotation.y, targetSteerY, steerLerp);
-      // Negative camber tilts top of tire INWARD toward chassis; lift by halfWidth*sin(|angle|) so inner tread stays >= Y=0!
+      const wheelIdx = corner.isFront ? (corner.side > 0 ? 0 : 1) : corner.side > 0 ? 2 : 3;
+      const targetSteerY = computeAckermannWheelSteerY(
+        centerFrontSteerY,
+        corner.side,
+        corner.isFront,
+        activeMaxSteerLock,
+      );
+      corner.steerPivot.rotation.y = targetSteerY;
+
       const targetZ = corner.side > 0 ? targetCamberRad : -targetCamberRad;
       corner.pivot.rotation.z = THREE.MathUtils.lerp(corner.pivot.rotation.z, targetZ, lerpSpeed);
       const camberLift = corner.halfWidth * Math.sin(Math.abs(corner.pivot.rotation.z));
-      corner.pivot.position.y = corner.baseY + camberLift;
-      if (wheelSpeedMps > 0.1) {
-        // Forward rolling toward +Z rotates wheel around +X axis!
-        corner.spinPivot.rotation.x += (wheelSpeedMps / corner.radius) * dt;
-      }
+      const sizeLift = corner.radius * (wheelScale - 1);
+      const suspOffset = isRoadDriving ? phys.susp[wheelIdx] * 0.45 : 0;
+      corner.pivot.position.y = corner.baseY + camberLift + sizeLift + suspOffset;
+      corner.spinPivot.scale.setScalar(wheelScale);
+      corner.spinPivot.rotation.x = phys.wheelSpin[wheelIdx];
     }
 
     // Live 120-FPS Zero-Allocation Angel Eyes RGBW Effects (Welcome, Breathing, Rainbow, M Tri-Color, Strobe, Police, RPM Sync)
@@ -4388,12 +5394,21 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
 
   return (
     <group ref={vehicleRootRef}>
+      {/* Grounded AO Contact Shadow attached to vehicle frame on Highway & Mountain slopes (zero floating!) */}
+      {isRoadDrivingMode(drivingMode) && (
+        <GroundContactShadow carKey={car.id} opacity={0.76} y={0.012} />
+      )}
+
       {/* UNSPRUNG: All 4 Wheels, Tires, Rotors & Calipers Stay Grounded at Y=0 */}
       <primitive object={rigged.unsprungWrapper} />
 
       {/* SPRUNG CHASSIS: Lowers Smoothly with Air Suspension (Lights & Flames live in persistent VehicleLightRig!) */}
       <group ref={sprungRef}>
         <primitive object={rigged.sprungWrapper} />
+        <DynamicSpoilerSlot
+          placement={rigged.spoilerPlacement}
+          mountPivot={rigged.spoilerMountPivot}
+        />
 
         {/* Frameless Recessed OEM Instrument Dial Overlay (sits flush over the car's own gauges — NO extra box!) */}
         {rigged.clusterAnchor && cockpitCluster && (
@@ -4404,10 +5419,11 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
             <mesh>
               <planeGeometry args={[rigged.clusterAnchor.width, rigged.clusterAnchor.height]} />
               <meshStandardMaterial
+                ref={clusterMatRef}
                 map={cockpitCluster.texture}
                 emissive="#ffffff"
                 emissiveMap={cockpitCluster.texture}
-                emissiveIntensity={engineRunning || angelEyesOn || headlightsOn ? 1.05 : 0.22}
+                emissiveIntensity={0.22}
                 transparent
                 alphaTest={0.03}
                 polygonOffset
@@ -4420,32 +5436,15 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
           </group>
         )}
 
-        {/* Authentic Multi-Architecture Engine Bay Beneath Open Hood
-            (Skip procedural overlay on GLBs that ship their own built-in 3D CAD engine bay!) */}
-        {hoodOpen &&
-          rigged.pivots.hoodPivot &&
-          car.id !== 'g80-m3' &&
-          car.id !== 'w124-500e' &&
-          car.id !== 'w210-e55' &&
-          car.id !== 'w211-e55' &&
-          car.id !== 'rs6-c7' &&
-          car.id !== 'supra-mk4' && (
-            <BmwEngineBay
-              car={car}
-              hoodOpen={hoodOpen}
-              engineRunning={engineRunning}
-              bayScale={car.lengthMeters / 4.85}
-            />
-          )}
+        {/* Authentic Multi-Architecture Engine Bay Beneath Open Hood (isolated leaf -> 0 parent re-renders!) */}
+        <EngineBaySlot car={car} hasHoodPivot={Boolean(rigged.pivots.hoodPivot)} />
 
-        {/* Carpeted BMW Trunk Compartment Beneath Open Trunk
-            (G80 2025 & 1998 Supra RZ GLBs already include built-in trunk/hatch interiors!) */}
-        {car.id !== 'g80-m3' && car.id !== 'supra-mk4' && (
-          <TrunkCompartment
-            trunkOpen={trunkOpen && Boolean(rigged.pivots.trunkPivot)}
-            scale={car.lengthMeters / 4.85}
-          />
-        )}
+        {/* Carpeted BMW Trunk Compartment Beneath Open Trunk (isolated leaf -> 0 parent re-renders!) */}
+        <TrunkSlot
+          carId={car.id}
+          hasTrunkPivot={Boolean(rigged.pivots.trunkPivot)}
+          scale={car.lengthMeters / 4.85}
+        />
       </group>
     </group>
   );

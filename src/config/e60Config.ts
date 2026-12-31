@@ -118,7 +118,15 @@ export const WHEEL_OPTIONS: readonly WheelOption[] = [
 
 export type SignalMode = 'off' | 'left' | 'right' | 'hazard';
 
-export type CameraViewId = 'hero' | 'front' | 'engine' | 'rear' | 'interior';
+export type CameraViewId =
+  | 'hero'
+  | 'front'
+  | 'engine'
+  | 'rear'
+  | 'interior'
+  | 'wheel'
+  | 'side'
+  | 'spoiler';
 
 export interface CameraPreset {
   id: CameraViewId;
@@ -142,9 +150,27 @@ export const CAMERA_PRESETS: readonly CameraPreset[] = [
   },
   {
     id: 'engine',
-    label: 'V10 Motor',
+    label: 'Motor',
     position: [1.55, 2.25, 3.15],
     target: [0.22, 0.72, 1.52],
+  },
+  {
+    id: 'wheel',
+    label: 'Jant & Fren',
+    position: [3.15, 0.72, 1.65],
+    target: [0.78, 0.38, 1.38],
+  },
+  {
+    id: 'side',
+    label: 'Yan Profil',
+    position: [4.85, 1.05, 1.85],
+    target: [0.1, 0.48, 0.1],
+  },
+  {
+    id: 'spoiler',
+    label: 'Spoiler / Arka',
+    position: [-2.65, 1.48, -4.65],
+    target: [0, 0.78, -1.65],
   },
   {
     id: 'rear',

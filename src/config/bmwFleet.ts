@@ -110,6 +110,16 @@ export type ExhaustStyle =
   | 'jdm_dual'
   | 'jdm_single';
 
+export type SpoilerMountType = 'trunk' | 'roof';
+
+export interface SpoilerAnchorOverride {
+  mountType?: SpoilerMountType;
+  offsetY?: number;
+  offsetZ?: number;
+  widthRatio?: number;
+  pitchDeg?: number;
+}
+
 export interface BmwCarSpec {
   id: BmwCarId;
   seriesGroup: BmwSeriesGroup;
@@ -142,6 +152,8 @@ export interface BmwCarSpec {
   paints: readonly PaintOption[];
   /** Suggested default Angel Eyes / DRL tint */
   defaultDrlHex: string;
+  /** Optional fine-tuning override on top of automatic dynamic surface-scanned spoiler placement */
+  spoilerAnchor?: SpoilerAnchorOverride;
 }
 
 function makePalette(
@@ -841,6 +853,7 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
       { url: './models/2015_audi_rs6.glb', name: '2015_audi_rs6.glb' },
       { url: './models/rs6_c7.glb', name: 'rs6_c7.glb' },
     ],
+    spoilerAnchor: { mountType: 'roof', widthRatio: 0.82 },
     paints: makePalette(
       { oemName: 'Mythos Black Metallic', hex: '#0c0e14' },
       { name: 'Nardo', oemName: 'Nardo Grey', hex: '#6c737d' },
@@ -875,6 +888,7 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
       { url: './models/2024_audi_rs6.glb', name: '2024_audi_rs6.glb' },
       { url: './models/rs6_c8.glb', name: 'rs6_c8.glb' },
     ],
+    spoilerAnchor: { mountType: 'roof', widthRatio: 0.82 },
     paints: makePalette(
       { oemName: 'Mythos Black Metallic', hex: '#0c0e14' },
       { name: 'Nardo', oemName: 'Nardo Grey', hex: '#6d747e' },
@@ -1125,6 +1139,7 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     carbonRoof: false,
     fenderFlareBoost: 0.06,
     modelCandidates: [{ url: './models/g63_amg.glb', name: 'g63_amg.glb' }],
+    spoilerAnchor: { mountType: 'roof', widthRatio: 0.80 },
     paints: makePalette(
       { oemName: 'G Manufaktur Night Black Magno', hex: '#0b0d12' },
       { name: 'Zeytin', oemName: 'Olive Metallic', hex: '#3e4a35' },
@@ -1534,6 +1549,7 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     carbonRoof: false,
     fenderFlareBoost: 0.02,
     modelCandidates: [{ url: './models/vw_transporter_t5.glb', name: 'vw_transporter_t5.glb' }],
+    spoilerAnchor: { mountType: 'roof', widthRatio: 0.80 },
     paints: makePalette(
       { oemName: 'Deep Black Pearl', hex: '#0d1016' },
       { name: 'Kırmızı', oemName: 'Tornado Red', hex: '#a8151d' },
@@ -1565,6 +1581,7 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     carbonRoof: false,
     fenderFlareBoost: 0.02,
     modelCandidates: [{ url: './models/vw_golf7_gti.glb', name: 'vw_golf7_gti.glb' }],
+    spoilerAnchor: { mountType: 'roof', widthRatio: 0.82 },
     paints: makePalette(
       { oemName: 'Deep Black Pearl', hex: '#0d1016' },
       { name: 'Kırmızı', oemName: 'Tornado Red', hex: '#b6151e' },
@@ -1658,6 +1675,7 @@ export const BMW_FLEET: readonly BmwCarSpec[] = [
     carbonRoof: false,
     fenderFlareBoost: 0.02,
     modelCandidates: [{ url: './models/renault_clio5_13tce.glb', name: 'renault_clio5_13tce.glb' }],
+    spoilerAnchor: { mountType: 'roof', widthRatio: 0.82 },
     paints: makePalette(
       { oemName: 'Yıldız Siyahı', hex: '#0c0f15' },
       { name: 'Kırmızı', oemName: 'Alev Kırmızısı (NNP)', hex: '#b81422' },

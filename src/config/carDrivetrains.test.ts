@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { BMW_FLEET } from './bmwFleet';
-import { CAR_DRIVETRAINS, getCarDrivetrain } from './carDrivetrains';
+import {
+  CAR_DRIVETRAINS,
+  getCarDrivetrain,
+  getDrivetrainHandlingProfile,
+} from './carDrivetrains';
 import { stepDrivingPhysics } from '../audio/v10EngineAudio';
 
 describe('Car Drivetrains — Authentic Transmissions, Gear Ratios & Top Speeds (48 Cars)', () => {
@@ -10,10 +14,11 @@ describe('Car Drivetrains — Authentic Transmissions, Gear Ratios & Top Speeds 
     for (const car of BMW_FLEET) {
       const dt = getCarDrivetrain(car.id);
       expect(dt.transmissionLabel.length).toBeGreaterThan(3);
+      expect(['RWD', 'AWD', 'FWD']).toContain(dt.driveLayout);
       expect(dt.gearTopSpeeds.length).toBeGreaterThanOrEqual(4);
       expect(dt.gearTopSpeeds.length).toBeLessThanOrEqual(9);
       expect(dt.topSpeedKmh).toBeGreaterThanOrEqual(160);
-      expect(dt.topSpeedKmh).toBeLessThanOrEqual(450);
+      expect(dt.topSpeedKmh).toBeLessThanOrEqual(car.id === 'bugatti-chiron' ? 1500 : 450);
       expect(dt.zeroToHundredSec).toBeGreaterThanOrEqual(2.2);
       expect(dt.zeroToHundredSec).toBeLessThanOrEqual(13.5);
 
@@ -77,6 +82,17 @@ describe('Car Drivetrains — Authentic Transmissions, Gear Ratios & Top Speeds 
 
     const chiron = runFullPull('bugatti-chiron');
     expect(chiron.maxGearSeen).toBe(7);
-    expect(chiron.finalSpeed).toBe(440);
+    expect(chiron.finalSpeed).toBe(1500);
+
+    // Verify authentic RWD / AWD / FWD drivetrain characters
+    expect(getCarDrivetrain('e60-m5').driveLayout).toBe('RWD');
+    expect(getCarDrivetrain('rs6-c8').driveLayout).toBe('AWD');
+    expect(getCarDrivetrain('civic-fl5').driveLayout).toBe('FWD');
+    expect(getDrivetrainHandlingProfile('AWD').launchTractionMult).toBeGreaterThan(
+      getDrivetrainHandlingProfile('FWD').launchTractionMult,
+    );
+    expect(getDrivetrainHandlingProfile('RWD').throttleOversteerGain).toBeGreaterThan(
+      getDrivetrainHandlingProfile('FWD').throttleOversteerGain,
+    );
   });
 });

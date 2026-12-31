@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { WeatherMode } from '../../store/useConfiguratorStore';
-import { useConfiguratorStore } from '../../store/useConfiguratorStore';
+import {
+  isRoadDrivingMode,
+  liveDriveMotion,
+  useConfiguratorStore,
+  type WeatherMode,
+} from '../../store/useConfiguratorStore';
 
 interface WeatherEffects3DProps {
   weatherMode: WeatherMode;
@@ -90,13 +94,17 @@ function RainSystem({ active, nightMode }: { active: boolean; nightMode: boolean
 
     const dt = Math.min(delta, 0.05);
     const store = useConfiguratorStore.getState();
-    const highwaySpeed = store.drivingMode === 'highway' ? store.speedKmh / 3.6 : 0;
+    const isRoad = isRoadDrivingMode(store.drivingMode);
+    const cx = isRoad ? liveDriveMotion.x : 0;
+    const cy = isRoad ? liveDriveMotion.y : 0;
+    const cz = isRoad ? liveDriveMotion.z : 0;
+    const highwaySpeed = isRoad ? Math.hypot(liveDriveMotion.vx, liveDriveMotion.vz) : 0;
     const tiltX = Math.min(0.85, highwaySpeed * 0.015);
     const ax = 0.08 + tiltX;
-    const cx = Math.cos(ax);
-    const sx = Math.sin(ax);
-    const cz = 0.9982; // cos(0.06)
-    const sz = 0.05996; // sin(0.06)
+    const cxRot = Math.cos(ax);
+    const sxRot = Math.sin(ax);
+    const czRot = 0.9982;
+    const szRot = 0.05996;
     const camX = state.camera.position.x;
     const camY = state.camera.position.y;
     const camZ = state.camera.position.z;
@@ -108,37 +116,36 @@ function RainSystem({ active, nightMode }: { active: boolean; nightMode: boolean
       for (let i = 0; i < RAIN_COUNT; i++) {
         const s = rainSeeds[i];
         s.y -= 16.5 * s.speed * dt;
-        s.z -= (highwaySpeed * 0.65 + 1.4) * dt;
         if (s.y < 0.05) {
           s.y = 10.5 + Math.random() * 2.0;
-          s.x = (Math.random() - 0.5) * 22;
-          s.z = (Math.random() - 0.5) * 24;
         }
-        if (s.z < -12) s.z += 24;
+        // Keep rain volume seamlessly centered around car in true 3D world space!
+        const wx = cx + (((s.x - cx) % 22) + 33) % 22 - 11;
+        const wy = cy + s.y;
+        const wz = cz + (((s.z - cz) % 24) + 36) % 24 - 12;
 
-        const cdx = s.x - camX;
-        const cdy = s.y - camY;
-        const cdz = s.z - camZ;
+        const cdx = wx - camX;
+        const cdy = wy - camY;
+        const cdz = wz - camZ;
         const nearCam = cdx * cdx + cdy * cdy + cdz * cdz < 2.8;
         const sy = nearCam ? 0 : s.scale * lenBoost;
 
-        // Direct column-major 4x4 matrix write for Rz(0.06) * Rx(ax) * S(1, sy, 1) + T
         const o = i << 4;
-        arr[o] = cz;
-        arr[o + 1] = sz;
+        arr[o] = czRot;
+        arr[o + 1] = szRot;
         arr[o + 2] = 0;
         arr[o + 3] = 0;
-        arr[o + 4] = -sz * cx * sy;
-        arr[o + 5] = cz * cx * sy;
-        arr[o + 6] = sx * sy;
+        arr[o + 4] = -szRot * cxRot * sy;
+        arr[o + 5] = czRot * cxRot * sy;
+        arr[o + 6] = sxRot * sy;
         arr[o + 7] = 0;
-        arr[o + 8] = sz * sx;
-        arr[o + 9] = -cz * sx;
-        arr[o + 10] = cx;
+        arr[o + 8] = szRot * sxRot;
+        arr[o + 9] = -czRot * sxRot;
+        arr[o + 10] = cxRot;
         arr[o + 11] = 0;
-        arr[o + 12] = s.x;
-        arr[o + 13] = nearCam ? -10 : s.y;
-        arr[o + 14] = s.z;
+        arr[o + 12] = wx;
+        arr[o + 13] = nearCam ? cy - 10 : wy;
+        arr[o + 14] = wz;
         arr[o + 15] = 1;
       }
       rainMesh.instanceMatrix.needsUpdate = true;
@@ -151,10 +158,10 @@ function RainSystem({ active, nightMode }: { active: boolean; nightMode: boolean
       for (let i = 0; i < SPLASH_COUNT; i++) {
         const sp = splashSeeds[i];
         const cycle = (t * 2.6 * sp.speed + sp.phase) % 1;
-        let sxPos = sp.x;
-        const szPos = sp.z;
-        if (Math.abs(sxPos) < 1.15 && Math.abs(szPos) < 2.6) {
-          sxPos += sxPos >= 0 ? 1.5 : -1.5;
+        let sxOff = sp.x;
+        const szOff = sp.z;
+        if (Math.abs(sxOff) < 1.15 && Math.abs(szOff) < 2.6) {
+          sxOff += sxOff >= 0 ? 1.5 : -1.5;
         }
         const radius = 0.25 + cycle * 2.2;
         const o = i << 4;
@@ -170,9 +177,9 @@ function RainSystem({ active, nightMode }: { active: boolean; nightMode: boolean
         arr[o + 9] = 0;
         arr[o + 10] = radius;
         arr[o + 11] = 0;
-        arr[o + 12] = sxPos;
-        arr[o + 13] = 0.008;
-        arr[o + 14] = szPos;
+        arr[o + 12] = cx + sxOff;
+        arr[o + 13] = cy + 0.014;
+        arr[o + 14] = cz + szOff;
         arr[o + 15] = 1;
       }
       splashMesh.instanceMatrix.needsUpdate = true;
@@ -232,7 +239,10 @@ function SnowSystem({ active, nightMode }: { active: boolean; nightMode: boolean
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
     const store = useConfiguratorStore.getState();
-    const highwaySpeed = store.drivingMode === 'highway' ? store.speedKmh / 3.6 : 0;
+    const isRoad = isRoadDrivingMode(store.drivingMode);
+    const cx = isRoad ? liveDriveMotion.x : 0;
+    const cy = isRoad ? liveDriveMotion.y : 0;
+    const cz = isRoad ? liveDriveMotion.z : 0;
 
     const mesh = snowRef.current;
     if (!mesh) return;
@@ -241,17 +251,16 @@ function SnowSystem({ active, nightMode }: { active: boolean; nightMode: boolean
       const s = seeds[i];
       s.y -= 1.35 * s.speed * dt;
       s.x += Math.sin(t * 0.9 + s.phase) * 0.55 * dt;
-      s.z -= (highwaySpeed * 0.55 + Math.cos(t * 0.7 + s.phase) * 0.35) * dt;
+      s.z -= Math.cos(t * 0.7 + s.phase) * 0.35 * dt;
 
       if (s.y < 0.04) {
         s.y = 11.5;
-        s.x = (Math.random() - 0.5) * 24;
-        s.z = (Math.random() - 0.5) * 26;
       }
-      if (s.z < -13) s.z += 26;
-      if (s.z > 13) s.z -= 26;
 
-      // Cheap single-axis spin + uniform scale written directly to Float32Array
+      const wx = cx + (((s.x - cx) % 24) + 36) % 24 - 12;
+      const wy = cy + s.y;
+      const wz = cz + (((s.z - cz) % 26) + 39) % 26 - 13;
+
       const a = t * 0.8 + s.phase;
       const ca = Math.cos(a) * s.scale;
       const sa = Math.sin(a) * s.scale;
@@ -268,9 +277,9 @@ function SnowSystem({ active, nightMode }: { active: boolean; nightMode: boolean
       arr[o + 9] = 0;
       arr[o + 10] = ca;
       arr[o + 11] = 0;
-      arr[o + 12] = s.x;
-      arr[o + 13] = s.y;
-      arr[o + 14] = s.z;
+      arr[o + 12] = wx;
+      arr[o + 13] = wy;
+      arr[o + 14] = wz;
       arr[o + 15] = 1;
     }
     mesh.instanceMatrix.needsUpdate = true;
@@ -291,11 +300,11 @@ function SnowSystem({ active, nightMode }: { active: boolean; nightMode: boolean
  * Real-time GPU-instanced Rain & Snow weather effects.
  * Permanently mounted with visibility toggling -> ZERO frame hitch when clicking Yağmur/Kar!
  */
-export function WeatherEffects3D({ weatherMode, nightMode }: WeatherEffects3DProps) {
+export const WeatherEffects3D = memo(function WeatherEffects3D({ weatherMode, nightMode }: WeatherEffects3DProps) {
   return (
     <>
       <RainSystem active={weatherMode === 'rain'} nightMode={nightMode} />
       <SnowSystem active={weatherMode === 'snow'} nightMode={nightMode} />
     </>
   );
-}
+});

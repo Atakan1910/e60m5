@@ -243,27 +243,66 @@ const ENGINE_PROFILES: Record<EngineLayout, EngineAcousticProfile> = {
 
 export interface DrivingPhysicsState {
   rpm: number;
+  /** Signed vehicle speed in km/h (>0 forward, 0 stopped, <0 reverse) */
   speedKmh: number;
+  /** Active gear (-1 = Reverse, 0 = Neutral, 1..N = Forward gears) */
   gear: number;
   flameTrigger: number;
+  /** Remaining torque interruption window in seconds during upshifts */
+  shiftCutTimer?: number;
+  /** True when bouncing against rev limiter */
+  revLimiterActive?: boolean;
+  /** Seconds brake has been held at standstill before auto-engaging Reverse */
+  reverseHoldTimer?: number;
+}
+
+export type TransmissionMode = 'auto' | 'manual';
+
+export interface DrivingPhysicsOptions {
+  transmissionMode?: TransmissionMode;
+  /** Manual shift impulse: +1 upshift, -1 downshift, 0 none */
+  manualShiftCommand?: -1 | 0 | 1;
+  /** Analog throttle 0..1 (defaults to revving ? 1 : 0) */
+  throttleAmount?: number;
+  /** Analog brake 0..1 (defaults to braking ? 1 : 0) */
+  brakeAmount?: number;
+  /** Handbrake engaged (Space) */
+  handbrake?: boolean;
+  /** ABS assist (default true) */
+  absEnabled?: boolean;
+  /** TCS assist (default true) */
+  tcsEnabled?: boolean;
+  /** Surface grip multiplier (1.0 asphalt, 0.74 wet, 0.62 gravel, 0.46 snow) */
+  surfaceGrip?: number;
+  /** Tuning stage throttle response multiplier (>= 1.0) */
+  throttleResponseMult?: number;
+  /** Enable automatic/manual Reverse gear below 0 km/h (default false for legacy cruise tests) */
+  allowReverse?: boolean;
+  /** Disable 10 km/h automatic highway creep when true (e.g. mountain standstill / manual neutral) */
+  disableAutoCreep?: boolean;
 }
 
 // Default E60 M5 7-speed SMG III fallback curve when caller does not specify a drivetrain
 const DEFAULT_DRIVETRAIN: CarDrivetrainSpec = {
   transmissionLabel: '7-İleri SMG III',
+  driveLayout: 'RWD',
   gearTopSpeeds: [69, 104, 153, 198, 237, 275, 331],
   topSpeedKmh: 330,
   zeroToHundredSec: 4.7,
 };
 
+const REVERSE_TOP_SPEED_KMH = 44;
+
 /**
  * Pure dynamic driving & 4WD Dyno pull integrator:
- * uses each car's factory-verified transmission gear count (4..9 gears), per-gear redline speeds,
- * 0-100 km/h launch thrust, aerodynamic drag up to true Vmax, full braking, and deceleration overrun backfires.
+ * - Factory-verified transmissions (4..9 forward gears + Reverse), per-gear redline speeds,
+ *   0-100 km/h launch thrust, Stage 1-3 power/response, and RWD/AWD/FWD launch traction
+ * - Auto & Manual (E/Q or Shift/Ctrl) modes with crisp shift torque cut and hard rev limiter
+ * - ABS brake modulation, TCS wheelspin traction control, and realistic reverse gear
  */
 export function stepDrivingPhysics(
   state: DrivingPhysicsState,
-  mode: 'dyno' | 'highway',
+  mode: 'dyno' | 'highway' | 'mountain',
   revving: boolean,
   dt: number,
   redlineRpm: number,
@@ -272,65 +311,196 @@ export function stepDrivingPhysics(
   braking = false,
   drivetrain: CarDrivetrainSpec = DEFAULT_DRIVETRAIN,
   popMultiplier = 1.0,
+  options?: DrivingPhysicsOptions,
 ): DrivingPhysicsState {
   const safeDt = Math.min(Math.max(dt, 0), 0.05);
   const gears = drivetrain.gearTopSpeeds;
   const maxGear = gears.length;
   const gearTop = (g: number) => gears[Math.max(0, Math.min(maxGear - 1, g - 1))];
 
+  const txMode: TransmissionMode = options?.transmissionMode ?? 'auto';
+  const manualShift = options?.manualShiftCommand ?? 0;
+  const throttleAmt = Math.max(0, Math.min(1, options?.throttleAmount ?? (revving ? 1 : 0)));
+  const brakeAmt = Math.max(0, Math.min(1, options?.brakeAmount ?? (braking ? 1 : 0)));
+  const handbrake = Boolean(options?.handbrake);
+  const absEnabled = options?.absEnabled ?? true;
+  const tcsEnabled = options?.tcsEnabled ?? true;
+  const surfaceGrip = Math.max(0.4, Math.min(1.15, options?.surfaceGrip ?? 1.0));
+  const responseMult = Math.max(1.0, Math.min(1.5, options?.throttleResponseMult ?? 1.0));
+  const allowReverse = Boolean(options?.allowReverse);
+  const disableAutoCreep = Boolean(options?.disableAutoCreep);
+
   let { rpm, speedKmh, gear } = state;
+  let shiftCutTimer = Math.max(0, (state.shiftCutTimer ?? 0) - safeDt);
+  let reverseHoldTimer = state.reverseHoldTimer ?? 0;
   let flameTrigger = 0;
+  let revLimiterActive = false;
 
   if (gear > maxGear) gear = maxGear;
+  if (gear < -1) gear = -1;
 
   // Engine turned OFF: coast rollers/car smoothly to 0 km/h and drop RPM cleanly to 0
   if (!engineRunning) {
-    const decel = (braking ? 115 : 48) + speedKmh * (braking ? 0.45 : 0.25);
-    speedKmh = Math.max(0, speedKmh - decel * safeDt);
-    if (speedKmh <= 1.2) {
+    const decel = (brakeAmt > 0.05 ? 115 : 48) + Math.abs(speedKmh) * (brakeAmt > 0.05 ? 0.45 : 0.25);
+    if (speedKmh > 0) {
+      speedKmh = Math.max(0, speedKmh - decel * safeDt);
+    } else if (speedKmh < 0) {
+      speedKmh = Math.min(0, speedKmh + decel * safeDt);
+    }
+    if (Math.abs(speedKmh) <= 1.2) {
       speedKmh = 0;
       gear = 0;
     } else if (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.28) {
       gear -= 1;
     }
     rpm = Math.max(0, rpm - 3200 * safeDt);
-    return { rpm, speedKmh, gear, flameTrigger: 0 };
+    return { rpm, speedKmh, gear, flameTrigger: 0, shiftCutTimer: 0, revLimiterActive: false, reverseHoldTimer: 0 };
   }
 
-  // Brake pedal overrides throttle on ALL cars in both Dyno and Highway modes!
-  const effectiveRev = revving && !braking;
+  // Shift cut duration: crisp 95ms on DCT/PDK/SMG, 155ms on classic manuals
+  const isManualBox = /manuel/i.test(drivetrain.transmissionLabel);
+  const shiftCutDuration = isManualBox ? 0.155 : 0.095;
+
+  // Handle Manual Shift Commands (E/Shift = +1 upshift, Q/Ctrl = -1 downshift)
+  if (txMode === 'manual' && manualShift !== 0) {
+    if (manualShift > 0 && gear < maxGear) {
+      if (gear === -1 && speedKmh < -2) {
+        // Prevent slamming into Neutral/1st while reversing fast; allow shift to Neutral
+        gear = 0;
+      } else {
+        gear += 1;
+        if (gear >= 2 && speedKmh > 25) {
+          shiftCutTimer = shiftCutDuration;
+          flameTrigger = Math.max(flameTrigger, 0.92);
+        }
+      }
+    } else if (manualShift < 0) {
+      if (gear > 1) {
+        // Protect engine from extreme money-shift over-rev (> 118% redline)
+        const targetGear = gear - 1;
+        const projectedRpm = (Math.max(0, speedKmh) / gearTop(targetGear)) * redlineRpm;
+        if (projectedRpm <= redlineRpm * 1.18) {
+          gear = targetGear;
+          rpm = Math.min(redlineRpm - 60, Math.max(rpm + 780, projectedRpm));
+          if (speedKmh > 25) flameTrigger = Math.max(flameTrigger, 0.78);
+        }
+      } else if (gear === 1 && speedKmh <= 8) {
+        gear = 0;
+      } else if (gear === 0 && allowReverse && speedKmh <= 3) {
+        gear = -1;
+      }
+    }
+  }
+
+  // Brake pedal overrides throttle when driving forward; in Reverse gear, W drives backward and S brakes!
+  const driveLayout = drivetrain.driveLayout ?? 'RWD';
+  const layoutTraction = driveLayout === 'AWD' ? 1.12 : driveLayout === 'FWD' ? 0.94 : 1.0;
+  // TCS OFF allows high-power wheelspin slightly reducing low-gear traction on wet/snow while letting engine rev freely!
+  const surfaceTractionMult =
+    tcsEnabled
+      ? Math.max(0.58, Math.min(1.08, (0.45 + 0.55 * surfaceGrip) * layoutTraction))
+      : Math.max(0.46, Math.min(1.06, (0.35 + 0.65 * surfaceGrip) * layoutTraction));
+
+  const absBrakeFactor =
+    absEnabled || surfaceGrip >= 0.95 ? 1.0 : Math.max(0.66, 0.55 + surfaceGrip * 0.42);
+  const effectiveBrakePower = Math.max(brakeAmt, handbrake ? 0.48 : 0) * absBrakeFactor;
+
   const maxSpeed = drivetrain.topSpeedKmh;
 
   // Compute physically grounded longitudinal acceleration (km/h/s) from real 0-100s benchmark,
-  // RPM torque curve, gear torque multiplication, and quadratic aerodynamic drag tapering smoothly at Vmax!
+  // RPM torque curve, gear torque multiplication, shift torque cut, and aerodynamic drag!
   const computePullAccel = (curGear: number, curSpeed: number, curRpm: number): number => {
     const baseLaunchKmhPerSec = 100 / Math.max(1.8, drivetrain.zeroToHundredSec);
-    // Low gears deliver strong wheel torque; upper gears fight quadratic air drag toward real topSpeedKmh
-    const gearTorque = Math.max(0.42, Math.min(1.36, (gearTop(1) / Math.max(45, gearTop(curGear))) * 1.15 + 0.24));
-    // Authentic engine torque band: builds cleanly off idle and peaks across mid-to-high RPM
+    const gearTorque = Math.max(
+      0.42,
+      Math.min(1.36, (gearTop(1) / Math.max(45, gearTop(curGear))) * 1.15 + 0.24),
+    );
     const rpmFrac = Math.max(0.08, Math.min(1, curRpm / Math.max(4000, redlineRpm)));
     const torqueBand = 0.84 + 0.24 * Math.sin(rpmFrac * Math.PI * 0.92);
     const speedFrac = Math.max(0, Math.min(0.995, curSpeed / Math.max(120, maxSpeed)));
     const aeroDragFactor = Math.max(0.07, 1 - speedFrac * speedFrac * 0.89);
-    // High-HP engines sustain stronger top-end pull above 160 km/h against aerodynamic drag
     const highEndPower = curSpeed > 160 ? Math.min(1.38, 0.82 + horsepower / 1150) : 1.0;
-    return baseLaunchKmhPerSec * 1.32 * gearTorque * torqueBand * aeroDragFactor * highEndPower;
+    const hyperBoost = maxSpeed > 500 && curSpeed > 120 ? maxSpeed / 440 : 1.0;
+    const shiftCutFactor = shiftCutTimer > 0 ? 0.14 : 1.0;
+    return (
+      baseLaunchKmhPerSec *
+      1.32 *
+      gearTorque *
+      torqueBand *
+      aeroDragFactor *
+      highEndPower *
+      hyperBoost *
+      responseMult *
+      surfaceTractionMult *
+      shiftCutFactor
+    );
   };
+
+  // ==================== REVERSE GEAR OPERATION (Road modes when allowReverse = true) ====================
+  if (mode !== 'dyno' && allowReverse && (gear === -1 || speedKmh < -0.25)) {
+    const revInput = txMode === 'manual' ? throttleAmt : brakeAmt;
+    const stopRevInput = txMode === 'manual' ? brakeAmt : throttleAmt;
+
+    if (stopRevInput > 0.08) {
+      // Braking out of reverse back toward 0 -> auto shifts into 1st once stopped
+      const decel = 72 * absBrakeFactor * Math.max(0.5, stopRevInput);
+      speedKmh = Math.min(0, speedKmh + decel * safeDt);
+      if (speedKmh >= -0.8) {
+        speedKmh = 0;
+        if (txMode === 'auto') gear = 1;
+      }
+      const revRpm = Math.max(IDLE_RPM, (Math.abs(speedKmh) / REVERSE_TOP_SPEED_KMH) * redlineRpm * 0.82);
+      rpm = rpm + (revRpm - rpm) * Math.min(1, safeDt * 12);
+      return { rpm, speedKmh, gear, flameTrigger: 0, shiftCutTimer, revLimiterActive: false, reverseHoldTimer: 0 };
+    }
+
+    if (revInput > 0.05) {
+      gear = -1;
+      const revAccel = 34 * revInput * surfaceTractionMult;
+      speedKmh = Math.max(-REVERSE_TOP_SPEED_KMH, speedKmh - revAccel * safeDt);
+      const ratioRpm = (Math.abs(speedKmh) / REVERSE_TOP_SPEED_KMH) * redlineRpm * 0.85;
+      const desiredRpm = Math.max(IDLE_RPM + 450 * revInput, ratioRpm);
+      rpm = rpm + (desiredRpm - rpm) * Math.min(1, safeDt * 10);
+      return { rpm, speedKmh, gear, flameTrigger: 0, shiftCutTimer, revLimiterActive: false, reverseHoldTimer };
+    }
+
+    // Coasting in reverse -> roll smoothly back to 0 km/h
+    speedKmh = Math.min(0, speedKmh + 18 * safeDt);
+    if (speedKmh >= -0.4) {
+      speedKmh = 0;
+      if (txMode === 'auto') gear = 0;
+    }
+    const coastRevRpm = Math.max(IDLE_RPM, (Math.abs(speedKmh) / REVERSE_TOP_SPEED_KMH) * redlineRpm * 0.82);
+    rpm = rpm + (coastRevRpm - rpm) * Math.min(1, safeDt * 10);
+    return { rpm, speedKmh, gear, flameTrigger: 0, shiftCutTimer, revLimiterActive: false, reverseHoldTimer: 0 };
+  }
+
+  const effectiveRev = throttleAmt > 0.04 && brakeAmt <= 0.05;
 
   if (mode === 'dyno') {
     if (effectiveRev) {
-      if (gear < 1) gear = 1;
-      while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.44) {
-        gear -= 1;
+      if (txMode === 'auto') {
+        if (gear < 1) gear = 1;
+        while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.44) {
+          gear -= 1;
+        }
       }
 
-      const accel = computePullAccel(gear, speedKmh, rpm) * 1.15;
-      speedKmh = Math.min(maxSpeed, speedKmh + accel * safeDt);
+      if (gear <= 0) {
+        // Manual Neutral free-rev on dyno!
+        rpm = stepEngineRpm(rpm, true, true, safeDt, redlineRpm);
+        return { rpm, speedKmh: Math.max(0, speedKmh - 26 * safeDt), gear: 0, flameTrigger, shiftCutTimer, revLimiterActive: rpm >= redlineRpm - 180, reverseHoldTimer: 0 };
+      }
 
-      // Upshift crisply at 98.5% redline through car's exact factory gear count (4..9)
+      const currentGearLimit = txMode === 'manual' ? Math.min(maxSpeed, gearTop(gear)) : maxSpeed;
+      const accel = computePullAccel(gear, speedKmh, rpm) * 1.15 * throttleAmt;
+      speedKmh = Math.min(currentGearLimit, speedKmh + accel * safeDt);
+
+      // Auto upshift crisply at 98.5% redline; Manual hits hard rev limiter!
       const ratioRpm = (speedKmh / gearTop(gear)) * redlineRpm;
-      if (ratioRpm >= redlineRpm * 0.985 && gear < maxGear) {
+      if (txMode === 'auto' && ratioRpm >= redlineRpm * 0.985 && gear < maxGear) {
         gear += 1;
+        shiftCutTimer = shiftCutDuration;
         flameTrigger = 1.0;
       }
 
@@ -338,8 +508,12 @@ export function stepDrivingPhysics(
       const launchFloor = gear === 1 ? IDLE_RPM + Math.min(1, speedKmh / 14) * 1650 : IDLE_RPM + 400;
       let desiredRpm = Math.max(launchFloor, mechRpm);
 
-      // Vmax / top-gear rev-limiter bounce + crackle flames
-      if (speedKmh >= maxSpeed - 1.2 || (gear === maxGear && ratioRpm >= redlineRpm * 0.985)) {
+      if (
+        speedKmh >= maxSpeed - 1.2 ||
+        (txMode === 'manual' && ratioRpm >= redlineRpm * 0.98) ||
+        (gear === maxGear && ratioRpm >= redlineRpm * 0.985)
+      ) {
+        revLimiterActive = true;
         const limPulse = Math.sin((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.055);
         desiredRpm = Math.min(redlineRpm - 60, Math.max(desiredRpm, redlineRpm * 0.94)) + limPulse * 95;
         if (limPulse > 0.65) {
@@ -351,16 +525,15 @@ export function stepDrivingPhysics(
       rpm = rpm + (desiredRpm - rpm) * Math.min(1, safeDt * response);
       rpm = Math.max(IDLE_RPM, Math.min(redlineRpm - 40, rpm));
     } else {
-      // Throttle released or braking on Dyno: coast/brake smoothly all the way to 0 km/h & 850 RPM idle!
       const wasMoving = speedKmh > 2.5;
       if (wasMoving) {
-        const decel = (braking ? 115 : 44) + speedKmh * (braking ? 0.48 : 0.28);
+        const decel = (brakeAmt > 0.05 ? 115 * absBrakeFactor : 44) + speedKmh * (brakeAmt > 0.05 ? 0.48 : 0.28);
         speedKmh = Math.max(0, speedKmh - decel * safeDt);
 
         if (speedKmh <= 2.5) {
           speedKmh = 0;
-          gear = 0;
-        } else {
+          if (txMode === 'auto') gear = 0;
+        } else if (txMode === 'auto') {
           if (gear < 1) gear = 1;
           while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.28) {
             gear -= 1;
@@ -372,10 +545,10 @@ export function stepDrivingPhysics(
         }
       } else {
         speedKmh = 0;
-        gear = 0;
+        if (txMode === 'auto') gear = 0;
       }
 
-      if (gear === 0) {
+      if (gear <= 0) {
         rpm = stepEngineRpm(rpm, true, false, safeDt, redlineRpm);
       } else {
         const coastRpm = Math.max(IDLE_RPM, (speedKmh / gearTop(gear)) * redlineRpm);
@@ -386,66 +559,113 @@ export function stepDrivingPhysics(
       }
     }
 
-    return { rpm, speedKmh, gear, flameTrigger };
+    return { rpm, speedKmh, gear, flameTrigger, shiftCutTimer, revLimiterActive, reverseHoldTimer: 0 };
   }
 
-  // ==================== GECE OTOYOLU (NIGHT HIGHWAY) ====================
-  // Steady 10 km/h creep baseline; authentic car-specific gear ratios & top speed on throttle;
-  // full braking down to 0 km/h; smooth return back to 10 km/h on release!
-  const cruiseSpeed = HIGHWAY_BASE_SPEED_KMH;
-  if (braking) {
-    // Realistic performance ABS braking + quadratic aerodynamic drag + rev-matched downshift blips
+  // ==================== ROAD DRIVING (NIGHT HIGHWAY & MOUNTAIN PASS) ====================
+  const cruiseSpeed = disableAutoCreep || txMode === 'manual' ? 0 : HIGHWAY_BASE_SPEED_KMH;
+  if (brakeAmt > 0.05) {
+    // Realistic ABS/non-ABS braking + aerodynamic drag + rev-matched downshift blips
     const aeroBrake = speedKmh * speedKmh * 0.00125;
-    const decel = 62 + aeroBrake;
+    const decel = (62 * Math.max(0.25, effectiveBrakePower)) + aeroBrake;
     speedKmh = Math.max(0, speedKmh - decel * safeDt);
     let downshifted = false;
     if (speedKmh <= 1.2) {
       speedKmh = 0;
-      gear = 0;
+      if (txMode === 'auto') {
+        if (allowReverse) {
+          reverseHoldTimer += safeDt;
+          if (reverseHoldTimer >= 0.24) {
+            gear = -1;
+            speedKmh = -1.5;
+          } else {
+            gear = 0;
+          }
+        } else {
+          gear = 0;
+        }
+      }
     } else {
-      if (gear < 1) gear = 1;
-      while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.3) {
-        gear -= 1;
-        downshifted = true;
+      reverseHoldTimer = 0;
+      if (txMode === 'auto') {
+        if (gear < 1) gear = 1;
+        while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.3) {
+          gear -= 1;
+          downshifted = true;
+        }
       }
     }
     if (downshifted && speedKmh > 25) {
-      // Crisp throttle-blip rev match on aggressive braking downshift!
       rpm = Math.min(redlineRpm * 0.88, rpm + 920);
       flameTrigger = Math.max(flameTrigger, 0.78);
     }
     if (speedKmh > 30 && rpm > redlineRpm * 0.38 && Math.random() < safeDt * 4.5) {
       flameTrigger = Math.max(flameTrigger, 0.85);
     }
-    if (gear === 0) {
+    if (gear <= 0) {
       rpm = stepEngineRpm(rpm, true, false, safeDt, redlineRpm);
     } else {
       const brakeRpm = Math.max(IDLE_RPM, (speedKmh / gearTop(gear)) * redlineRpm);
       rpm = rpm + (brakeRpm - rpm) * Math.min(1, safeDt * 12);
     }
-    return { rpm, speedKmh, gear, flameTrigger };
+    return { rpm, speedKmh, gear, flameTrigger, shiftCutTimer, revLimiterActive: false, reverseHoldTimer };
   }
 
+  reverseHoldTimer = 0;
+
   if (effectiveRev) {
-    if (gear < 1) gear = 1;
-    while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.46) {
-      gear -= 1;
+    if (txMode === 'auto') {
+      if (gear < 1) gear = 1;
+      while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.46) {
+        gear -= 1;
+      }
     }
 
-    const accel = computePullAccel(gear, speedKmh, rpm);
-    speedKmh = Math.min(maxSpeed, speedKmh + Math.max(3.2, accel) * safeDt);
+    if (gear <= 0) {
+      // Manual Neutral free-rev while coasting!
+      rpm = stepEngineRpm(rpm, true, true, safeDt, redlineRpm);
+      speedKmh = Math.max(0, speedKmh - (7 + speedKmh * speedKmh * 0.0005) * safeDt);
+      return {
+        rpm,
+        speedKmh,
+        gear: 0,
+        flameTrigger,
+        shiftCutTimer,
+        revLimiterActive: rpm >= redlineRpm - 180,
+        reverseHoldTimer: 0,
+      };
+    }
+
+    const currentGearLimit = txMode === 'manual' ? Math.min(maxSpeed, gearTop(gear)) : maxSpeed;
+    const rawAccel = computePullAccel(gear, speedKmh, rpm) * throttleAmt;
+    // In manual mode, lugging a very tall gear from low speed accelerates more sluggishly (authentic ratios!)
+    const gearMinSpeed = gear > 1 ? gearTop(gear - 1) * 0.35 : 0;
+    const lugPenalty =
+      txMode === 'manual' && gear > 1 && speedKmh < gearMinSpeed
+        ? Math.max(0.32, speedKmh / Math.max(1, gearMinSpeed))
+        : 1.0;
+    const minPull = shiftCutTimer > 0 ? 0.5 : 3.2 * throttleAmt * lugPenalty;
+    speedKmh = Math.min(currentGearLimit, speedKmh + Math.max(minPull, rawAccel * lugPenalty) * safeDt);
 
     const ratioRpm = (speedKmh / gearTop(gear)) * redlineRpm;
-    if (ratioRpm >= redlineRpm * 0.985 && gear < maxGear) {
+    if (txMode === 'auto' && ratioRpm >= redlineRpm * 0.985 && gear < maxGear) {
       gear += 1;
+      shiftCutTimer = shiftCutDuration;
       flameTrigger = 1.0;
     }
 
     const mechRpm = (speedKmh / gearTop(gear)) * redlineRpm;
-    const launchFloor = gear === 1 ? IDLE_RPM + Math.min(1, speedKmh / 14) * 1550 : IDLE_RPM + 500;
-    let desiredRpm = Math.max(launchFloor, mechRpm);
+    const launchFloor = gear === 1 ? IDLE_RPM + Math.min(1, speedKmh / 14) * 1550 * throttleAmt : IDLE_RPM + 500;
+    // Slight RPM flare under wheelspin when TCS is OFF!
+    const wheelspinFlare = !tcsEnabled && surfaceGrip < 0.85 && gear <= 2 ? 420 * throttleAmt : 0;
+    let desiredRpm = Math.max(launchFloor, mechRpm + wheelspinFlare);
 
-    if (speedKmh >= maxSpeed - 1.2 || (gear === maxGear && ratioRpm >= redlineRpm * 0.985)) {
+    if (
+      speedKmh >= maxSpeed - 1.2 ||
+      (txMode === 'manual' && ratioRpm >= redlineRpm * 0.98) ||
+      (gear === maxGear && ratioRpm >= redlineRpm * 0.985)
+    ) {
+      revLimiterActive = true;
       const limPulse = Math.sin((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.055);
       desiredRpm = Math.min(redlineRpm - 60, Math.max(desiredRpm, redlineRpm * 0.94)) + limPulse * 95;
       if (limPulse > 0.65) flameTrigger = Math.max(flameTrigger, 0.85);
@@ -455,10 +675,10 @@ export function stepDrivingPhysics(
     rpm = rpm + (desiredRpm - rpm) * Math.min(1, safeDt * response);
     rpm = Math.max(IDLE_RPM, Math.min(redlineRpm - 40, rpm));
   } else {
-    // Realistic off-throttle coasting: rolling resistance + engine braking + quadratic aerodynamic drag
+    // Realistic off-throttle coasting: rolling resistance + engine braking + quadratic aero drag
     if (speedKmh > cruiseSpeed) {
       const rpmNorm = Math.max(0, Math.min(1, rpm / Math.max(4000, redlineRpm)));
-      const engineBrake = 8.5 + rpmNorm * 11.5;
+      const engineBrake = (gear > 0 ? 8.5 + rpmNorm * 11.5 : 4.5);
       const aeroCoast = speedKmh * speedKmh * 0.00062;
       const decel = engineBrake + aeroCoast;
       speedKmh = Math.max(cruiseSpeed, speedKmh - decel * safeDt);
@@ -469,23 +689,33 @@ export function stepDrivingPhysics(
       speedKmh = Math.min(cruiseSpeed, speedKmh + 14 * safeDt);
     }
 
-    if (gear < 1) gear = 1;
-    while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.26) {
-      gear -= 1;
-    }
-    if (speedKmh <= cruiseSpeed + 0.6) {
-      gear = 1;
+    if (txMode === 'auto') {
+      if (speedKmh > 0.4) {
+        if (gear < 1) gear = 1;
+        while (gear > 1 && (speedKmh / gearTop(gear)) * redlineRpm < redlineRpm * 0.26) {
+          gear -= 1;
+        }
+        if (cruiseSpeed > 0 && speedKmh <= cruiseSpeed + 0.6) {
+          gear = 1;
+        }
+      } else {
+        gear = 0;
+      }
     }
 
-    const creepRpm =
-      speedKmh <= cruiseSpeed + 0.6
-        ? Math.max(IDLE_RPM + 200, (cruiseSpeed / gearTop(1)) * redlineRpm)
-        : Math.max(IDLE_RPM + 200, (speedKmh / gearTop(gear)) * redlineRpm);
-    rpm = rpm + (creepRpm - rpm) * Math.min(1, safeDt * 9);
-    rpm = Math.max(IDLE_RPM, Math.min(redlineRpm - 80, rpm));
+    if (gear <= 0) {
+      rpm = stepEngineRpm(rpm, true, false, safeDt, redlineRpm);
+    } else {
+      const creepRpm =
+        cruiseSpeed > 0 && speedKmh <= cruiseSpeed + 0.6
+          ? Math.max(IDLE_RPM + 200, (cruiseSpeed / gearTop(1)) * redlineRpm)
+          : Math.max(IDLE_RPM + 200, (speedKmh / gearTop(gear)) * redlineRpm);
+      rpm = rpm + (creepRpm - rpm) * Math.min(1, safeDt * 9);
+      rpm = Math.max(IDLE_RPM, Math.min(redlineRpm - 80, rpm));
+    }
   }
 
-  return { rpm, speedKmh, gear, flameTrigger };
+  return { rpm, speedKmh, gear, flameTrigger, shiftCutTimer, revLimiterActive, reverseHoldTimer };
 }
 
 /**
@@ -579,13 +809,27 @@ export class V10EngineAudio {
   private roadSource: AudioBufferSourceNode | null = null;
   private roadFilter: BiquadFilterNode | null = null;
   private roadGain: GainNode | null = null;
+  private tireFlexFilter: BiquadFilterNode | null = null;
+  private tireFlexGain: GainNode | null = null;
   private scrubFilter: BiquadFilterNode | null = null;
   private scrubGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private gravelFilter: BiquadFilterNode | null = null;
+  private gravelGain: GainNode | null = null;
+  private scrapeFilter: BiquadFilterNode | null = null;
+  private scrapeGain: GainNode | null = null;
   private tunnelDelay: DelayNode | null = null;
   private tunnelWetGain: GainNode | null = null;
   private tunnelFeedbackGain: GainNode | null = null;
+  private lastShiftSoundTime = 0;
+  private lastRevMatchTime = 0;
+  private lastBumpSoundTime = 0;
   private isStarted = false;
-  private volume = 0.72;
+  private volume = 0.1;
+  private mixEngine = 1.0;
+  private mixExhaust = 1.0;
+  private mixEffects = 1.0;
   private lastPopTime = 0;
   private layout: EngineLayout = 'v10';
   private activeCarId = 'e60-m5';
@@ -620,6 +864,77 @@ export class V10EngineAudio {
   private hasTurboBov = false;
   private lastBovTime = 0;
   private lastHornTime = 0;
+  // Pooled reusable one-shot FX filter buses -> avoids per-trigger BiquadFilterNode allocation & graph churn!
+  private masterLimiter: DynamicsCompressorNode | null = null;
+  private fxHornFilter: BiquadFilterNode | null = null;
+  private fxSnapFilter: BiquadFilterNode | null = null;
+  private fxCrashFilter: BiquadFilterNode | null = null;
+  private fxBlipFilter: BiquadFilterNode | null = null;
+  private fxBovFilter: BiquadFilterNode | null = null;
+
+  /** Safely disconnects temporary one-shot AudioNode chains as soon as playback ends. */
+  private bindOneShotCleanup(
+    source: AudioScheduledSourceNode,
+    ...extraNodes: (AudioNode | null | undefined)[]
+  ): void {
+    source.onended = () => {
+      source.onended = null;
+      try {
+        source.disconnect();
+      } catch {
+        // already disconnected
+      }
+      for (let i = 0; i < extraNodes.length; i++) {
+        try {
+          extraNodes[i]?.disconnect();
+        } catch {
+          // already disconnected
+        }
+      }
+    };
+  }
+
+  private ensurePooledFxNodes(ctx: AudioContext): void {
+    if (!this.masterGain) return;
+    if (!this.fxHornFilter) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 1850;
+      f.connect(this.masterGain);
+      this.fxHornFilter = f;
+    }
+    if (!this.fxSnapFilter) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'highpass';
+      f.frequency.value = 2200;
+      f.connect(this.masterGain);
+      this.fxSnapFilter = f;
+    }
+    if (!this.fxCrashFilter) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 1100;
+      f.Q.value = 1.1;
+      f.connect(this.masterGain);
+      this.fxCrashFilter = f;
+    }
+    if (!this.fxBlipFilter) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 1200;
+      f.Q.value = 1.5;
+      f.connect(this.masterGain);
+      this.fxBlipFilter = f;
+    }
+    if (!this.fxBovFilter) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 2200;
+      f.Q.value = 4.2;
+      f.connect(this.masterGain);
+      this.fxBovFilter = f;
+    }
+  }
 
   /** Toggle valved VAREX exhaust (open = straight-pipe rasp, higher volume, loud shotgun pops) */
   public setVarexOpen(open: boolean, playActuatorClick = false): void {
@@ -635,6 +950,22 @@ export class V10EngineAudio {
     this.hasTurboBov = hasTurboBov;
   }
 
+  /** Real-time 3-channel audio mixer (Motor / Egzoz / Efekt) in [0..1] */
+  public setAudioMix(mix: { engine?: number; exhaust?: number; effects?: number }): void {
+    if (typeof mix.engine === 'number' && Number.isFinite(mix.engine)) {
+      this.mixEngine = Math.max(0, Math.min(1, mix.engine));
+    }
+    if (typeof mix.exhaust === 'number' && Number.isFinite(mix.exhaust)) {
+      this.mixExhaust = Math.max(0, Math.min(1, mix.exhaust));
+    }
+    if (typeof mix.effects === 'number' && Number.isFinite(mix.effects)) {
+      this.mixEffects = Math.max(0, Math.min(1, mix.effects));
+    }
+    if (this.ctx && this.customGain) {
+      this.customGain.gain.setTargetAtTime(0.85 * this.mixEngine, this.ctx.currentTime, 0.05);
+    }
+  }
+
   private playVarexValveClick(opening: boolean): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
@@ -647,6 +978,7 @@ export class V10EngineAudio {
     gain.gain.setValueAtTime(0.08, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
     osc.connect(gain).connect(this.masterGain);
+    this.bindOneShotCleanup(osc, gain);
     osc.start(now);
     osc.stop(now + 0.11);
   }
@@ -659,15 +991,22 @@ export class V10EngineAudio {
     if (now - this.lastBovTime < 0.32) return;
     this.lastBovTime = now;
 
+    this.ensurePooledFxNodes(ctx);
+    const bovFilter = this.fxBovFilter ?? this.masterGain;
     const pulseTimes = [0, 0.072, 0.148, 0.228];
     const stageBoost = this.tuningStage === 'stage3' ? 1.35 : this.tuningStage === 'stage2' ? 1.15 : 0.95;
-    const amp = Math.min(0.32, 0.16 * intensity * stageBoost);
+    const amp = Math.min(0.32, 0.16 * intensity * stageBoost) * this.mixExhaust;
+    if (amp < 0.002) return;
+
+    if (this.fxBovFilter) {
+      this.fxBovFilter.frequency.setValueAtTime(2400, now);
+      this.fxBovFilter.frequency.exponentialRampToValueAtTime(1620, now + 0.3);
+    }
 
     for (let i = 0; i < pulseTimes.length; i++) {
       const t0 = now + pulseTimes[i];
       const decay = 1 - i * 0.2;
       const osc = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
       const gain = ctx.createGain();
 
       osc.type = 'sawtooth';
@@ -675,15 +1014,12 @@ export class V10EngineAudio {
       osc.frequency.setValueAtTime(startHz, t0);
       osc.frequency.exponentialRampToValueAtTime(startHz * 0.56, t0 + 0.06);
 
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(2400 - i * 260, t0);
-      filter.Q.value = 4.2;
-
       gain.gain.setValueAtTime(0.001, t0);
       gain.gain.linearRampToValueAtTime(amp * decay, t0 + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.068);
 
-      osc.connect(filter).connect(gain).connect(this.masterGain);
+      osc.connect(gain).connect(bovFilter);
+      this.bindOneShotCleanup(osc, gain);
       osc.start(t0);
       osc.stop(t0 + 0.072);
     }
@@ -707,6 +1043,7 @@ export class V10EngineAudio {
       gain.gain.setValueAtTime(vol, now + offset);
       gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.18);
       osc.connect(gain).connect(this.masterGain);
+      this.bindOneShotCleanup(osc, gain);
       osc.start(now + offset);
       osc.stop(now + offset + 0.2);
     }
@@ -717,17 +1054,16 @@ export class V10EngineAudio {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
+    this.ensurePooledFxNodes(ctx);
 
-    // 1. Crisp camera shutter snap using cached noise buffer
+    // 1. Crisp camera shutter snap using cached noise buffer & pooled highpass filter
     const snap = ctx.createBufferSource();
     snap.buffer = this.ensureNoiseBuffer(ctx);
-    const snapFilter = ctx.createBiquadFilter();
-    snapFilter.type = 'highpass';
-    snapFilter.frequency.setValueAtTime(2200, now);
     const snapGain = ctx.createGain();
     snapGain.gain.setValueAtTime(0.24, now);
     snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
-    snap.connect(snapFilter).connect(snapGain).connect(this.masterGain);
+    snap.connect(snapGain).connect(this.fxSnapFilter ?? this.masterGain);
+    this.bindOneShotCleanup(snap, snapGain);
     snap.start(now);
     snap.stop(now + 0.05);
 
@@ -743,6 +1079,7 @@ export class V10EngineAudio {
       gain.gain.setValueAtTime(0.11, now + offset);
       gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.09);
       osc.connect(gain).connect(this.masterGain);
+      this.bindOneShotCleanup(osc, gain);
       osc.start(now + offset);
       osc.stop(now + offset + 0.1);
     }
@@ -755,6 +1092,7 @@ export class V10EngineAudio {
     const now = ctx.currentTime;
     if (now - this.lastHornTime < 0.24) return;
     this.lastHornTime = now;
+    this.ensurePooledFxNodes(ctx);
 
     const toneMap: Record<BrandId, [number, number]> = {
       tofas: [440, 554],
@@ -772,11 +1110,7 @@ export class V10EngineAudio {
     };
     const [f1, f2] = toneMap[brand] ?? [410, 515];
     const dur = brand === 'tofas' ? 0.22 : 0.28;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 1850;
-    filter.connect(this.masterGain);
+    const filter = this.fxHornFilter ?? this.masterGain;
 
     for (const freq of [f1, f2]) {
       const osc = ctx.createOscillator();
@@ -788,9 +1122,35 @@ export class V10EngineAudio {
       gain.gain.setValueAtTime(0.15, now + dur - 0.04);
       gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
       osc.connect(gain).connect(filter);
+      this.bindOneShotCleanup(osc, gain);
       osc.start(now);
       osc.stop(now + dur + 0.02);
     }
+  }
+
+  /**
+   * Zero-cost micro mechanical UI tick / tab transition sound (25-38ms).
+   * Reuses the existing running AudioContext ONLY — never creates a new AudioContext!
+   */
+  public playUiTick(kind: 'tab' | 'click' = 'click'): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || !this.masterGain || this.volume <= 0.005) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const dur = kind === 'tab' ? 0.036 : 0.026;
+    osc.type = 'triangle';
+    const startFreq = kind === 'tab' ? 520 : 680;
+    const endFreq = kind === 'tab' ? 240 : 320;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(kind === 'tab' ? 0.042 : 0.03, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain).connect(this.masterGain);
+    this.bindOneShotCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
   }
 
   /** Returns 0..1 instantaneous exhaust flame intensity synced to real backfire pops */
@@ -975,6 +1335,7 @@ export class V10EngineAudio {
       const barkGain = ctx.createGain();
       barkGain.gain.setValueAtTime(this.varexOpen ? 1.12 : 0.92, now);
       bark.connect(barkGain).connect(this.masterGain);
+      this.bindOneShotCleanup(bark, barkGain);
       bark.start(now);
       this.e60StartSource = bark;
     }
@@ -1029,11 +1390,26 @@ export class V10EngineAudio {
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.volume;
-      this.masterGain.connect(this.ctx.destination);
+
+      // Transparent master peak safety limiter prevents digital clipping/cızırtı when engine + backfire + crash overlap
+      if (typeof this.ctx.createDynamicsCompressor === 'function') {
+        const limiter = this.ctx.createDynamicsCompressor();
+        limiter.threshold.value = -1.5;
+        limiter.knee.value = 4;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.08;
+        this.masterGain.connect(limiter).connect(this.ctx.destination);
+        this.masterLimiter = limiter;
+      } else {
+        this.masterGain.connect(this.ctx.destination);
+      }
     }
 
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {
+        // Autoplay blocked prior to user gesture; next user click/key resumes cleanly
+      });
     }
     return this.ctx;
   }
@@ -1058,29 +1434,78 @@ export class V10EngineAudio {
 
     const roadFilter = ctx.createBiquadFilter();
     roadFilter.type = 'bandpass';
-    roadFilter.frequency.setValueAtTime(260, now);
+    roadFilter.frequency.setValueAtTime(240, now);
     roadFilter.Q.setValueAtTime(0.68, now);
 
     const roadGain = ctx.createGain();
     roadGain.gain.setValueAtTime(0.0001, now);
 
+    // Stage 1 (6°–12° slip): soft rubber flex / limit scrub whisper so driver hears grip limit!
+    const tireFlexFilter = ctx.createBiquadFilter();
+    tireFlexFilter.type = 'bandpass';
+    tireFlexFilter.frequency.setValueAtTime(520, now);
+    tireFlexFilter.Q.setValueAtTime(2.1, now);
+
+    const tireFlexGain = ctx.createGain();
+    tireFlexGain.gain.setValueAtTime(0.0001, now);
+
+    // Stage 2 (12°+ slip): resonant tire screech band driven gradually by slip angle & wheelspin
     const scrubFilter = ctx.createBiquadFilter();
     scrubFilter.type = 'bandpass';
-    scrubFilter.frequency.setValueAtTime(980, now);
-    scrubFilter.Q.setValueAtTime(5.2, now);
+    scrubFilter.frequency.setValueAtTime(1020, now);
+    scrubFilter.Q.setValueAtTime(6.2, now);
 
     const scrubGain = ctx.createGain();
     scrubGain.gain.setValueAtTime(0.0001, now);
 
+    // 120+ km/h aerodynamic cabin wind whoosh
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.setValueAtTime(480, now);
+    windFilter.Q.setValueAtTime(0.92, now);
+
+    const windGain = ctx.createGain();
+    windGain.gain.setValueAtTime(0.0001, now);
+
+    // Dirt/gravel road shoulder pebble crunch & rumble
+    const gravelFilter = ctx.createBiquadFilter();
+    gravelFilter.type = 'bandpass';
+    gravelFilter.frequency.setValueAtTime(640, now);
+    gravelFilter.Q.setValueAtTime(2.1, now);
+
+    const gravelGain = ctx.createGain();
+    gravelGain.gain.setValueAtTime(0.0001, now);
+
+    // Metallic barrier scrape harsh mid-high resonance
+    const scrapeFilter = ctx.createBiquadFilter();
+    scrapeFilter.type = 'bandpass';
+    scrapeFilter.frequency.setValueAtTime(1650, now);
+    scrapeFilter.Q.setValueAtTime(4.4, now);
+
+    const scrapeGain = ctx.createGain();
+    scrapeGain.gain.setValueAtTime(0.0001, now);
+
     roadSource.connect(roadFilter).connect(roadGain).connect(this.masterGain);
+    roadSource.connect(tireFlexFilter).connect(tireFlexGain).connect(this.masterGain);
     roadSource.connect(scrubFilter).connect(scrubGain).connect(this.masterGain);
+    roadSource.connect(windFilter).connect(windGain).connect(this.masterGain);
+    roadSource.connect(gravelFilter).connect(gravelGain).connect(this.masterGain);
+    roadSource.connect(scrapeFilter).connect(scrapeGain).connect(this.masterGain);
     roadSource.start(now);
 
     this.roadSource = roadSource;
     this.roadFilter = roadFilter;
     this.roadGain = roadGain;
+    this.tireFlexFilter = tireFlexFilter;
+    this.tireFlexGain = tireFlexGain;
     this.scrubFilter = scrubFilter;
     this.scrubGain = scrubGain;
+    this.windFilter = windFilter;
+    this.windGain = windGain;
+    this.gravelFilter = gravelFilter;
+    this.gravelGain = gravelGain;
+    this.scrapeFilter = scrapeFilter;
+    this.scrapeGain = scrapeGain;
   }
 
   private attachTunnelEcho(ctx: AudioContext, sourceNode: AudioNode, now: number): void {
@@ -1119,12 +1544,16 @@ export class V10EngineAudio {
     this.tunnelFeedbackGain.gain.setTargetAtTime(0.0001 + clamped * 0.44, now, 0.14);
   }
 
-  /** Speed-scaled motorway wind/asphalt roll + high-G cornering tire scrub & guardrail scrape */
+  /** Speed-scaled tire roll, 120+ km/h aero wind, two-stage slip-angle tire scrub/screech, gravel & barrier scrape */
   public updateRoadDynamics(
     speedKmh: number,
     lateralG: number,
     isWet: boolean,
     barrierScrape: number,
+    tireSlipRatio = 0,
+    driftIntensity = 0,
+    surfaceType: 'asphalt' | 'wet' | 'snow' | 'gravel' = isWet ? 'wet' : 'asphalt',
+    slipAngleDeg = 0,
   ): void {
     if (
       !this.ctx ||
@@ -1137,31 +1566,178 @@ export class V10EngineAudio {
       return;
     }
     const now = this.ctx.currentTime;
-    const spd = Math.max(0, speedKmh);
-    const speedNorm = Math.min(1, spd / 280);
-    const scrape = Math.max(0, Math.min(1, barrierScrape));
+    const mix = computeRoadAudioMix(
+      speedKmh,
+      lateralG,
+      isWet,
+      barrierScrape,
+      tireSlipRatio,
+      driftIntensity,
+      surfaceType,
+      slipAngleDeg,
+    );
 
-    const roadVol =
-      spd > 14
-        ? 0.0001 + Math.pow(speedNorm, 1.55) * (isWet ? 0.125 : 0.082) + scrape * 0.085
-        : 0.0001;
-    const roadHz = (isWet ? 370 : 210) + speedNorm * (isWet ? 940 : 610) + scrape * 420;
+    const fx = this.mixEffects;
+    this.roadFilter.frequency.setTargetAtTime(mix.roadRollHz, now, 0.06);
+    this.roadGain.gain.setTargetAtTime(0.0001 + mix.roadRollGain * fx, now, 0.065);
+    if (this.tireFlexFilter && this.tireFlexGain) {
+      this.tireFlexFilter.frequency.setTargetAtTime(mix.tireScrubHz, now, 0.05);
+      this.tireFlexGain.gain.setTargetAtTime(0.0001 + mix.tireScrubGain * fx, now, 0.055);
+    }
+    this.scrubFilter.frequency.setTargetAtTime(mix.tireScreechHz, now, 0.045);
+    this.scrubGain.gain.setTargetAtTime(0.0001 + mix.tireScreechGain * fx, now, 0.05);
 
-    const absG = Math.abs(lateralG);
-    const slipAmt = Math.max(0, (absG - 0.44) / 0.72) * Math.min(1, spd / 68);
-    const scrubVol =
-      slipAmt > 0.02 || scrape > 0.03
-        ? Math.min(0.115, slipAmt * (isWet ? 0.044 : 0.078) + scrape * 0.095)
-        : 0.0001;
-    const scrubHz =
-      scrape > 0.05
-        ? 510 + speedNorm * 410
-        : (isWet ? 760 : 940) + Math.min(1, slipAmt) * 340;
+    if (this.windFilter && this.windGain) {
+      this.windFilter.frequency.setTargetAtTime(mix.windHz, now, 0.08);
+      this.windGain.gain.setTargetAtTime(0.0001 + mix.windGain * fx, now, 0.08);
+    }
+    if (this.gravelFilter && this.gravelGain) {
+      this.gravelFilter.frequency.setTargetAtTime(mix.gravelHz, now, 0.05);
+      this.gravelGain.gain.setTargetAtTime(0.0001 + mix.gravelGain * fx, now, 0.05);
+    }
+    if (this.scrapeFilter && this.scrapeGain) {
+      this.scrapeFilter.frequency.setTargetAtTime(mix.scrapeHz, now, 0.035);
+      this.scrapeGain.gain.setTargetAtTime(0.0001 + mix.scrapeGain * fx, now, 0.035);
+    }
+  }
 
-    this.roadFilter.frequency.setTargetAtTime(roadHz, now, 0.06);
-    this.roadGain.gain.setTargetAtTime(roadVol, now, 0.065);
-    this.scrubFilter.frequency.setTargetAtTime(scrubHz, now, 0.05);
-    this.scrubGain.gain.setTargetAtTime(scrubVol, now, 0.055);
+  /**
+   * Authentic FH5 Downshift Rev-Match Throttle Blip + Exhaust Pop & Crackle:
+   * - Instant intake/firing-order rev-match flare matching the active engine layout
+   * - Followed tightly by 2–3 aggressive exhaust overrun pops/crackles + flame sync
+   */
+  public playDownshiftRevMatch(rpm: number, intensity = 1.0): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain || !this.isStarted) return;
+    const now = ctx.currentTime;
+    if (now - this.lastRevMatchTime < 0.14) return;
+    this.lastRevMatchTime = now;
+
+    const clampedInt = Math.max(0.5, Math.min(1.6, intensity));
+    const varexBoost = this.varexOpen ? 1.32 : 1.0;
+    const stageBoost =
+      this.tuningStage === 'stage3'
+        ? 1.45
+        : this.tuningStage === 'stage2'
+          ? 1.25
+          : this.tuningStage === 'stage1'
+            ? 1.12
+            : 1.0;
+
+    // 1. Crisp Rev-Match Throttle Blip (reuses pooled bandpass filter + auto-disconnects on end!)
+    this.ensurePooledFxNodes(ctx);
+    const baseHz = Math.max(
+      48,
+      computeEngineFiringFrequency(Math.max(1800, rpm * 0.85), this.layout, this.redlineRpm),
+    );
+    const peakHz = Math.min(920, baseHz * 1.42);
+    const blipOsc = ctx.createOscillator();
+    const blipGain = ctx.createGain();
+    blipOsc.type = 'sawtooth';
+    blipOsc.frequency.setValueAtTime(baseHz, now);
+    blipOsc.frequency.exponentialRampToValueAtTime(peakHz, now + 0.058);
+    blipOsc.frequency.exponentialRampToValueAtTime(baseHz * 1.08, now + 0.165);
+
+    if (this.fxBlipFilter) {
+      this.fxBlipFilter.frequency.setValueAtTime(Math.min(2600, peakHz * 2.8), now);
+    }
+
+    const blipAmp = Math.min(0.24, 0.13 * clampedInt * varexBoost * this.mixEngine);
+    blipGain.gain.setValueAtTime(0.0001, now);
+    blipGain.gain.linearRampToValueAtTime(Math.max(0.0002, blipAmp), now + 0.028);
+    blipGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.175);
+
+    blipOsc.connect(blipGain).connect(this.fxBlipFilter ?? this.masterGain);
+    this.bindOneShotCleanup(blipOsc, blipGain);
+    blipOsc.start(now);
+    blipOsc.stop(now + 0.185);
+
+    // If E60 real sample graph is active, momentarily snap tone filter open for authentic S85 throttle-blip bark!
+    if (this.sampleToneFilter && this.sampleBusGain) {
+      this.sampleToneFilter.frequency.setTargetAtTime(14500, now, 0.015);
+      this.sampleBusGain.gain.setTargetAtTime(
+        Math.min(1.55, 1.12 * varexBoost),
+        now,
+        0.018,
+      );
+    }
+
+    // 2. Crisp mechanical downshift clunk
+    this.playGearShift(false, false);
+
+    // 3. Staggered Exhaust Pop & Crackle burst (2–3 crisp bangs synchronized with flame intensity)
+    const crackleAgg = clampedInt * varexBoost * stageBoost;
+    this.lastFlameTimestampMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.scheduleExhaustCrackle(now + 0.055, crackleAgg * 1.15);
+    this.scheduleExhaustCrackle(now + 0.125, crackleAgg * 0.92);
+    if (this.varexOpen || this.tuningStage !== 'stock') {
+      this.scheduleExhaustCrackle(now + 0.195, crackleAgg * 0.72);
+    }
+  }
+
+  private scheduleExhaustCrackle(startTime: number, aggression: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(165 + Math.random() * 95, startTime);
+    osc.frequency.exponentialRampToValueAtTime(36, startTime + 0.068);
+
+    const peak = Math.max(0.0001, Math.min(0.4, 0.22 * aggression) * this.mixExhaust);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(peak, startTime + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0008, startTime + 0.075);
+
+    osc.connect(gain).connect(this.masterGain);
+    this.bindOneShotCleanup(osc, gain);
+    osc.start(startTime);
+    osc.stop(startTime + 0.082);
+  }
+
+  /** Mechanical transmission shift thump / DCT bark synced directly to gearbox transitions */
+  public playGearShift(isUpshift: boolean, isManual: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain || !this.isStarted) return;
+    const now = ctx.currentTime;
+    if (now - this.lastShiftSoundTime < 0.12) return;
+    this.lastShiftSoundTime = now;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isUpshift ? 132 : 168, now);
+    osc.frequency.exponentialRampToValueAtTime(isUpshift ? 44 : 62, now + 0.075);
+
+    const amp = (isManual ? 0.17 : 0.115) * (this.varexOpen ? 1.25 : 1.0);
+    gain.gain.setValueAtTime(amp, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    osc.connect(gain).connect(this.masterGain);
+    this.bindOneShotCleanup(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
+  /** Tactile non-fatal guardrail / rock-wall bounce thud proportional to lateral impact velocity */
+  public playBarrierBump(impactVelMps: number): void {
+    if (!Number.isFinite(impactVelMps) || impactVelMps <= 0) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    if (now - this.lastBumpSoundTime < 0.22) return;
+    this.lastBumpSoundTime = now;
+
+    const strength = Math.max(0.18, Math.min(1.0, (impactVelMps - 1.2) / 6.5));
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(112 + strength * 40, now);
+    thud.frequency.exponentialRampToValueAtTime(34, now + 0.16);
+    thudGain.gain.setValueAtTime(0.28 * strength, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    thud.connect(thudGain).connect(this.masterGain);
+    this.bindOneShotCleanup(thud, thudGain);
+    thud.start(now);
+    thud.stop(now + 0.19);
   }
 
   public start(): void {
@@ -1363,6 +1939,7 @@ export class V10EngineAudio {
 
   public update(rpm: number, revving: boolean): void {
     if (!this.ctx || !this.isStarted) return;
+    rpm = Number.isFinite(rpm) ? Math.max(0, rpm) : IDLE_RPM;
 
     const norm = Math.min(1, Math.max(0, (rpm - IDLE_RPM) / Math.max(1000, this.redlineRpm - IDLE_RPM)));
     const varexMult = this.varexOpen ? 1.32 : 1.0;
@@ -1554,8 +2131,8 @@ export class V10EngineAudio {
     }
 
     if (this.engineGain) {
-      const gainAmt = (0.24 + norm * 0.24 + (revving ? 0.06 : 0)) * varexMult;
-      this.engineGain.gain.setTargetAtTime(Math.min(0.72, gainAmt), now, 0.05);
+      const gainAmt = (0.24 + norm * 0.24 + (revving ? 0.06 : 0)) * varexMult * (0.25 + 0.75 * this.mixEngine);
+      this.engineGain.gain.setTargetAtTime(Math.max(0.0001, Math.min(0.72, gainAmt * (this.mixEngine > 0.01 ? 1 : 0.001))), now, 0.05);
     }
 
     // Overrun exhaust pop/crackle ONLY when lifting throttle and RPM is actively dropping!
@@ -1580,10 +2157,11 @@ export class V10EngineAudio {
     osc.frequency.setValueAtTime(155 + Math.random() * 85, now);
     osc.frequency.exponentialRampToValueAtTime(38, now + 0.07);
 
-    gain.gain.setValueAtTime(Math.min(0.38, 0.24 * aggression), now);
+    gain.gain.setValueAtTime(Math.max(0.0001, Math.min(0.38, 0.24 * aggression) * this.mixExhaust), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
 
     osc.connect(gain).connect(this.masterGain);
+    this.bindOneShotCleanup(osc, gain);
     osc.start(now);
     osc.stop(now + 0.09);
   }
@@ -1600,6 +2178,7 @@ export class V10EngineAudio {
     gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.025);
 
     osc.connect(gain).connect(this.masterGain);
+    this.bindOneShotCleanup(osc, gain);
     osc.start(now);
     osc.stop(now + 0.03);
   }
@@ -1609,6 +2188,7 @@ export class V10EngineAudio {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
+    this.ensurePooledFxNodes(ctx);
 
     // 1. Sub-bass impact punch
     const thud = ctx.createOscillator();
@@ -1619,10 +2199,11 @@ export class V10EngineAudio {
     thudGain.gain.setValueAtTime(0.7, now);
     thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
     thud.connect(thudGain).connect(this.masterGain);
+    this.bindOneShotCleanup(thud, thudGain);
     thud.start(now);
     thud.stop(now + 0.4);
 
-    // 2. Filtered metallic crunch burst (cached buffer -> zero allocation hitch on impact!)
+    // 2. Filtered metallic crunch burst (cached buffer + pooled bandpass filter -> zero graph leak!)
     if (!this.cachedCrashBuffer || this.cachedCrashBuffer.sampleRate !== ctx.sampleRate) {
       const len = Math.floor(ctx.sampleRate * 0.48);
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -1635,22 +2216,23 @@ export class V10EngineAudio {
     const noise = ctx.createBufferSource();
     noise.buffer = this.cachedCrashBuffer;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1100, now);
-    filter.frequency.exponentialRampToValueAtTime(240, now + 0.45);
-    filter.Q.value = 1.1;
+    if (this.fxCrashFilter) {
+      this.fxCrashFilter.frequency.setValueAtTime(1100, now);
+      this.fxCrashFilter.frequency.exponentialRampToValueAtTime(240, now + 0.45);
+    }
 
     const crunchGain = ctx.createGain();
     crunchGain.gain.setValueAtTime(0.65, now);
     crunchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
 
-    noise.connect(filter).connect(crunchGain).connect(this.masterGain);
+    noise.connect(crunchGain).connect(this.fxCrashFilter ?? this.masterGain);
+    this.bindOneShotCleanup(noise, crunchGain);
     noise.start(now);
     noise.stop(now + 0.49);
   }
 
   public setVolume(vol: number): void {
+    if (!Number.isFinite(vol)) return;
     this.volume = Math.max(0, Math.min(1, vol));
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.04);
@@ -1663,8 +2245,20 @@ export class V10EngineAudio {
     if (this.roadGain) {
       this.roadGain.gain.setTargetAtTime(0.0001, now, 0.05);
     }
+    if (this.tireFlexGain) {
+      this.tireFlexGain.gain.setTargetAtTime(0.0001, now, 0.05);
+    }
     if (this.scrubGain) {
       this.scrubGain.gain.setTargetAtTime(0.0001, now, 0.05);
+    }
+    if (this.windGain) {
+      this.windGain.gain.setTargetAtTime(0.0001, now, 0.05);
+    }
+    if (this.gravelGain) {
+      this.gravelGain.gain.setTargetAtTime(0.0001, now, 0.05);
+    }
+    if (this.scrapeGain) {
+      this.scrapeGain.gain.setTargetAtTime(0.0001, now, 0.05);
     }
     if (this.tunnelWetGain) {
       this.tunnelWetGain.gain.setTargetAtTime(0.0001, now, 0.05);
@@ -1676,8 +2270,16 @@ export class V10EngineAudio {
     this.roadSource = null;
     this.roadFilter = null;
     this.roadGain = null;
+    this.tireFlexFilter = null;
+    this.tireFlexGain = null;
     this.scrubFilter = null;
     this.scrubGain = null;
+    this.windFilter = null;
+    this.windGain = null;
+    this.gravelFilter = null;
+    this.gravelGain = null;
+    this.scrapeFilter = null;
+    this.scrapeGain = null;
     this.tunnelDelay = null;
     this.tunnelWetGain = null;
     this.tunnelFeedbackGain = null;
@@ -1791,11 +2393,123 @@ export class V10EngineAudio {
     this.stop();
     this.cachedNoiseBuffer = null;
     this.cachedCrashBuffer = null;
+    try {
+      this.masterLimiter?.disconnect();
+    } catch {
+      // already disconnected
+    }
+    this.masterLimiter = null;
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
     }
   }
+}
+
+export interface RoadAudioMix {
+  roadRollGain: number;
+  roadRollHz: number;
+  windGain: number;
+  windHz: number;
+  /** Stage 1 (6°–12° slip): subtle rubber flex / limit scrub whisper */
+  tireScrubGain: number;
+  tireScrubHz: number;
+  /** Stage 2 (12°+ slip): resonant high-intensity tire screech */
+  tireScreechGain: number;
+  tireScreechHz: number;
+  gravelGain: number;
+  gravelHz: number;
+  scrapeGain: number;
+  scrapeHz: number;
+}
+
+function smoothstepRange(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(edge1 - edge0, 1e-6)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Pure headless mixer translating real-time FH5 handling physics (speed, slipAngleDeg, tireSlipRatio,
+ * driftIntensity, road surfaceType, and barrierScrape) into synchronized Web Audio filter & gain targets.
+ * - 0°–6° slip: silent tires (pure mechanical grip)
+ * - 6°–12° slip: progressive soft rubber flex / scrub whisper (audible grip limit cue!)
+ * - 12°+ slip: gradual resonant tire screech rising cleanly with drift angle & wheelspin
+ */
+export function computeRoadAudioMix(
+  speedKmh: number,
+  lateralG: number,
+  isWet: boolean,
+  barrierScrape: number,
+  tireSlipRatio = 0,
+  driftIntensity = 0,
+  surfaceType: 'asphalt' | 'wet' | 'snow' | 'gravel' = isWet ? 'wet' : 'asphalt',
+  slipAngleDeg = 0,
+): RoadAudioMix {
+  const spd = Math.max(0, speedKmh);
+  const speedNorm = Math.min(1, spd / 280);
+  const scrape = Math.max(0, Math.min(1, barrierScrape));
+  const wetSurface = isWet || surfaceType === 'wet';
+
+  // 1. Tire-on-asphalt rolling bed
+  const roadRollGain =
+    spd > 10
+      ? 0.0001 + Math.pow(speedNorm, 1.5) * (wetSurface ? 0.12 : 0.075)
+      : 0.0001;
+  const roadRollHz = (wetSurface ? 360 : 210) + speedNorm * (wetSurface ? 880 : 560);
+
+  // 2. 120+ km/h aerodynamic wind whoosh
+  const windFactor = Math.max(0, Math.min(1, (spd - 120) / 180));
+  const windGain = windFactor > 0.001 ? 0.0001 + Math.pow(windFactor, 1.35) * 0.145 : 0.0001;
+  const windHz = 380 + windFactor * 980;
+
+  // 3. FH5 Two-Stage Gradual Tire Audio (6°–12° Scrub Whisper -> 12°+ Progressive Screech)
+  // Derive effective slip angle in degrees when caller omits explicit slipAngleDeg (backward compatible)
+  const gFallbackDeg = Math.max(0, (Math.abs(lateralG) - 0.58) * 18);
+  const ratioFallbackDeg = Math.max(tireSlipRatio * 26, driftIntensity * 34);
+  const effectiveSlipDeg =
+    slipAngleDeg > 0.01 ? Math.max(slipAngleDeg, driftIntensity * 28) : Math.max(ratioFallbackDeg, gFallbackDeg);
+
+  const slipSpeedGate = smoothstepRange(10, 28, spd);
+  const surfaceScreechScale =
+    surfaceType === 'gravel' ? 0.25 : surfaceType === 'snow' ? 0.35 : wetSurface ? 0.55 : 1.0;
+
+  // Stage 1: 6°–12° gentle rubber flex / scrub whisper (stays as soft underlayer during screech)
+  const scrubRamp = smoothstepRange(6.0, 12.0, effectiveSlipDeg);
+  const rawScrub = scrubRamp * slipSpeedGate * (surfaceType === 'snow' ? 0.45 : 1.0);
+  const tireScrubGain = rawScrub > 0.005 ? Math.min(0.068, 0.0001 + rawScrub * 0.062) : 0.0001;
+  const tireScrubHz = (wetSurface ? 410 : 480) + Math.min(1, effectiveSlipDeg / 24) * 210;
+
+  // Stage 2: 12°+ progressive resonant tire screech (NEVER snaps abruptly!)
+  const screechRamp = smoothstepRange(12.0, 34.0, effectiveSlipDeg);
+  const wheelspinBonus = Math.max(0, tireSlipRatio - 0.85) * 0.45;
+  const rawScreech = Math.min(1.25, screechRamp + wheelspinBonus) * slipSpeedGate * surfaceScreechScale;
+  const tireScreechGain = rawScreech > 0.008 ? Math.min(0.145, 0.0001 + rawScreech * 0.125) : 0.0001;
+  const tireScreechHz =
+    (wetSurface ? 790 : 940) + Math.min(1, Math.max(0, (effectiveSlipDeg - 10) / 26)) * 410;
+
+  // 4. Dirt / gravel shoulder pebble rumble
+  const gravelFactor = surfaceType === 'gravel' && spd > 6 ? Math.min(1, spd / 115) : 0;
+  const gravelGain = gravelFactor > 0 ? 0.0001 + Math.pow(gravelFactor, 1.1) * 0.15 : 0.0001;
+  const gravelHz = 460 + gravelFactor * 640;
+
+  // 5. Metallic guardrail / rock barrier scrape
+  const scrapeGain = scrape > 0.02 ? Math.min(0.16, 0.0001 + scrape * 0.145) : 0.0001;
+  const scrapeHz = 1280 + speedNorm * 820 + scrape * 260;
+
+  return {
+    roadRollGain,
+    roadRollHz,
+    windGain,
+    windHz,
+    tireScrubGain,
+    tireScrubHz,
+    tireScreechGain,
+    tireScreechHz,
+    gravelGain,
+    gravelHz,
+    scrapeGain,
+    scrapeHz,
+  };
 }
 
 export const v10Audio = new V10EngineAudio();

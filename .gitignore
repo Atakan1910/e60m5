@@ -1,5 +1,11 @@
-node_modules
-dist
+node_modules/
+dist/
+.env
+.env.*
+*.log
+npm-debug.log*
+.cache/
+.vite/
 .DS_Store
 *.local
 .vscode

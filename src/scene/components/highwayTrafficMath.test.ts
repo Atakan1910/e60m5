@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BLIND_CURVE_SPAWN_THRESHOLD,
   HIGHWAY_LANE_XS,
+  MIN_AHEAD_SPAWN_Z,
+  MOUNTAIN_LANE_XS,
   TRAFFIC_ARCHETYPES,
   createInitialTrafficPool,
   pickFairRespawn,
@@ -94,5 +97,45 @@ describe('Highway AI Traffic & AABB Collision System', () => {
         expect(arch.modelUrl.startsWith('./models/')).toBe(true);
       }
     }
+  });
+
+  it('slows down adaptively with brake lights behind slower lead traffic and never spawns in blind curves or near the player', () => {
+    const pool = createInitialTrafficPool('mountain');
+    expect(pool.length).toBeGreaterThanOrEqual(4);
+    for (const c of pool) {
+      expect(MOUNTAIN_LANE_XS).toContain(c.x);
+      expect(c.z).toBeGreaterThanOrEqual(50);
+    }
+
+    // Place a faster follower behind a slow lead vehicle in the same lane -> must decelerate & light brake lamps
+    pool[0].laneIndex = 1;
+    pool[0].targetLaneIndex = 1;
+    pool[0].x = MOUNTAIN_LANE_XS[1];
+    pool[0].z = 80;
+    pool[0].cruiseSpeedKmh = 45;
+    pool[0].speedKmh = 45;
+
+    pool[1].laneIndex = 1;
+    pool[1].targetLaneIndex = 1;
+    pool[1].x = MOUNTAIN_LANE_XS[1];
+    pool[1].z = 60;
+    pool[1].cruiseSpeedKmh = 80;
+    pool[1].speedKmh = 80;
+
+    let sawBraking = false;
+    for (let i = 0; i < 20; i++) {
+      stepHighwayTraffic(pool, 2.15, 60, 4.85, 0.05, () => 0.5, undefined, { mode: 'mountain' });
+      if (pool[1].braking) sawBraking = true;
+    }
+    expect(pool[1].speedKmh).toBeLessThan(65);
+    expect(sawBraking).toBe(true);
+
+    // Blind curve between z=100..155m -> pickFairRespawn MUST skip blind curve and spawn cleanly ahead!
+    const respawn = pickFairRespawn(pool[2], pool, true, 0, () => 0.1, {
+      mode: 'mountain',
+      sampleCurvature: (relS) => (relS >= 100 && relS <= 155 ? BLIND_CURVE_SPAWN_THRESHOLD + 0.006 : 0.001),
+    });
+    expect(respawn.z).toBeGreaterThanOrEqual(MIN_AHEAD_SPAWN_Z);
+    expect(respawn.z).toBeGreaterThan(155);
   });
 });

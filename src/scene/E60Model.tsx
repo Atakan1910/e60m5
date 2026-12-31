@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getPaintById, getWheelById } from '../config/e60Config';
-import { useConfiguratorStore } from '../store/useConfiguratorStore';
+import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
 import { stepEngineRpm, v10Audio } from '../audio/v10EngineAudio';
 import { WheelAssembly } from './components/WheelAssembly';
 import { V10EngineBay } from './components/V10EngineBay';
@@ -48,7 +48,6 @@ export function E60Model() {
   const rrDoorRef = useRef<THREE.Group>(null);
 
   const rpmRef = useRef(0);
-  const rpmSyncTimer = useRef(0);
   const signalClockRef = useRef(0);
   const lastSignalPhaseRef = useRef(false);
 
@@ -113,9 +112,8 @@ export function E60Model() {
     paintMaterial.color.set(paint.hex);
     paintMaterial.metalness = paint.metalness;
     paintMaterial.roughness = paint.roughness;
-    paintMaterial.clearcoat = paint.clearcoat;
+    paintMaterial.clearcoat = Math.max(0.01, paint.clearcoat);
     paintMaterial.clearcoatRoughness = paint.clearcoatRoughness;
-    paintMaterial.needsUpdate = true;
   }, [paint, paintMaterial]);
 
   useEffect(() => {
@@ -200,17 +198,9 @@ export function E60Model() {
     // 2. Engine RPM physics, audio synthesis & subtle chassis vibration
     const nextRpm = stepEngineRpm(rpmRef.current, engineRunning, revving, dt);
     rpmRef.current = nextRpm;
+    liveDriveMotion.rpmLive = nextRpm;
     if (engineRunning) {
       v10Audio.update(nextRpm, revving);
-    }
-
-    rpmSyncTimer.current += dt;
-    if (rpmSyncTimer.current >= 0.05) {
-      rpmSyncTimer.current = 0;
-      const storeRpm = useConfiguratorStore.getState().rpm;
-      if (Math.abs(storeRpm - nextRpm) > 12) {
-        useConfiguratorStore.getState().setRpm(nextRpm);
-      }
     }
 
     if (chassisRef.current) {

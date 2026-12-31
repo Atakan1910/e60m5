@@ -1,30 +1,32 @@
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useGLTF } from '@react-three/drei';
 import {
   Activity,
   Armchair,
-  ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
-  Bell,
-  Building2,
   Camera,
-  ChevronDown,
+  Car,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
+  CloudFog,
   CloudRain,
+  Compass,
   Disc,
   DoorOpen,
   Download,
+  Eye,
   Flame,
+  Lightbulb,
   LogOut,
-  MapPin,
+  Map as MapIcon,
+  Menu,
   Moon,
+  Play,
   Power,
-  Route,
   RotateCw,
-  SlidersHorizontal,
+  Settings,
+  Shield,
   Snowflake,
   Sparkles,
   Sun,
@@ -32,8 +34,9 @@ import {
   Trophy,
   Upload,
   Volume2,
-  Warehouse,
+  VolumeX,
   Wind,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
@@ -42,35 +45,50 @@ import {
   getCarBrand,
   getCarById,
   getCarPaintById,
-  type BmwCarId,
+  type BmwCarSpec,
 } from '../config/bmwFleet';
 import { getCarDrivetrain } from '../config/carDrivetrains';
 import {
+  GEAR_RATIO_OPTIONS,
   PAINT_FINISH_OPTIONS,
+  SPOILER_OPTIONS,
+  SUSPENSION_STIFFNESS_OPTIONS,
   TUNING_STAGES,
+  TURBO_INTAKE_OPTIONS,
+  WHEEL_SIZE_OPTIONS,
   WINDOW_TINT_OPTIONS,
   computeTunedPerformance,
 } from '../config/tuningConfig';
 import {
   ANGEL_EYE_PRESETS,
-  CAMERA_PRESETS,
   SEAT_PRESETS,
   SUSPENSION_PRESETS,
   WHEEL_OPTIONS,
   getSeatPreset,
+  type CameraViewId,
 } from '../config/e60Config';
 import {
+  DRIVE_CAMERA_ORDER,
   areAnyDoorsOpen,
+  getDriveCameraLabel,
+  isRoadDrivingMode,
   liveDriveMotion,
   useConfiguratorStore,
+  type ActiveMenuTab,
+  type ActiveTuningSubTab,
   type DrivingMode,
+  type TimeOfDay,
   type VenueId,
+  type VfxDensity,
   type WeatherMode,
 } from '../store/useConfiguratorStore';
 import {
-  ANGEL_EYES_EFFECTS,
-  getAngelEyesEffectLabel,
-} from '../scene/angelEyesEffects';
+  GAME_MODE_META,
+  formatDeltaSeconds,
+  formatStageTime,
+  type GameMode,
+} from '../scene/components/gameModeMath';
+import { ANGEL_EYES_EFFECTS, getAngelEyesEffectLabel } from '../scene/angelEyesEffects';
 import { v10Audio } from '../audio/v10EngineAudio';
 import { requestGlbPreload } from '../scene/carResourceCache';
 import { BrandGaugeCluster } from './BrandGaugeCluster';
@@ -82,289 +100,283 @@ import {
   getShowroomBrandKey,
   type ShowroomBrandKey,
 } from './BrandEmblems';
-import { ShowroomTelemetryCard } from './ShowroomTelemetryCard';
+import { computeVehicleTelemetryRatings } from './ShowroomTelemetryCard';
+import { WatermarkIcon, type WatermarkIconName } from './MenuIcons';
+import { VenuePreviewSvg } from './VenuePreviewSvg';
+import { TelemetryHud } from './TelemetryHud';
+import { DragyHud } from './DragyHud';
+import { PhysicsDebugHud } from './PhysicsDebugHud';
+import { PerfMonitorHud } from './PerfMonitorHud';
+import '../styles/ui-v2.css';
 
-/** Isolated 20-Hz telemetry badge so StudioOverlay (1,500+ lines) NEVER re-renders on RPM/speed ticks! */
-const LiveDriveStatusPill = memo(function LiveDriveStatusPill() {
-  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
-  const speedKmh = useConfiguratorStore((s) => s.speedKmh);
-  const gear = useConfiguratorStore((s) => s.gear);
-  if (drivingMode === 'static') return null;
-  return (
-    <span className="status-mini-pill live-drive">
-      {drivingMode === 'dyno' ? 'DYNO' : 'OTOYOL'} · {speedKmh} KM/H · {gear > 0 ? `V${gear}` : 'N'}
-    </span>
-  );
-});
+type DrawerId = Exclude<ActiveMenuTab, 'none'>;
+type ModifyMajor = 'motor' | 'exterior' | 'inspect';
+type MotorSubTab = 'stage' | 'turbo' | 'exhaust' | 'suspension' | 'transmission';
+type ExteriorSubTab = 'paint' | 'wheels' | 'spoiler' | 'optics' | 'tint';
+type MapTab = 'venue' | 'atmosphere' | 'rules';
+type SettingsTab = 'driving' | 'graphics_audio' | 'controls';
 
-/** Isolated 10-Hz Highway Curve Signpost & Lateral G-Force Readout (zero store re-render churn!) */
-const HighwayCurveHud = memo(function HighwayCurveHud() {
-  const [cue, setCue] = useState<{
-    dir: -1 | 0 | 1;
-    severity: 0 | 1 | 2 | 3;
-    chicane: boolean;
-    gText: string;
-    gSigned: number;
-    scrape: boolean;
-  }>({
-    dir: 0,
-    severity: 0,
-    chicane: false,
-    gText: '0.0G',
-    gSigned: 0,
-    scrape: false,
+function resolveTuningCameraSub(
+  major: ModifyMajor,
+  motorSub: MotorSubTab,
+  exteriorSub: ExteriorSubTab,
+): ActiveTuningSubTab {
+  if (major === 'inspect') return 'inspect';
+  if (major === 'motor') {
+    if (motorSub === 'exhaust') return 'exhaust';
+    if (motorSub === 'suspension') return 'wheels';
+    return 'motor';
+  }
+  if (exteriorSub === 'wheels') return 'wheels';
+  if (exteriorSub === 'spoiler') return 'spoiler';
+  if (exteriorSub === 'optics') return 'optics';
+  return 'paint';
+}
+
+const TR_INT = new Intl.NumberFormat('tr-TR');
+const SHOWROOM_CAM_CYCLE: readonly CameraViewId[] = ['hero', 'front', 'side', 'rear', 'engine'];
+const SEG_12 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
+const SEG_10 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+
+/** Pre-computed static metadata for all 54 garage cards — zero per-render recalculation! */
+interface GarageCardMeta {
+  classLabel: string;
+  piRating: number;
+  driveLayout: string;
+  floorGlow: string;
+  primaryPaint: string;
+  litSegs: number;
+}
+
+const GARAGE_CARD_META = new Map<string, GarageCardMeta>();
+for (const car of BMW_FLEET) {
+  const dt = getCarDrivetrain(car.id);
+  const stockPerf = computeTunedPerformance(car, dt, 'stock');
+  const rating = computeVehicleTelemetryRatings(car, dt, stockPerf, 'stock');
+  const country = getBrandCountryTheme(getShowroomBrandKey(car));
+  GARAGE_CARD_META.set(car.id, {
+    classLabel: rating.classLabel,
+    piRating: rating.piRating,
+    driveLayout: dt.driveLayout,
+    floorGlow: country.floorGlow,
+    primaryPaint: car.paints[0]?.hex ?? '#38bdf8',
+    litSegs: Math.max(2, Math.min(10, Math.round((rating.piRating - 320) / 68))),
   });
+}
 
-  useEffect(() => {
-    const poll = () => {
-      const dir = liveDriveMotion.upcomingCurveDir;
-      const severity = liveDriveMotion.upcomingCurveSeverity;
-      const chicane = liveDriveMotion.upcomingCurveChicane;
-      const rawG = liveDriveMotion.lateralG;
-      const absG = Math.abs(rawG);
-      const gText = `${absG.toFixed(1)}G`;
-      const gSigned = Math.round(rawG * 10) / 10;
-      const scrape = liveDriveMotion.barrierScrape > 0.14;
-      setCue((prev) =>
-        prev.dir === dir &&
-        prev.severity === severity &&
-        prev.chicane === chicane &&
-        prev.gText === gText &&
-        prev.gSigned === gSigned &&
-        prev.scrape === scrape
-          ? prev
-          : { dir, severity, chicane, gText, gSigned, scrape },
-      );
-    };
-    poll();
-    const id = window.setInterval(poll, 100);
-    return () => window.clearInterval(id);
-  }, []);
+/** GPU-composited sliding tab underline indicator (transform: translate3d + scaleX, zero width/left animation) */
+function useSlidingIndicator(containerRef: React.RefObject<HTMLDivElement | null>, activeKey: string) {
+  const indicatorRef = useRef<HTMLSpanElement>(null);
 
-  const label = cue.scrape
-    ? 'BARİYER TEMASI'
-    : cue.chicane
-      ? 'S-VİRAJ'
-      : cue.dir > 0
-        ? cue.severity >= 3
-          ? 'KESKİN SOL'
-          : 'SOL VİRAJ'
-        : cue.dir < 0
-          ? cue.severity >= 3
-            ? 'KESKİN SAĞ'
-            : 'SAĞ VİRAJ'
-          : 'DÜZ OTOYOL';
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const indicator = indicatorRef.current;
+    if (!container || !indicator) return;
+    const activeEl = container.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!activeEl) {
+      indicator.style.opacity = '0';
+      return;
+    }
+    const pad = 10;
+    const x = activeEl.offsetLeft + pad;
+    const w = Math.max(12, activeEl.offsetWidth - pad * 2);
+    indicator.style.opacity = '1';
+    indicator.style.transform = `translate3d(${x}px, 0, 0) scaleX(${w})`;
+  }, [containerRef, activeKey]);
 
-  const arrow = cue.scrape
-    ? '!'
-    : cue.chicane
-      ? '⇄'
-      : cue.dir > 0
-        ? '↶'
-        : cue.dir < 0
-          ? '↷'
-          : '↑';
+  return indicatorRef;
+}
 
-  const sevClass = cue.scrape
-    ? 'scrape'
-    : cue.severity >= 3
-      ? 'sev-3'
-      : cue.severity === 2
-        ? 'sev-2'
-        : cue.severity === 1
-          ? 'sev-1'
-          : 'sev-0';
+const MOTOR_SUBTABS: readonly {
+  id: MotorSubTab;
+  label: string;
+  camera: CameraViewId;
+  wm: WatermarkIconName;
+}[] = [
+  { id: 'stage', label: 'Stage 1–3', camera: 'engine', wm: 'ecu' },
+  { id: 'turbo', label: 'Turbo / Emme', camera: 'engine', wm: 'turbo' },
+  { id: 'exhaust', label: 'Egzoz & VAREX', camera: 'rear', wm: 'exhaust' },
+  { id: 'suspension', label: 'Fren & Süspansiyon', camera: 'wheel', wm: 'suspension' },
+  { id: 'transmission', label: 'Şanzıman', camera: 'hero', wm: 'gearbox' },
+];
 
-  const gPct = Math.min(100, (Math.abs(cue.gSigned) / 1.35) * 100);
+const EXTERIOR_SUBTABS: readonly {
+  id: ExteriorSubTab;
+  label: string;
+  camera: CameraViewId;
+  wm: WatermarkIconName;
+}[] = [
+  { id: 'paint', label: 'Boya', camera: 'hero', wm: 'paint' },
+  { id: 'wheels', label: 'Jant & Çap', camera: 'wheel', wm: 'wheel' },
+  { id: 'spoiler', label: 'Spoiler', camera: 'spoiler', wm: 'spoiler' },
+  { id: 'optics', label: 'Far & Optik', camera: 'front', wm: 'headlight' },
+  { id: 'tint', label: 'Cam Filmi', camera: 'side', wm: 'tint' },
+];
 
+const VENUE_CARDS: readonly {
+  id: VenueId;
+  label: string;
+  sub: string;
+  isDrive: boolean;
+}[] = [
+  { id: 'mountain', label: 'Dağ Patikası', sub: '6.4 KM • ZİRVE', isDrive: true },
+  { id: 'highway', label: 'Autobahn', sub: 'VMAX • OTOYOL', isDrive: true },
+  { id: 'topspeed', label: 'Hız Pisti', sub: '0–400M • DRAGY', isDrive: true },
+  { id: 'dyno', label: '4WD Dyno', sub: 'GÜÇ • TELEMETRİ', isDrive: true },
+  { id: 'parking', label: 'Otopark', sub: 'YERALTI GARAJ', isDrive: false },
+  { id: 'borusan', label: 'Showroom', sub: 'GALERİ', isDrive: false },
+  { id: 'studio', label: 'Stüdyo', sub: 'FOTOĞRAF', isDrive: false },
+];
+
+type DrivableMapId = 'mountain' | 'highway' | 'topspeed' | 'dyno';
+
+const DRIVE_MAP_OPTIONS: readonly {
+  id: DrivableMapId;
+  label: string;
+  tag: string;
+  desc: string;
+  accent: 'cyan' | 'amber';
+}[] = [
+  {
+    id: 'mountain',
+    label: 'Dağ Patikası',
+    tag: '6.4 KM',
+    desc: 'Virajlı tırmanma etabı • 3 sektör & zirve',
+    accent: 'cyan',
+  },
+  {
+    id: 'highway',
+    label: 'Autobahn',
+    tag: 'VMAX',
+    desc: 'Gece otoyolu • Canlı trafik, makas & EDS',
+    accent: 'amber',
+  },
+  {
+    id: 'topspeed',
+    label: 'Hız Pisti',
+    tag: '0–400M',
+    desc: 'Düz hızlanma pisti • 0–100 / 100–200 Dragy',
+    accent: 'cyan',
+  },
+  {
+    id: 'dyno',
+    label: '4WD Dyno',
+    tag: 'DYNO',
+    desc: 'Dinamometre test odası • Güç, tork & RPM',
+    accent: 'amber',
+  },
+];
+
+const CONTROL_SHORTCUTS: readonly { key: string; label: string }[] = [
+  { key: 'W / S', label: 'Gaz / Fren' },
+  { key: 'A / D', label: 'Direksiyon' },
+  { key: 'Space', label: 'El Freni / Drift' },
+  { key: 'C', label: 'Kamera Değiştir' },
+  { key: 'G', label: 'Otomatik / Manuel' },
+  { key: 'E / Q', label: 'Manuel Vites +/-' },
+  { key: 'X', label: 'ABS / TCS Aç-Kapa' },
+  { key: 'L', label: 'Farlar Aç-Kapa' },
+  { key: 'R', label: 'Yola Sıfırla' },
+  { key: 'T', label: 'Telemetri Paneli' },
+  { key: 'V', label: 'VAREX Egzoz' },
+  { key: 'P', label: 'Fotoğraf Modu' },
+  { key: 'F / H', label: 'Selektör / Korna' },
+  { key: 'B / U', label: 'Geri Bak / 180° Dön' },
+  { key: 'F3', label: 'Fizik Debug HUD' },
+  { key: 'ESC', label: 'Duraklat / Kapat' },
+];
+
+function getCarCategoryTag(car: BmwCarSpec, pi: number): string {
+  if (pi >= 950) return 'HYPER';
+  if (car.seriesGroup === 'super_hyper' || pi >= 880) return 'SUPER';
+  if (car.seriesGroup === 'porsche_911' || pi >= 760) return 'GT SPORT';
+  if (car.seriesGroup === 'jdm') return 'JDM';
+  if (car.seriesGroup === 'tr_icons') return 'STREET';
+  return 'SPORT';
+}
+
+function GearboxSvg({ size = 16 }: { size?: number }) {
   return (
-    <div className={`highway-curve-pill ${sevClass}`} aria-label="Yaklaşan viraj ve yanal G-kuvveti">
-      <span className="highway-curve-arrow" aria-hidden="true">
-        {arrow}
-      </span>
-      <span className="highway-curve-label">{label}</span>
-      <span className="highway-curve-bars" aria-hidden="true">
-        {[1, 2, 3].map((lvl) => (
-          <i key={lvl} className={cue.severity >= lvl ? 'lit' : ''} />
-        ))}
-      </span>
-      <span className="highway-g-sep" aria-hidden="true" />
-      <span className="highway-g-readout">
-        <span className="highway-g-val">{cue.gText}</span>
-        <span className="highway-g-meter" aria-hidden="true">
-          <span
-            className="highway-g-fill"
-            style={{
-              width: `${Math.round(gPct * 0.5)}%`,
-              left: cue.gSigned >= 0 ? '50%' : `${50 - Math.round(gPct * 0.5)}%`,
-            }}
-          />
-        </span>
-      </span>
-    </div>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="6" y1="5" x2="6" y2="19" />
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="18" y1="5" x2="18" y2="13" />
+      <line x1="6" y1="12" x2="18" y2="12" />
+    </svg>
   );
-});
+}
 
-/** Isolated Highway MAKAS Combo Score, Record & Floating Near-Miss Toast */
-const MakasHudOverlay = memo(function MakasHudOverlay() {
-  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
-  const crashed = useConfiguratorStore((s) => s.crashed);
-  const photoMode = useConfiguratorStore((s) => s.photoMode);
-  const makasScore = useConfiguratorStore((s) => s.makasScore);
-  const makasCombo = useConfiguratorStore((s) => s.makasCombo);
-  const bestMakasScore = useConfiguratorStore((s) => s.bestMakasScore);
-  const makasToast = useConfiguratorStore((s) => s.makasToast);
-  const radarTicketCount = useConfiguratorStore((s) => s.radarTicketCount);
-  const totalFineTl = useConfiguratorStore((s) => s.totalFineTl);
-  const [visibleToastId, setVisibleToastId] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (!makasToast) return;
-    setVisibleToastId(makasToast.id);
-    const timer = window.setTimeout(() => {
-      setVisibleToastId((cur) => (cur === makasToast.id ? null : cur));
-    }, 1750);
-    return () => window.clearTimeout(timer);
-  }, [makasToast]);
-
-  if (drivingMode !== 'highway' || crashed || photoMode) return null;
-
+function HeadlightSvg({ size = 16 }: { size?: number }) {
   return (
-    <div className="makas-hud-dock" aria-live="polite">
-      <div className="makas-score-bar">
-        <div className="makas-stat">
-          <span className="makas-stat-label">MAKAS SKOR</span>
-          <span className="makas-stat-val">{TR_INT_FMT.format(makasScore)}</span>
-        </div>
-        {makasCombo > 0 && (
-          <span className="makas-combo-pill">x{makasCombo} KOMBO</span>
-        )}
-        <div className="makas-stat">
-          <span className="makas-stat-label">
-            <Trophy size={10} style={{ marginRight: 3, verticalAlign: 'middle' }} />
-            REKOR
-          </span>
-          <span className="makas-stat-val record">{TR_INT_FMT.format(bestMakasScore)}</span>
-        </div>
-        {radarTicketCount > 0 && (
-          <div className="makas-stat radar-fine-stat" title="Toplam EDS Radar Cezası">
-            <span className="makas-stat-label">RADAR CEZA ({radarTicketCount})</span>
-            <span className="makas-stat-val fine">{TR_INT_FMT.format(totalFineTl)} TL</span>
-          </div>
-        )}
-      </div>
-
-      <HighwayCurveHud />
-
-      {makasToast && visibleToastId === makasToast.id && (
-        <div key={makasToast.id} className="makas-toast">
-          <span className="makas-toast-title">MAKAS x{makasToast.combo}!</span>
-          <span className="makas-toast-pts">+{makasToast.points}</span>
-          <span className="makas-toast-sub">{makasToast.label}</span>
-        </div>
-      )}
-    </div>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M13 6c3.8 0 7 2.7 7 6s-3.2 6-7 6c-1.1 0-2-.9-2-2V8c0-1.1.9-2 2-2Z" />
+      <line x1="3" y1="8" x2="8" y2="9" />
+      <line x1="3" y1="12" x2="8" y2="12" />
+      <line x1="3" y1="16" x2="8" y2="15" />
+    </svg>
   );
-});
+}
 
-/** Isolated EDS Roadside Speed Radar Ticket ("Ceza Makbuzu") + Strobe Flash Overlay */
-const RadarTicketOverlay = memo(function RadarTicketOverlay() {
-  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
-  const photoMode = useConfiguratorStore((s) => s.photoMode);
-  const activeRadarTicket = useConfiguratorStore((s) => s.activeRadarTicket);
-  const radarFlashNonce = useConfiguratorStore((s) => s.radarFlashNonce);
-  const dismissRadarTicket = useConfiguratorStore((s) => s.dismissRadarTicket);
-  const [flashVisible, setFlashVisible] = useState(false);
-
-  useEffect(() => {
-    if (radarFlashNonce === 0) return;
-    setFlashVisible(true);
-    const t = window.setTimeout(() => setFlashVisible(false), 320);
-    return () => window.clearTimeout(t);
-  }, [radarFlashNonce]);
-
-  useEffect(() => {
-    if (!activeRadarTicket) return;
-    const t = window.setTimeout(() => dismissRadarTicket(), 5000);
-    return () => window.clearTimeout(t);
-  }, [activeRadarTicket, dismissRadarTicket]);
-
-  if (drivingMode !== 'highway' || photoMode) return null;
-
+function PillToggle({
+  label,
+  checked,
+  onToggle,
+}: {
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
   return (
-    <>
-      {flashVisible && <div key={radarFlashNonce} className="radar-camera-flash" aria-hidden="true" />}
-      {activeRadarTicket && (
-        <aside
-          key={activeRadarTicket.id}
-          className="radar-ticket-card"
-          role="status"
-          aria-live="assertive"
-          aria-label="EDS Radar Hız Cezası Makbuzu"
-        >
-          <div className="radar-ticket-head">
-            <span className="radar-ticket-badge">EDS RADAR CEZASI</span>
-            <span className="radar-ticket-code">{activeRadarTicket.ticketCode}</span>
-            <button
-              type="button"
-              className="radar-ticket-close"
-              onClick={dismissRadarTicket}
-              aria-label="Ceza makbuzunu kapat"
-            >
-              <X size={13} />
-            </button>
-          </div>
-          <div className="radar-ticket-meta">
-            <strong>{activeRadarTicket.carName}</strong>
-            <span>TEM OTOYOLU · {activeRadarTicket.kmMark}</span>
-          </div>
-          <div className="radar-ticket-speed-row">
-            <div className="radar-speed-box measured">
-              <span className="radar-speed-lbl">ÖLÇÜLEN</span>
-              <span className="radar-speed-num">{activeRadarTicket.speedKmh} KM/H</span>
-            </div>
-            <div className="radar-speed-box limit">
-              <span className="radar-speed-lbl">LİMİT</span>
-              <span className="radar-speed-num">{activeRadarTicket.limitKmh}</span>
-            </div>
-            <div className="radar-speed-box excess">
-              <span className="radar-speed-lbl">AŞIM</span>
-              <span className="radar-speed-num">+{activeRadarTicket.excessKmh}</span>
-            </div>
-          </div>
-          <div className="radar-ticket-footer">
-            <span className="radar-ticket-tier">{activeRadarTicket.tierLabel}</span>
-            <span className="radar-ticket-fine">
-              {TR_INT_FMT.format(activeRadarTicket.fineTl)} TL
-            </span>
-          </div>
-          <div className="radar-ticket-timer" aria-hidden="true" />
-        </aside>
-      )}
-    </>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      className={`pill-toggle-row ${checked ? 'on' : ''}`}
+      onClick={onToggle}
+    >
+      <span>{label}</span>
+      <span className="pill-switch" aria-hidden="true" />
+    </button>
   );
-});
+}
 
-const TR_INT_FMT = new Intl.NumberFormat('tr-TR');
-
-/** Isolated 20-Hz RPM readout & progress bar inside the engine audio card */
+/* ==================== ISOLATED ENGINE RPM & PEDAL TEST LEAVES ==================== */
 const EngineRpmBar = memo(function EngineRpmBar({ redlineRpm }: { redlineRpm: number }) {
-  const rpm = useConfiguratorStore((s) => s.rpm);
-  const rpmPercent = Math.min(100, (rpm / Math.max(redlineRpm, 1)) * 100);
+  const textRef = useRef<HTMLElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    let lastRpm = -1;
+    const invMax = 1 / Math.max(redlineRpm, 1);
+    const tick = () => {
+      const qRpm = Math.round(Math.max(0, liveDriveMotion.rpmLive));
+      if (qRpm !== lastRpm) {
+        lastRpm = qRpm;
+        if (textRef.current) textRef.current.textContent = `${TR_INT.format(qRpm)} RPM`;
+        if (fillRef.current) {
+          fillRef.current.style.transform = `scaleX(${Math.min(1, qRpm * invMax).toFixed(4)})`;
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [redlineRpm]);
+
   return (
-    <>
-      <div className="rpm-readout">
-        <span className="rpm-value">{TR_INT_FMT.format(rpm)} RPM</span>
-        <span className="rpm-max">MAX {TR_INT_FMT.format(redlineRpm)}</span>
+    <div className="ui-rpm-mini">
+      <div className="ui-rpm-mini-head">
+        <strong ref={textRef}>0 RPM</strong>
+        <span>MAX {TR_INT.format(redlineRpm)}</span>
       </div>
-      <div className="rpm-bar-track" aria-hidden="true">
-        <div className="rpm-bar-fill" style={{ width: `${rpmPercent}%` }} />
+      <div className="ui-rpm-track" aria-hidden="true">
+        <div ref={fillRef} className="ui-rpm-fill" />
       </div>
-    </>
+    </div>
   );
 });
 
-/** Isolated engine Start / Gas / Brake buttons so pressing W or S never re-renders the entire panel! */
 const EnginePedalControls = memo(function EnginePedalControls({
   engineCode,
   onEngineToggle,
@@ -379,136 +391,19 @@ const EnginePedalControls = memo(function EnginePedalControls({
   const setBraking = useConfiguratorStore((s) => s.setBraking);
 
   return (
-    <>
-      <div className="engine-btn-row">
-        <button
-          type="button"
-          className={`btn-start ${engineRunning ? 'running' : ''}`}
-          onClick={onEngineToggle}
-        >
-          <Power size={15} />
-          <span>{engineRunning ? 'Stop' : `Start ${engineCode}`}</span>
-        </button>
-        <button
-          type="button"
-          className={`btn-rev ${revving ? 'revving' : ''}`}
-          disabled={!engineRunning}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-            setRevving(true);
-          }}
-          onPointerUp={(e) => {
-            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-            setRevving(false);
-          }}
-          onLostPointerCapture={() => setRevving(false)}
-          onPointerCancel={() => setRevving(false)}
-          title="Basılı tut veya W / Space tuşuna bas"
-        >
-          <Flame size={15} />
-          <span>Gaz Ver</span>
-        </button>
-      </div>
-
+    <div className="ui-btn-grid-3">
       <button
         type="button"
-        className={`btn-brake ${braking ? 'braking' : ''}`}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-          setBraking(true);
-        }}
-        onPointerUp={(e) => {
-          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            e.currentTarget.releasePointerCapture(e.pointerId);
-          }
-          setBraking(false);
-        }}
-        onLostPointerCapture={() => setBraking(false)}
-        onPointerCancel={() => setBraking(false)}
-        title="Basılı tut veya S / Aşağı Ok tuşuna bas (tüm araçlarda fren & stop lambaları)"
+        className={`ui-chip ${engineRunning ? 'active' : ''}`}
+        onClick={onEngineToggle}
       >
-        <Disc size={15} />
-        <span>Fren (S)</span>
-      </button>
-    </>
-  );
-});
-
-/** Isolated Highway & Dyno floating controls dock so rapid A/D/W/S inputs never re-render StudioOverlay! */
-const HighwayDriveDock = memo(function HighwayDriveDock({
-  onSelektor,
-  onHorn,
-}: {
-  onSelektor: () => void;
-  onHorn: () => void;
-}) {
-  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
-  const crashed = useConfiguratorStore((s) => s.crashed);
-  const engineRunning = useConfiguratorStore((s) => s.engineRunning);
-  const revving = useConfiguratorStore((s) => s.revving);
-  const braking = useConfiguratorStore((s) => s.braking);
-  const steerDir = useConfiguratorStore((s) => s.steerDir);
-  const setRevving = useConfiguratorStore((s) => s.setRevving);
-  const setBraking = useConfiguratorStore((s) => s.setBraking);
-  const setSteerDir = useConfiguratorStore((s) => s.setSteerDir);
-
-  if (drivingMode === 'static' || crashed) return null;
-
-  return (
-    <div
-      className="drive-controls-dock"
-      role="group"
-      aria-label="Sürüş kontrolleri: direksiyon, fren ve gaz"
-    >
-      {drivingMode === 'highway' && (
-        <button
-          type="button"
-          className={`drive-ctrl-btn ${steerDir === 1 ? 'active' : ''}`}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-            setSteerDir(1);
-          }}
-          onPointerUp={(e) => {
-            if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-            setSteerDir(0);
-          }}
-          onLostPointerCapture={() => setSteerDir(0)}
-          onPointerCancel={() => setSteerDir(0)}
-          title="Sola Dön (A veya Sol Ok)"
-        >
-          <ArrowLeft size={15} />
-          <span>Sol</span>
-          <kbd>A</kbd>
-        </button>
-      )}
-      <button
-        type="button"
-        className={`drive-ctrl-btn drive-brake-btn ${braking ? 'active' : ''}`}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-          setBraking(true);
-        }}
-        onPointerUp={(e) => {
-          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-            e.currentTarget.releasePointerCapture(e.pointerId);
-          }
-          setBraking(false);
-        }}
-        onLostPointerCapture={() => setBraking(false)}
-        onPointerCancel={() => setBraking(false)}
-        title="Fren (S veya Aşağı Ok)"
-      >
-        <Disc size={15} />
-        <span>Fren</span>
-        <kbd>S</kbd>
+        <WatermarkIcon name="ecu" size={28} />
+        <Power size={13} />
+        <span>{engineRunning ? 'Stop' : `Start ${engineCode}`}</span>
       </button>
       <button
         type="button"
-        className={`drive-ctrl-btn drive-gas-btn ${revving && !braking ? 'active' : ''}`}
+        className={`ui-chip ${revving ? 'active' : ''}`}
         disabled={!engineRunning}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -522,416 +417,1213 @@ const HighwayDriveDock = memo(function HighwayDriveDock({
         }}
         onLostPointerCapture={() => setRevving(false)}
         onPointerCancel={() => setRevving(false)}
-        title="Gaz Ver (W, Yukarı Ok veya Space)"
       >
-        <Flame size={15} />
-        <span>Gaz</span>
-        <kbd>W</kbd>
+        <WatermarkIcon name="exhaust" size={28} />
+        <Flame size={13} />
+        <span>Gaz Ver</span>
       </button>
-      {drivingMode === 'highway' && (
-        <>
-          <button
-            type="button"
-            className="drive-ctrl-btn drive-selektor-btn"
-            onClick={onSelektor}
-            title="Selektör Çak (F) — Öndeki araca yol verdir!"
-          >
-            <Sparkles size={14} />
-            <span>Selektör</span>
-            <kbd>F</kbd>
-          </button>
-          <button
-            type="button"
-            className="drive-ctrl-btn"
-            onClick={onHorn}
-            title="Korna Çal (H)"
-          >
-            <Bell size={14} />
-            <kbd>H</kbd>
-          </button>
-          <button
-            type="button"
-            className={`drive-ctrl-btn ${steerDir === -1 ? 'active' : ''}`}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture?.(e.pointerId);
-              setSteerDir(-1);
-            }}
-            onPointerUp={(e) => {
-              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
-              }
-              setSteerDir(0);
-            }}
-            onLostPointerCapture={() => setSteerDir(0)}
-            onPointerCancel={() => setSteerDir(0)}
-            title="Sağa Dön (D veya Sağ Ok)"
-          >
-            <span>Sağ</span>
-            <kbd>D</kbd>
-            <ArrowRight size={15} />
-          </button>
-        </>
-      )}
+      <button
+        type="button"
+        className={`ui-chip ${braking ? 'active' : ''}`}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setBraking(true);
+        }}
+        onPointerUp={(e) => {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+          setBraking(false);
+        }}
+        onLostPointerCapture={() => setBraking(false)}
+        onPointerCancel={() => setBraking(false)}
+      >
+        <WatermarkIcon name="brake" size={28} />
+        <Disc size={13} />
+        <span>Fren</span>
+      </button>
     </div>
   );
 });
 
-const VENUE_OPTIONS: { id: VenueId; label: string }[] = [
-  { id: 'borusan', label: 'Borusan' },
-  { id: 'parking', label: 'Otopark' },
-  { id: 'highway', label: 'Otoyol' },
-  { id: 'dyno', label: 'Dyno' },
-  { id: 'studio', label: 'Stüdyo' },
-];
+/* ==================== 1. TOP-LEFT VEHICLE TELEMETRY HEADER ==================== */
+const ShowroomHeader = memo(function ShowroomHeader() {
+  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
+  const tuningStage = useConfiguratorStore((s) => s.tuningStage);
+  const turboIntake = useConfiguratorStore((s) => s.turboIntake);
+  const gearRatioPreset = useConfiguratorStore((s) => s.gearRatioPreset);
 
-type ShowroomTabId = 'garage' | 'modify' | 'parts' | 'seats' | 'venue' | 'camera' | 'settings';
-type ModifySubTabId = 'motor' | 'exterior';
-
-interface GarageDockSectionProps {
-  activeCarId: BmwCarId;
-  activeCarFullName: string;
-  brandTab: ShowroomBrandKey;
-  onSelectBrand: (brand: ShowroomBrandKey) => void;
-  onSelectCar: (id: BmwCarId) => void;
-  onPreloadUrl: (url: string | undefined) => void;
-}
-
-/** Memoized Garage brand strip + car carousel so paint/engine/door/light state changes never re-reconcile 26+ SVGs! */
-const GarageDockSection = memo(function GarageDockSection({
-  activeCarId,
-  activeCarFullName,
-  brandTab,
-  onSelectBrand,
-  onSelectCar,
-  onPreloadUrl,
-}: GarageDockSectionProps) {
-  const carouselRef = useRef<HTMLDivElement>(null);
-  const activeBrandGroup = useMemo(
-    () => SHOWROOM_BRAND_GROUPS.find((g) => g.id === brandTab) ?? SHOWROOM_BRAND_GROUPS[0],
-    [brandTab],
+  const car = getCarById(activeCarId);
+  const brandKey = getShowroomBrandKey(car);
+  const drivetrain = getCarDrivetrain(car.id);
+  const tuned = useMemo(
+    () =>
+      computeTunedPerformance(car, drivetrain, tuningStage, {
+        turboIntake,
+        gearRatioPreset,
+      }),
+    [car, drivetrain, tuningStage, turboIntake, gearRatioPreset],
   );
+  const ratings = useMemo(
+    () => computeVehicleTelemetryRatings(car, drivetrain, tuned, tuningStage),
+    [car, drivetrain, tuned, tuningStage],
+  );
+  const category = getCarCategoryTag(car, ratings.piRating);
+  const tierClass =
+    ratings.classLabel === 'X' ? 'tier-x' : ratings.classLabel === 'S2' ? 'tier-s2' : '';
 
-  // Smoothly center the currently selected car card inside the horizontal garage carousel
-  useEffect(() => {
-    const raf = window.requestAnimationFrame(() => {
-      const activeEl = carouselRef.current?.querySelector<HTMLElement>('.carousel-car-card.active');
-      activeEl?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [activeCarId, brandTab]);
-
-  // Proactively pre-fetch immediate ±1 neighboring cars in the visible brand after user settles (never blocks active clicks!)
-  useEffect(() => {
-    const cars = activeBrandGroup.cars;
-    if (cars.length === 0) return;
-    const activeIdx = Math.max(
-      0,
-      cars.findIndex((c) => c.id === activeCarId),
-    );
-    const neighborOffsets = [1, -1];
-    const urls: string[] = [];
-    for (const off of neighborOffsets) {
-      const idx = activeIdx + off;
-      if (idx >= 0 && idx < cars.length) {
-        const u = cars[idx].modelCandidates[0]?.url;
-        if (u) urls.push(u);
-      }
-    }
-    if (urls.length === 0) return;
-
-    let cancelled = false;
-    let idx = 0;
-    let timerId = 0;
-    let idleId = 0;
-
-    const scheduleIdle =
-      typeof window !== 'undefined' && 'requestIdleCallback' in window
-        ? (cb: () => void) =>
-            (
-              window as Window & {
-                requestIdleCallback: (fn: () => void, opts?: { timeout: number }) => number;
-              }
-            ).requestIdleCallback(cb, { timeout: 3000 })
-        : (cb: () => void) => window.setTimeout(cb, 300);
-
-    const cancelIdle =
-      typeof window !== 'undefined' && 'cancelIdleCallback' in window
-        ? (id: number) =>
-            (window as Window & { cancelIdleCallback: (handle: number) => void }).cancelIdleCallback(
-              id,
-            )
-        : (id: number) => window.clearTimeout(id);
-
-    const pump = () => {
-      if (cancelled || idx >= urls.length) return;
-      const nextUrl = urls[idx++];
-      idleId = scheduleIdle(() => {
-        if (cancelled) return;
-        onPreloadUrl(nextUrl);
-        if (idx < urls.length) {
-          timerId = window.setTimeout(pump, 900);
-        }
-      });
-    };
-
-    timerId = window.setTimeout(pump, 2200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timerId);
-      cancelIdle(idleId);
-    };
-  }, [activeBrandGroup, activeCarId, onPreloadUrl]);
-
-  const scrollCarousel = (dir: -1 | 1) => {
-    carouselRef.current?.scrollBy({ left: dir * 380, behavior: 'smooth' });
-  };
+  const segRows = [
+    { label: 'HIZ', stock: ratings.radarStock[0], tuned: ratings.radarTuned[0] },
+    { label: 'HIZLANMA', stock: ratings.radarStock[1], tuned: ratings.radarTuned[1] },
+    { label: 'TUTUŞ', stock: ratings.radarStock[2], tuned: ratings.radarTuned[2] },
+    { label: 'FREN', stock: ratings.radarStock[3], tuned: ratings.radarTuned[3] },
+  ];
 
   return (
-    <div key="dock-garage" className="dock-tab-pane dock-garage-pane">
-      <div className="dock-section-heading">
-        <span>MARKALAR / BRANDS</span>
-        <span className="dock-heading-meta">
-          {BMW_FLEET.length} MODEL · AKTİF: {activeCarFullName}
-        </span>
+    <header className="sr-telemetry-header" aria-label="Araç telemetri başlığı">
+      <div className="sr-header-logo">
+        <BrandEmblemSvg brand={brandKey} size={30} />
       </div>
-
-      <div className="brand-logo-strip" role="tablist" aria-label="Marka seçimi">
-        {SHOWROOM_BRAND_GROUPS.map((group) => {
-          const active = brandTab === group.id;
-          const [c1, c2, c3] = group.country.stripes;
-          return (
-            <button
-              key={group.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`brand-tile-btn ${active ? 'active' : ''}`}
-              onPointerEnter={() => onPreloadUrl(group.cars[0]?.modelCandidates[0]?.url)}
-              onClick={() => onSelectBrand(group.id)}
-              title={`${group.label} · ${group.country.countryLabel}`}
-            >
-              <span className="brand-tile-logo">
-                <BrandEmblemSvg brand={group.id} size={26} />
-              </span>
-              <span className="brand-tile-name">{group.label}</span>
-              <span className="brand-tile-count">{group.cars.length}</span>
-              <span className="brand-tile-country-bar" aria-hidden="true">
-                <i style={{ background: c1 }} />
-                <i style={{ background: c2 }} />
-                <i style={{ background: c3 }} />
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="dock-section-heading" style={{ marginTop: 8 }}>
-        <span className="dock-brand-country-heading">
-          <span>
-            {activeBrandGroup.label} MODELLERİ / {activeBrandGroup.division}
+      <div className="sr-header-content">
+        <div className="pi-badge-pair">
+          <span className={`pi-badge-cat ${tierClass}`}>{category}</span>
+          <span className="pi-badge-score">
+            {ratings.classLabel} {ratings.piRating}
           </span>
-          <span className="country-flag-pill">
-            <span className="m-tri-stripes country-mini-stripes" aria-hidden="true">
-              <i style={{ background: activeBrandGroup.country.stripes[0] }} />
-              <i style={{ background: activeBrandGroup.country.stripes[1] }} />
-              <i style={{ background: activeBrandGroup.country.stripes[2] }} />
-            </span>
-            <span>{activeBrandGroup.country.countryLabel}</span>
-          </span>
-        </span>
-        <span className="dock-heading-meta">{activeBrandGroup.cars.length} ARAÇ</span>
-      </div>
+        </div>
 
-      <div className="car-carousel-wrap">
-        <button
-          type="button"
-          className="carousel-arrow-btn"
-          onClick={() => scrollCarousel(-1)}
-          aria-label="Sola kaydır"
-        >
-          <ChevronLeft size={18} />
-        </button>
-        <div
-          ref={carouselRef}
-          className="car-carousel-track"
-          role="listbox"
-          aria-label={`${activeBrandGroup.label} araç modelleri`}
-        >
-          {activeBrandGroup.cars.map((car) => {
-            const selected = car.id === activeCarId;
-            const primaryPaint = car.paints[0]?.hex ?? '#2563eb';
-            const carCountry = getBrandCountryTheme(getShowroomBrandKey(car));
-            const cardThemeVars = {
-              '--country-border': carCountry.border,
-              '--country-glow': carCountry.glow,
-              '--country-bg': carCountry.cardBg,
-              '--country-ribbon': carCountry.ribbonBg,
-              '--country-tag': carCountry.tagColor,
-            } as CSSProperties;
+        <h1 className="sr-car-title">{car.fullName}</h1>
+        <div className="sr-car-summary">
+          {tuned.horsepower} HP • {tuned.torqueNm} Nm • {drivetrain.driveLayout}
+        </div>
+
+        <div className="sr-seg-bars" aria-label="Performans barları">
+          {segRows.map((row) => {
+            const stockLit = Math.round(row.stock * 12);
+            const tunedLit = Math.round(row.tuned * 12);
             return (
-              <button
-                key={car.id}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                data-country={carCountry.countryCode}
-                className={`carousel-car-card ${selected ? 'active' : ''}`}
-                style={cardThemeVars}
-                onPointerEnter={() => onPreloadUrl(car.modelCandidates[0]?.url)}
-                onFocus={() => onPreloadUrl(car.modelCandidates[0]?.url)}
-                onClick={() => onSelectCar(car.id)}
-                title={`${car.year} ${car.fullName} — ${carCountry.countryLabel} · ${car.engineLabel} (${car.horsepower} HP)`}
-              >
-                {selected && <span className="carousel-m-glow" aria-hidden="true" />}
-                <div className="carousel-card-top">
-                  <span className="carousel-hp-tag">{car.horsepower} HP</span>
-                  <span className="carousel-code-tag">{car.chassisCode}</span>
+              <div key={row.label} className="sr-seg-row">
+                <span className="sr-seg-label">{row.label}</span>
+                <div className="sr-seg-track" aria-hidden="true">
+                  {SEG_12.map((idx) => {
+                    const isGain = idx >= stockLit && idx < tunedLit;
+                    const isLit = idx < stockLit;
+                    return (
+                      <span
+                        key={idx}
+                        className={`sr-seg-cell ${isGain ? 'gain' : isLit ? 'lit' : ''}`}
+                      />
+                    );
+                  })}
                 </div>
-                <div className="carousel-svg-wrap">
-                  <CarSilhouetteSvg
-                    car={car}
-                    paintHex={primaryPaint}
-                    active={selected}
-                    floorGlow={carCountry.floorGlow}
-                  />
-                </div>
-                <div className="carousel-card-foot">
-                  {selected && <span className="carousel-selected-tag">[SEÇİLEN]</span>}
-                  <span className="carousel-car-name">
-                    {car.shortLabel} ({car.year})
-                  </span>
-                </div>
-              </button>
+              </div>
             );
           })}
         </div>
+      </div>
+    </header>
+  );
+});
+
+/* ==================== 2. TOP-RIGHT QUICK TOOLS & START CTA ==================== */
+const ShowroomTopActions = memo(function ShowroomTopActions({
+  onStartDrive,
+}: {
+  onStartDrive: () => void;
+}) {
+  const volume = useConfiguratorStore((s) => s.volume);
+  const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
+  const doors = useConfiguratorStore((s) => s.doors);
+  const cameraView = useConfiguratorStore((s) => s.cameraView);
+  const setVolume = useConfiguratorStore((s) => s.setVolume);
+  const toggleHeadlights = useConfiguratorStore((s) => s.toggleHeadlights);
+  const toggleAllDoors = useConfiguratorStore((s) => s.toggleAllDoors);
+  const setCameraView = useConfiguratorStore((s) => s.setCameraView);
+  const togglePhotoMode = useConfiguratorStore((s) => s.togglePhotoMode);
+  const lastVolRef = useRef(0.1);
+
+  const isMuted = volume <= 0.001;
+  const anyDoorOpen = areAnyDoorsOpen(doors);
+
+  const handleToggleMute = () => {
+    if (isMuted) {
+      const next = lastVolRef.current > 0.05 ? lastVolRef.current : 0.1;
+      setVolume(next);
+      v10Audio.setVolume(next);
+    } else {
+      lastVolRef.current = volume;
+      setVolume(0);
+      v10Audio.setVolume(0);
+    }
+  };
+
+  const handleCycleCam = () => {
+    const idx = SHOWROOM_CAM_CYCLE.indexOf(cameraView);
+    const next = SHOWROOM_CAM_CYCLE[(idx + 1) % SHOWROOM_CAM_CYCLE.length];
+    setCameraView(next);
+  };
+
+  return (
+    <div className="sr-top-actions">
+      <div className="sr-quick-capsule" role="toolbar" aria-label="Showroom hızlı araçlar">
         <button
           type="button"
-          className="carousel-arrow-btn"
-          onClick={() => scrollCarousel(1)}
-          aria-label="Sağa kaydır"
+          className={`sr-quick-btn ${headlightsOn ? 'active' : ''}`}
+          onClick={toggleHeadlights}
+          aria-label="Farları aç/kapa"
+          title="Farlar (L)"
         >
-          <ChevronRight size={18} />
+          <Lightbulb size={16} />
+        </button>
+        <button
+          type="button"
+          className={`sr-quick-btn ${anyDoorOpen ? 'active' : ''}`}
+          onClick={toggleAllDoors}
+          aria-label="Kapıları aç/kapa"
+          title="Kapılar"
+        >
+          <DoorOpen size={16} />
+        </button>
+        <button
+          type="button"
+          className="sr-quick-btn"
+          onClick={handleCycleCam}
+          aria-label="Kamera açısını değiştir"
+          title="Kamera Açısı"
+        >
+          <Camera size={16} />
+        </button>
+        <button
+          type="button"
+          className="sr-quick-btn"
+          onClick={togglePhotoMode}
+          aria-label="Fotoğraf Modu"
+          title="Fotoğraf Modu (P)"
+        >
+          <Sparkles size={16} />
+        </button>
+        <button
+          type="button"
+          className={`sr-quick-btn ${isMuted ? 'muted' : ''}`}
+          onClick={handleToggleMute}
+          aria-label={isMuted ? 'Sesi aç' : 'Sesi kapat'}
+          title={isMuted ? 'Sesi aç' : 'Sesi kapat'}
+        >
+          {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
         </button>
       </div>
+
+      <button type="button" className="sr-start-btn" onClick={onStartDrive}>
+        <span className="sr-start-btn-inner">
+          <Play size={16} fill="currentColor" />
+          <span>SÜRÜŞE BAŞLA</span>
+        </span>
+      </button>
     </div>
   );
 });
 
-const SHOWROOM_TABS: Array<{ id: ShowroomTabId; label: string; headerTitle: string; breadcrumb: string }> = [
-  { id: 'garage', label: 'GARAJ', headerTitle: 'ARAÇ SEÇİMİ', breadcrumb: 'GARAJ > ARAÇ SHOWROOM > MARKA & MODELLER' },
-  { id: 'modify', label: 'MODİFİYE', headerTitle: 'MODİFİYE (CUSTOMIZE)', breadcrumb: 'GARAJ > ARAÇ SHOWROOM > MODİFİYE' },
-  { id: 'parts', label: 'AÇILIR PARÇALAR', headerTitle: 'KAPUT, KAPILAR & BAGAJ', breadcrumb: 'GARAJ > GÖVDE > AÇILIR PARÇALAR' },
-  { id: 'seats', label: 'KOLTUKLAR', headerTitle: 'İÇ KABİN & KOLTUKLAR', breadcrumb: 'GARAJ > İÇ MEKAN > KOLTUĞA OTUR' },
-  { id: 'venue', label: 'MEKAN & SÜRÜŞ', headerTitle: 'MEKAN & OTOYOL', breadcrumb: 'GARAJ > SAHNE > SÜRÜŞ & HAVA' },
-  { id: 'camera', label: 'KAMERA', headerTitle: 'KAMERA AÇILARI', breadcrumb: 'GARAJ > GÖRÜNÜM > KAMERA & TUR' },
-  { id: 'settings', label: 'AYARLAR', headerTitle: 'SİSTEM & MEDYA', breadcrumb: 'GARAJ > STÜDYO > GRAFİK & DOSYA' },
-];
+/* ==================== DRAWER 1: GARAJ (PI BADGE + SILHOUETTE + SEGMENTED BAR) ==================== */
+const GarageCarCard = memo(function GarageCarCard({
+  car,
+  active,
+  staggerIdx,
+  onSelect,
+  onPreload,
+}: {
+  car: BmwCarSpec;
+  active: boolean;
+  staggerIdx: number;
+  onSelect: (id: BmwCarSpec['id']) => void;
+  onPreload: (url: string | undefined) => void;
+}) {
+  const meta = GARAGE_CARD_META.get(car.id)!;
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={active}
+      className={`gr-car-card sr-stagger-card ${active ? 'active' : ''}`}
+      style={{ '--stagger-i': staggerIdx } as CSSProperties}
+      onPointerEnter={() => onPreload(car.modelCandidates[0]?.url)}
+      onClick={() => {
+        v10Audio.playUiTick('click');
+        onSelect(car.id);
+      }}
+    >
+      <div className="gr-card-head">
+        <span className="gr-pi-mini">
+          {meta.classLabel} {meta.piRating}
+        </span>
+        <span className="gr-drive-badge">{meta.driveLayout}</span>
+      </div>
 
-export function StudioOverlay() {
-  const [showroomTab, setShowroomTab] = useState<ShowroomTabId>('garage');
-  const [modifySubTab, setModifySubTab] = useState<ModifySubTabId>('motor');
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+      <div className="gr-card-silhouette" aria-hidden="true">
+        <CarSilhouetteSvg
+          car={car}
+          paintHex={meta.primaryPaint}
+          active={active}
+          floorGlow={meta.floorGlow}
+        />
+      </div>
 
+      <div className="gr-car-name-row">
+        <span className="gr-car-name">{car.shortLabel}</span>
+        <span className="gr-car-hp">{car.horsepower} HP</span>
+      </div>
+
+      <div className="gr-mini-seg" aria-hidden="true">
+        {SEG_10.map((i) => (
+          <i key={i} className={i < meta.litSegs ? 'lit' : ''} />
+        ))}
+      </div>
+    </button>
+  );
+});
+
+const GarageDrawerContent = memo(function GarageDrawerContent({
+  brandFilter,
+}: {
+  brandFilter: 'all' | ShowroomBrandKey;
+}) {
+  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
+  const selectCar = useConfiguratorStore((s) => s.selectCar);
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  const cars = useMemo(() => {
+    if (brandFilter === 'all') return BMW_FLEET;
+    return SHOWROOM_BRAND_GROUPS.find((g) => g.id === brandFilter)?.cars ?? BMW_FLEET;
+  }, [brandFilter]);
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      const el = rowRef.current?.querySelector<HTMLElement>('.gr-car-card.active');
+      el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeCarId, brandFilter]);
+
+  const preload = useCallback((url: string | undefined) => {
+    if (url) requestGlbPreload(url, (u) => useGLTF.preload(u));
+  }, []);
+
+  const handleSelect = useCallback(
+    (id: BmwCarSpec['id']) => {
+      startTransition(() => {
+        selectCar(id);
+      });
+    },
+    [selectCar],
+  );
+
+  return (
+    <div ref={rowRef} className="gr-car-row" role="listbox" aria-label="Araç kartları">
+      {cars.map((car, idx) => (
+        <GarageCarCard
+          key={car.id}
+          car={car}
+          active={car.id === activeCarId}
+          staggerIdx={Math.min(idx, 8)}
+          onSelect={handleSelect}
+          onPreload={preload}
+        />
+      ))}
+    </div>
+  );
+});
+
+/* ==================== DRAWER 2: MODİFİYE (MOTOR | DIŞ GÖRÜNÜM | İNCELEME) ==================== */
+const ModifyDrawerContent = memo(function ModifyDrawerContent({
+  major,
+  motorSub,
+  exteriorSub,
+  onEngineToggle,
+}: {
+  major: ModifyMajor;
+  motorSub: MotorSubTab;
+  exteriorSub: ExteriorSubTab;
+  onEngineToggle: () => void;
+}) {
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const paintId = useConfiguratorStore((s) => s.paintId);
   const paintFinish = useConfiguratorStore((s) => s.paintFinish);
   const customPaintHex = useConfiguratorStore((s) => s.customPaintHex);
-  const windowTint = useConfiguratorStore((s) => s.windowTint);
   const wheelId = useConfiguratorStore((s) => s.wheelId);
+  const wheelSizeInch = useConfiguratorStore((s) => s.wheelSizeInch);
+  const windowTint = useConfiguratorStore((s) => s.windowTint);
+  const spoiler = useConfiguratorStore((s) => s.spoiler);
   const tuningStage = useConfiguratorStore((s) => s.tuningStage);
+  const turboIntake = useConfiguratorStore((s) => s.turboIntake);
+  const suspensionStiffness = useConfiguratorStore((s) => s.suspensionStiffness);
+  const gearRatioPreset = useConfiguratorStore((s) => s.gearRatioPreset);
   const varexOpen = useConfiguratorStore((s) => s.varexOpen);
-  const photoMode = useConfiguratorStore((s) => s.photoMode);
-  const nightMode = useConfiguratorStore((s) => s.nightMode);
-  const qualityMode = useConfiguratorStore((s) => s.qualityMode);
   const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
-  const angelEyesOn = useConfiguratorStore((s) => s.angelEyesOn);
-  const angelEyesColor = useConfiguratorStore((s) => s.angelEyesColor);
-  const angelEyesEffect = useConfiguratorStore((s) => s.angelEyesEffect);
-  const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
-  const signalMode = useConfiguratorStore((s) => s.signalMode);
-  const venueId = useConfiguratorStore((s) => s.venueId);
-  const weatherMode = useConfiguratorStore((s) => s.weatherMode);
-  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
-  const crashed = useConfiguratorStore((s) => s.crashed);
-  const crashInfo = useConfiguratorStore((s) => s.crashInfo);
-  const bestMakasScore = useConfiguratorStore((s) => s.bestMakasScore);
-  const showGaugeCluster = useConfiguratorStore((s) => s.showGaugeCluster);
+  const transmissionMode = useConfiguratorStore((s) => s.transmissionMode);
+  const absEnabled = useConfiguratorStore((s) => s.absEnabled);
   const hoodOpen = useConfiguratorStore((s) => s.hoodOpen);
   const trunkOpen = useConfiguratorStore((s) => s.trunkOpen);
   const doors = useConfiguratorStore((s) => s.doors);
-  const cameraView = useConfiguratorStore((s) => s.cameraView);
   const seatedSeat = useConfiguratorStore((s) => s.seatedSeat);
-  const showroomTour = useConfiguratorStore((s) => s.showroomTour);
-  const engineRunning = useConfiguratorStore((s) => s.engineRunning);
-  const volume = useConfiguratorStore((s) => s.volume);
-  const customAudioName = useConfiguratorStore((s) => s.customAudioName);
-  const glbName = useConfiguratorStore((s) => s.glbName);
-  const glbReport = useConfiguratorStore((s) => s.glbReport);
-  const glbError = useConfiguratorStore((s) => s.glbError);
+  const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
+  const angelEyesOn = useConfiguratorStore((s) => s.angelEyesOn);
+  const angelEyesColor = useConfiguratorStore((s) => s.angelEyesColor);
+  const angelEyesEffect = useConfiguratorStore((s) => s.angelEyesEffect);
+  const signalMode = useConfiguratorStore((s) => s.signalMode);
 
-  const selectCar = useConfiguratorStore((s) => s.selectCar);
   const setPaintId = useConfiguratorStore((s) => s.setPaintId);
   const setPaintFinish = useConfiguratorStore((s) => s.setPaintFinish);
   const setCustomPaintHex = useConfiguratorStore((s) => s.setCustomPaintHex);
-  const setWindowTint = useConfiguratorStore((s) => s.setWindowTint);
   const setWheelId = useConfiguratorStore((s) => s.setWheelId);
+  const setWheelSizeInch = useConfiguratorStore((s) => s.setWheelSizeInch);
+  const setWindowTint = useConfiguratorStore((s) => s.setWindowTint);
+  const setSpoiler = useConfiguratorStore((s) => s.setSpoiler);
   const setTuningStage = useConfiguratorStore((s) => s.setTuningStage);
+  const setTurboIntake = useConfiguratorStore((s) => s.setTurboIntake);
+  const setSuspensionStiffness = useConfiguratorStore((s) => s.setSuspensionStiffness);
+  const setGearRatioPreset = useConfiguratorStore((s) => s.setGearRatioPreset);
   const toggleVarex = useConfiguratorStore((s) => s.toggleVarex);
-  const triggerSelektorFlash = useConfiguratorStore((s) => s.triggerSelektorFlash);
-  const togglePhotoMode = useConfiguratorStore((s) => s.togglePhotoMode);
-  const setPhotoMode = useConfiguratorStore((s) => s.setPhotoMode);
-  const toggleNightMode = useConfiguratorStore((s) => s.toggleNightMode);
-  const setQualityMode = useConfiguratorStore((s) => s.setQualityMode);
   const setRideHeightMm = useConfiguratorStore((s) => s.setRideHeightMm);
-  const setAngelEyesOn = useConfiguratorStore((s) => s.setAngelEyesOn);
-  const setAngelEyesColor = useConfiguratorStore((s) => s.setAngelEyesColor);
-  const setAngelEyesEffect = useConfiguratorStore((s) => s.setAngelEyesEffect);
-  const toggleHeadlights = useConfiguratorStore((s) => s.toggleHeadlights);
-  const setSignalMode = useConfiguratorStore((s) => s.setSignalMode);
-  const setVenueId = useConfiguratorStore((s) => s.setVenueId);
-  const setWeatherMode = useConfiguratorStore((s) => s.setWeatherMode);
-  const setDrivingMode = useConfiguratorStore((s) => s.setDrivingMode);
-  const restartHighway = useConfiguratorStore((s) => s.restartHighway);
-  const toggleGaugeCluster = useConfiguratorStore((s) => s.toggleGaugeCluster);
+  const setTransmissionMode = useConfiguratorStore((s) => s.setTransmissionMode);
+  const toggleAbs = useConfiguratorStore((s) => s.toggleAbs);
   const toggleHood = useConfiguratorStore((s) => s.toggleHood);
   const toggleTrunk = useConfiguratorStore((s) => s.toggleTrunk);
   const toggleDoor = useConfiguratorStore((s) => s.toggleDoor);
   const toggleAllDoors = useConfiguratorStore((s) => s.toggleAllDoors);
-  const setCameraView = useConfiguratorStore((s) => s.setCameraView);
   const setSeatedSeat = useConfiguratorStore((s) => s.setSeatedSeat);
+  const toggleHeadlights = useConfiguratorStore((s) => s.toggleHeadlights);
+  const setAngelEyesOn = useConfiguratorStore((s) => s.setAngelEyesOn);
+  const setAngelEyesColor = useConfiguratorStore((s) => s.setAngelEyesColor);
+  const setAngelEyesEffect = useConfiguratorStore((s) => s.setAngelEyesEffect);
+  const setSignalMode = useConfiguratorStore((s) => s.setSignalMode);
+
+  const car = getCarById(activeCarId);
+  const drivetrain = getCarDrivetrain(car.id);
+  const tuned = useMemo(
+    () =>
+      computeTunedPerformance(car, drivetrain, tuningStage, {
+        turboIntake,
+        gearRatioPreset,
+      }),
+    [car, drivetrain, tuningStage, turboIntake, gearRatioPreset],
+  );
+  const activePaint = getCarPaintById(car, paintId);
+  const anyDoorOpen = areAnyDoorsOpen(doors);
+  const isCoupe = car.bodyStyle === 'coupe';
+
+  /* ---------- MOTOR ---------- */
+  if (major === 'motor' && motorSub === 'stage') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">STAGE 1–3 ECU YAZILIM</span>
+            <span className="ui-group-val">{tuned.stageTag}</span>
+          </div>
+          <div className="ui-btn-grid-4">
+            {TUNING_STAGES.map((stg) => (
+              <button
+                key={stg.id}
+                type="button"
+                className={`ui-chip ${tuningStage === stg.id ? 'active' : ''}`}
+                onClick={() => setTuningStage(stg.id)}
+                title={stg.description}
+              >
+                <WatermarkIcon name="ecu" size={28} />
+                <span>{stg.shortLabel}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">CANLI PERFORMANS KAZANCI</span>
+            <span className="ui-group-val">{tuned.drivetrain.topSpeedKmh} km/h Vmax</span>
+          </div>
+          <div className="ui-stat-strip">
+            <span>
+              <strong>{tuned.horsepower}</strong> HP
+              {tuned.horsepower > car.horsepower && (
+                <em className="ui-stat-delta">+{tuned.horsepower - car.horsepower}</em>
+              )}
+            </span>
+            <span>
+              <strong>{tuned.torqueNm}</strong> Nm
+            </span>
+            <span>
+              0–100: <strong>{tuned.drivetrain.zeroToHundredSec}s</strong>
+            </span>
+            <span>
+              Çekiş: <strong>{tuned.drivetrain.driveLayout}</strong>
+            </span>
+            {tuned.hasTurboBov && <span className="ui-bov-tag">BOV</span>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (major === 'motor' && motorSub === 'turbo') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">TURBO &amp; HAVA EMME KİTİ</span>
+            <span className="ui-group-val">{tuned.hasTurboBov ? 'BOV Aktif' : 'Atmosferik'}</span>
+          </div>
+          <div className="ui-btn-grid-2">
+            {TURBO_INTAKE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`ui-theme-card ${opt.id === 'big_turbo' ? 'theme-topspeed' : 'theme-dyno'} ${turboIntake === opt.id ? 'active' : ''}`}
+                onClick={() => setTurboIntake(opt.id)}
+              >
+                <WatermarkIcon name={opt.id === 'cold_air' ? 'intake' : 'turbo'} size={42} />
+                <span className="ui-theme-copy">
+                  <strong>{opt.label}</strong>
+                  <small>{opt.description}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">GAZ TEPKİSİ &amp; BOV SES TESTİ</span>
+            <span className="ui-group-val">Tepki x{tuned.throttleResponseMult}</span>
+          </div>
+          <EnginePedalControls engineCode={car.engineCode} onEngineToggle={onEngineToggle} />
+          <EngineRpmBar redlineRpm={car.redlineRpm} />
+        </div>
+      </div>
+    );
+  }
+
+  if (major === 'motor' && motorSub === 'exhaust') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">EGZOZ &amp; VAREX VALF SİSTEMİ</span>
+            <span className="ui-group-val">{varexOpen ? 'Düz Boru (Açık)' : 'Valf Kapalı'}</span>
+          </div>
+          <button
+            type="button"
+            className={`ui-theme-card theme-topspeed ${varexOpen ? 'active' : ''}`}
+            onClick={() => {
+              const next = !varexOpen;
+              toggleVarex();
+              v10Audio.setVarexOpen(next, true);
+            }}
+            aria-pressed={varexOpen}
+          >
+            <WatermarkIcon name="exhaust" size={44} />
+            <span className="ui-theme-icon">
+              <Wind size={16} />
+            </span>
+            <span className="ui-theme-copy">
+              <strong>{varexOpen ? 'VAREX AÇIK — POPS & BANGS + ALEV' : 'VAREX KAPALI (AÇMAK İÇİN TIKLA · V)'}</strong>
+              <small>VANALI EGZOZ SİSTEMİ · KISAYOL: V</small>
+            </span>
+          </button>
+          <EngineRpmBar redlineRpm={car.redlineRpm} />
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">{car.engineLabel} SES TESTİ</span>
+            <span className="ui-group-val">{car.engineCode}</span>
+          </div>
+          <EnginePedalControls engineCode={car.engineCode} onEngineToggle={onEngineToggle} />
+        </div>
+      </div>
+    );
+  }
+
+  if (major === 'motor' && motorSub === 'suspension') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">AIR RIDE ALÇALTMA</span>
+            <span className="ui-group-val">{rideHeightMm === 0 ? 'Stok' : `${rideHeightMm} mm`}</span>
+          </div>
+          <div className="ui-btn-grid-4">
+            {SUSPENSION_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`ui-chip ${rideHeightMm === p.mm ? 'active' : ''}`}
+                onClick={() => setRideHeightMm(p.mm)}
+              >
+                <WatermarkIcon name="suspension" size={26} />
+                <span>{p.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="ui-slider-row">
+            <span>Seviye</span>
+            <input
+              type="range"
+              min={-80}
+              max={0}
+              step={5}
+              value={rideHeightMm}
+              aria-label="Süspansiyon alçaltma"
+              onChange={(e) => setRideHeightMm(Number(e.target.value))}
+            />
+            <strong>{rideHeightMm}</strong>
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">SÜSPANSİYON SERTLİĞİ &amp; FREN SİSTEMİ</span>
+            <span className="ui-group-val">ABS {absEnabled ? 'Açık' : 'Kapalı'}</span>
+          </div>
+          <div className="ui-btn-grid-3">
+            {SUSPENSION_STIFFNESS_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`ui-chip ${suspensionStiffness === opt.id ? 'active' : ''}`}
+                onClick={() => setSuspensionStiffness(opt.id)}
+              >
+                <WatermarkIcon name="suspension" size={26} />
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+          <PillToggle label="ABS Fren Desteği" checked={absEnabled} onToggle={toggleAbs} />
+        </div>
+      </div>
+    );
+  }
+
+  if (major === 'motor' && motorSub === 'transmission') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">ŞANZIMAN MODU</span>
+            <span className="ui-group-val">{drivetrain.transmissionLabel}</span>
+          </div>
+          <div className="ui-btn-grid-2">
+            <button
+              type="button"
+              className={`ui-chip ${transmissionMode === 'auto' ? 'active' : ''}`}
+              onClick={() => setTransmissionMode('auto')}
+            >
+              <WatermarkIcon name="gearbox" size={28} />
+              <span>Otomatik (AT)</span>
+            </button>
+            <button
+              type="button"
+              className={`ui-chip ${transmissionMode === 'manual' ? 'active' : ''}`}
+              onClick={() => setTransmissionMode('manual')}
+            >
+              <WatermarkIcon name="gearbox" size={28} />
+              <span>Manuel (MT · E/Q)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">SON DİŞLİ / VİTES ORANI</span>
+            <span className="ui-group-val">{tuned.drivetrain.topSpeedKmh} km/h</span>
+          </div>
+          <div className="ui-btn-grid-3">
+            {GEAR_RATIO_OPTIONS.map((gr) => (
+              <button
+                key={gr.id}
+                type="button"
+                className={`ui-chip ${gearRatioPreset === gr.id ? 'active' : ''}`}
+                onClick={() => setGearRatioPreset(gr.id)}
+              >
+                <WatermarkIcon name="gearbox" size={26} />
+                <span>{gr.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- DIŞ GÖRÜNÜM ---------- */
+  if (major === 'exterior' && exteriorSub === 'paint') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">OEM BOYA NUMUNELERİ</span>
+            <span className="ui-group-val">
+              {customPaintHex ? customPaintHex.toUpperCase() : activePaint.oemName}
+            </span>
+          </div>
+          <div className="ui-paint-row">
+            {car.paints.map((p) => {
+              const selected = !customPaintHex && p.id === paintId;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`ui-paint-swatch ${selected ? 'active' : ''}`}
+                  onClick={() => setPaintId(p.id)}
+                  title={p.oemName}
+                >
+                  <span className="ui-paint-sample" style={{ background: p.hex }} />
+                  <span>{p.name}</span>
+                </button>
+              );
+            })}
+            <label className="ui-color-circle-picker" title="Özel renk seç">
+              <input
+                type="color"
+                value={customPaintHex ?? activePaint.hex}
+                onChange={(e) => setCustomPaintHex(e.target.value)}
+              />
+              <span>Özel</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">KAPLAMA (PARLAK / SATEN / MAT / KROM)</span>
+            <span className="ui-group-val">{paintFinish.toUpperCase()}</span>
+          </div>
+          <div className="ui-btn-grid-4">
+            {PAINT_FINISH_OPTIONS.map((fin) => (
+              <button
+                key={fin.id}
+                type="button"
+                className={`ui-chip ${paintFinish === fin.id ? 'active' : ''}`}
+                onClick={() => setPaintFinish(fin.id)}
+              >
+                <WatermarkIcon name="finish" size={26} />
+                <span>{fin.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (major === 'exterior' && exteriorSub === 'wheels') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">JANT MODELİ &amp; YÜZEYİ</span>
+            <span className="ui-group-val">{WHEEL_OPTIONS.find((w) => w.id === wheelId)?.finish}</span>
+          </div>
+          <div className="ui-btn-grid-3">
+            {WHEEL_OPTIONS.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                className={`ui-chip ${wheelId === w.id ? 'active' : ''}`}
+                onClick={() => setWheelId(w.id)}
+              >
+                <WatermarkIcon name="wheel" size={28} />
+                <span>{w.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">JANT ÇAPI (İNÇ)</span>
+            <span className="ui-group-val">{wheelSizeInch}&quot;</span>
+          </div>
+          <div className="ui-btn-grid-4">
+            {WHEEL_SIZE_OPTIONS.map((sz) => (
+              <button
+                key={sz.inch}
+                type="button"
+                className={`ui-chip ${wheelSizeInch === sz.inch ? 'active' : ''}`}
+                onClick={() => setWheelSizeInch(sz.inch)}
+              >
+                <WatermarkIcon name="wheel" size={26} />
+                <span>{sz.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (major === 'exterior' && exteriorSub === 'spoiler') {
+    return (
+      <div className="ui-group">
+        <div className="ui-group-head">
+          <span className="ui-group-label">ARKA SPOİLER &amp; AERO KANAT</span>
+          <span className="ui-group-val">{SPOILER_OPTIONS.find((s) => s.id === spoiler)?.description}</span>
+        </div>
+        <div className="ui-btn-grid-4">
+          {SPOILER_OPTIONS.map((sp) => (
+            <button
+              key={sp.id}
+              type="button"
+              className={`ui-theme-card theme-studio ${spoiler === sp.id ? 'active' : ''}`}
+              onClick={() => setSpoiler(sp.id)}
+            >
+              <WatermarkIcon name="spoiler" size={40} />
+              <span className="ui-theme-copy">
+                <strong>{sp.label}</strong>
+                <small>{sp.description}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (major === 'exterior' && exteriorSub === 'optics') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">FARLAR &amp; ANGEL EYES RENGİ</span>
+            <span className="ui-group-val">
+              {angelEyesEffect === 'static' ? angelEyesColor.toUpperCase() : getAngelEyesEffectLabel(angelEyesEffect)}
+            </span>
+          </div>
+          <div className="ui-btn-grid-2">
+            <PillToggle label="Angel Eyes" checked={angelEyesOn} onToggle={() => setAngelEyesOn(!angelEyesOn)} />
+            <PillToggle label="Xenon Far" checked={headlightsOn} onToggle={toggleHeadlights} />
+          </div>
+          <div className="ui-angel-dots">
+            {ANGEL_EYE_PRESETS.map((preset) => {
+              const active = angelEyesColor.toLowerCase() === preset.hex.toLowerCase();
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`ui-angel-dot ${active ? 'active' : ''}`}
+                  style={{ background: preset.hex }}
+                  title={preset.name}
+                  aria-label={`Angel Eyes rengi: ${preset.name}`}
+                  onClick={() => setAngelEyesColor(preset.hex)}
+                />
+              );
+            })}
+            <label className="ui-angel-picker" title="Özel Angel Eyes rengi">
+              <input
+                type="color"
+                value={angelEyesColor}
+                aria-label="Özel Angel Eyes rengi"
+                onChange={(e) => setAngelEyesColor(e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">RGBW EFEKTLER &amp; SİNYALLER</span>
+            <span className="ui-group-val">{signalMode === 'off' ? 'Kapalı' : signalMode.toUpperCase()}</span>
+          </div>
+          <div className="ui-btn-grid-4">
+            {ANGEL_EYES_EFFECTS.map((ef) => {
+              const active = angelEyesOn && angelEyesEffect === ef.id;
+              return (
+                <button
+                  key={ef.id}
+                  type="button"
+                  className={`ui-chip ${active ? 'active' : ''}`}
+                  onClick={() => setAngelEyesEffect(ef.id)}
+                >
+                  {ef.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="ui-btn-grid-3">
+            <button type="button" className={`ui-chip ${signalMode === 'left' ? 'active' : ''}`} onClick={() => setSignalMode('left')}>
+              <ArrowLeft size={13} />
+              <span>Sol</span>
+            </button>
+            <button type="button" className={`ui-chip ${signalMode === 'hazard' ? 'active' : ''}`} onClick={() => setSignalMode('hazard')}>
+              <TriangleAlert size={13} />
+              <span>Dörtlü</span>
+            </button>
+            <button type="button" className={`ui-chip ${signalMode === 'right' ? 'active' : ''}`} onClick={() => setSignalMode('right')}>
+              <span>Sağ</span>
+              <ArrowRight size={13} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (major === 'exterior' && exteriorSub === 'tint') {
+    return (
+      <div className="ui-group">
+        <div className="ui-group-head">
+          <span className="ui-group-label">CAM FİLMİ KOYULUĞU</span>
+          <span className="ui-group-val">{WINDOW_TINT_OPTIONS.find((t) => t.id === windowTint)?.label}</span>
+        </div>
+        <div className="ui-btn-grid-4">
+          {WINDOW_TINT_OPTIONS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`ui-chip ${windowTint === t.id ? 'active' : ''}`}
+              onClick={() => setWindowTint(t.id)}
+            >
+              <WatermarkIcon name="tint" size={28} />
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- İNCELEME ---------- */
+  return (
+    <div className="ui-row-grid ui-cols-2">
+      <div className="ui-group">
+        <div className="ui-group-head">
+          <span className="ui-group-label">KAPI / KAPUT / BAGAJ</span>
+          <span className="ui-group-val">{isCoupe ? '2 Kapı' : '4 Kapı'}</span>
+        </div>
+        <div className="ui-btn-grid-3">
+          <button type="button" className={`ui-chip ${hoodOpen ? 'active' : ''}`} onClick={toggleHood}>
+            <WatermarkIcon name="door" size={26} />
+            <span>Kaput</span>
+          </button>
+          <button type="button" className={`ui-chip ${trunkOpen ? 'active' : ''}`} onClick={toggleTrunk}>
+            <WatermarkIcon name="door" size={26} />
+            <span>Bagaj</span>
+          </button>
+          <button type="button" className={`ui-chip ${anyDoorOpen ? 'active' : ''}`} onClick={toggleAllDoors}>
+            <WatermarkIcon name="door" size={26} />
+            <span>{anyDoorOpen ? 'Kapat' : 'Tüm Kapılar'}</span>
+          </button>
+        </div>
+        <div className="ui-btn-grid-4">
+          <button type="button" className={`ui-chip ${doors.frontLeft ? 'active' : ''}`} onClick={() => toggleDoor('frontLeft')}>
+            Sol Ön
+          </button>
+          <button type="button" className={`ui-chip ${doors.frontRight ? 'active' : ''}`} onClick={() => toggleDoor('frontRight')}>
+            Sağ Ön
+          </button>
+          {!isCoupe && (
+            <>
+              <button type="button" className={`ui-chip ${doors.rearLeft ? 'active' : ''}`} onClick={() => toggleDoor('rearLeft')}>
+                Sol Arka
+              </button>
+              <button type="button" className={`ui-chip ${doors.rearRight ? 'active' : ''}`} onClick={() => toggleDoor('rearRight')}>
+                Sağ Arka
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="ui-group">
+        <div className="ui-group-head">
+          <span className="ui-group-label">
+            <Armchair size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+            İÇ KABİN KOLTUK ÖNİZLEMESİ
+          </span>
+          <span className="ui-group-val">
+            {seatedSeat === 'none' ? 'Dış Görünüm' : getSeatPreset(seatedSeat).shortLabel}
+          </span>
+        </div>
+        <div className="ui-btn-grid-4">
+          {SEAT_PRESETS.map((seat) => (
+            <button
+              key={seat.id}
+              type="button"
+              className={`ui-chip ${seatedSeat === seat.id ? 'active' : ''}`}
+              onClick={() => setSeatedSeat(seat.id)}
+            >
+              <WatermarkIcon name="seat" size={26} />
+              <span>{seat.shortLabel}</span>
+            </button>
+          ))}
+        </div>
+        {seatedSeat !== 'none' && (
+          <button type="button" className="ui-chip active" onClick={() => setSeatedSeat('none')}>
+            <LogOut size={13} />
+            <span>Araçtan Çık</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
+/* ==================== DRAWER 3: HARİTA & MOD (LANDSCAPE PREVIEW CARDS + PILL TOGGLES) ==================== */
+const MapDrawerContent = memo(function MapDrawerContent({
+  tab,
+  preferredDriveVenue,
+  onSelectVenue,
+  onSelectGameMode,
+}: {
+  tab: MapTab;
+  preferredDriveVenue: 'mountain' | 'highway' | 'topspeed' | 'dyno';
+  onSelectVenue: (id: VenueId) => void;
+  onSelectGameMode: (mode: GameMode) => void;
+}) {
+  const venueId = useConfiguratorStore((s) => s.venueId);
+  const gameMode = useConfiguratorStore((s) => s.gameMode);
+  const trafficEnabled = useConfiguratorStore((s) => s.trafficEnabled);
+  const ghostEnabled = useConfiguratorStore((s) => s.ghostEnabled);
+  const steeringMode = useConfiguratorStore((s) => s.steeringMode);
+  const absEnabled = useConfiguratorStore((s) => s.absEnabled);
+  const tcsEnabled = useConfiguratorStore((s) => s.tcsEnabled);
+  const bestTimeAttackSec = useConfiguratorStore((s) => s.bestTimeAttackSec);
+  const bestDriftScore = useConfiguratorStore((s) => s.bestDriftScore);
+  const timeOfDay = useConfiguratorStore((s) => s.timeOfDay);
+  const weatherMode = useConfiguratorStore((s) => s.weatherMode);
+
+  const toggleTraffic = useConfiguratorStore((s) => s.toggleTraffic);
+  const toggleGhostEnabled = useConfiguratorStore((s) => s.toggleGhostEnabled);
+  const setSteeringMode = useConfiguratorStore((s) => s.setSteeringMode);
+  const toggleAbs = useConfiguratorStore((s) => s.toggleAbs);
+  const toggleTcs = useConfiguratorStore((s) => s.toggleTcs);
+  const setTimeOfDay = useConfiguratorStore((s) => s.setTimeOfDay);
+  const setWeatherMode = useConfiguratorStore((s) => s.setWeatherMode);
+
+  if (tab === 'venue') {
+    return (
+      <div className="map-layout-grid">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">MEKAN SEÇİMİ</span>
+            <span className="ui-group-val">
+              Sürüş: {VENUE_CARDS.find((v) => v.id === preferredDriveVenue)?.label}
+            </span>
+          </div>
+          <div className="venue-visual-strip">
+            {VENUE_CARDS.map((v) => {
+              const active = venueId === v.id || (v.isDrive && preferredDriveVenue === v.id);
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  className={`venue-visual-card ${active ? 'active' : ''}`}
+                  onClick={() => onSelectVenue(v.id)}
+                >
+                  <VenuePreviewSvg venue={v.id} />
+                  <span className="venue-card-scrim" aria-hidden="true" />
+                  <span className="venue-card-copy">
+                    <strong>{v.label}</strong>
+                    <small>{v.sub}</small>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">OYUN MODU &amp; ANAHTARLAR</span>
+          </div>
+          <div className="ui-btn-grid-3">
+            {(
+              [
+                { id: 'free_roam', label: 'Serbest', sub: 'AÇIK YOL', wm: 'steering' as WatermarkIconName },
+                {
+                  id: 'time_attack',
+                  label: 'Time Attack',
+                  sub: bestTimeAttackSec ? formatStageTime(bestTimeAttackSec) : '3 SEKTÖR',
+                  wm: 'stopwatch' as WatermarkIconName,
+                },
+                {
+                  id: 'drift_challenge',
+                  label: 'Drift',
+                  sub: bestDriftScore > 0 ? TR_INT.format(bestDriftScore) : 'KOMBO',
+                  wm: 'drift' as WatermarkIconName,
+                },
+              ] as const
+            ).map((gm) => (
+              <button
+                key={gm.id}
+                type="button"
+                className={`mode-diag-card ${gameMode === gm.id ? 'active' : ''}`}
+                onClick={() => onSelectGameMode(gm.id)}
+              >
+                <WatermarkIcon name={gm.wm} size={38} />
+                <span className="ui-theme-copy">
+                  <strong>{gm.label}</strong>
+                  <small>{gm.sub}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="ui-btn-grid-2">
+            <PillToggle label="Trafik Akışı" checked={trafficEnabled} onToggle={toggleTraffic} />
+            <PillToggle label="Hayalet Araç" checked={ghostEnabled} onToggle={toggleGhostEnabled} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'atmosphere') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">GÜN SAATİ</span>
+          </div>
+          <div className="ui-btn-grid-3">
+            {(
+              [
+                { id: 'noon', label: 'Gündüz', sub: 'AÇIK GÜNEŞ', theme: 'theme-noon', wm: 'sun' as WatermarkIconName, icon: <Sun size={16} /> },
+                { id: 'sunset', label: 'Gün Batımı', sub: 'ALTIN IŞIK', theme: 'theme-sunset', wm: 'sunset' as WatermarkIconName, icon: <Sparkles size={16} /> },
+                { id: 'night', label: 'Gece', sub: 'FAR & NEON', theme: 'theme-night', wm: 'moon' as WatermarkIconName, icon: <Moon size={16} /> },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`ui-theme-card ${t.theme} ${timeOfDay === t.id ? 'active' : ''}`}
+                onClick={() => setTimeOfDay(t.id as TimeOfDay)}
+              >
+                <WatermarkIcon name={t.wm} size={42} />
+                <span className="ui-theme-icon">{t.icon}</span>
+                <span className="ui-theme-copy">
+                  <strong>{t.label}</strong>
+                  <small>{t.sub}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">HAVA DURUMU</span>
+          </div>
+          <div className="ui-btn-grid-4">
+            {(
+              [
+                { id: 'clear', label: 'Güneşli', sub: 'KURU ASFALT', theme: 'theme-noon', wm: 'sun' as WatermarkIconName, icon: <Sun size={16} /> },
+                { id: 'rain', label: 'Yağmurlu', sub: 'ISLAK ZEMİN', theme: 'theme-rain', wm: 'rain' as WatermarkIconName, icon: <CloudRain size={16} /> },
+                { id: 'fog', label: 'Sisli', sub: 'DÜŞÜK GÖRÜŞ', theme: 'theme-fog', wm: 'fog' as WatermarkIconName, icon: <CloudFog size={16} /> },
+                { id: 'snow', label: 'Karlı', sub: 'KAYGAN YOL', theme: 'theme-snow', wm: 'snow' as WatermarkIconName, icon: <Snowflake size={16} /> },
+              ] as const
+            ).map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                className={`ui-theme-card ${w.theme} ${weatherMode === w.id ? 'active' : ''}`}
+                onClick={() => setWeatherMode(w.id as WeatherMode)}
+              >
+                <WatermarkIcon name={w.wm} size={40} />
+                <span className="ui-theme-icon">{w.icon}</span>
+                <span className="ui-theme-copy">
+                  <strong>{w.label}</strong>
+                  <small>{w.sub}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* TRAFİK & KURALLAR */
+  return (
+    <div className="ui-row-grid ui-cols-2">
+      <div className="ui-group">
+        <div className="ui-group-head">
+          <span className="ui-group-label">YOL &amp; YARIŞ KURALLARI</span>
+        </div>
+        <div className="ui-btn-grid-2">
+          <PillToggle label="Canlı Trafik" checked={trafficEnabled} onToggle={toggleTraffic} />
+          <PillToggle label="Hayalet Araç" checked={ghostEnabled} onToggle={toggleGhostEnabled} />
+        </div>
+      </div>
+
+      <div className="ui-group">
+        <div className="ui-group-head">
+          <span className="ui-group-label">SÜRÜŞ YARDIMLARI &amp; FİZİK</span>
+        </div>
+        <div className="ui-btn-grid-3">
+          <PillToggle
+            label={steeringMode === 'normal' ? 'Normal Sürüş' : 'Drift Modu'}
+            checked={steeringMode === 'drift'}
+            onToggle={() => setSteeringMode(steeringMode === 'normal' ? 'drift' : 'normal')}
+          />
+          <PillToggle label="ABS" checked={absEnabled} onToggle={toggleAbs} />
+          <PillToggle label="TCS" checked={tcsEnabled} onToggle={toggleTcs} />
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/* ==================== DRAWER 4: AYARLAR (PILL TOGGLES + CYAN SLIDERS) ==================== */
+const SettingsDrawerContent = memo(function SettingsDrawerContent({ tab }: { tab: SettingsTab }) {
+  const steeringMode = useConfiguratorStore((s) => s.steeringMode);
+  const absEnabled = useConfiguratorStore((s) => s.absEnabled);
+  const tcsEnabled = useConfiguratorStore((s) => s.tcsEnabled);
+  const transmissionMode = useConfiguratorStore((s) => s.transmissionMode);
+  const ghostEnabled = useConfiguratorStore((s) => s.ghostEnabled);
+  const telemetryVisible = useConfiguratorStore((s) => s.telemetryVisible);
+  const showGaugeCluster = useConfiguratorStore((s) => s.showGaugeCluster);
+  const showroomTour = useConfiguratorStore((s) => s.showroomTour);
+  const cameraSensitivity = useConfiguratorStore((s) => s.cameraSensitivity);
+  const driveCameraMode = useConfiguratorStore((s) => s.driveCameraMode);
+  const qualityMode = useConfiguratorStore((s) => s.qualityMode);
+  const shadowsEnabled = useConfiguratorStore((s) => s.shadowsEnabled);
+  const bloomEnabled = useConfiguratorStore((s) => s.bloomEnabled);
+  const vfxDensity = useConfiguratorStore((s) => s.vfxDensity);
+  const volume = useConfiguratorStore((s) => s.volume);
+  const audioMix = useConfiguratorStore((s) => s.audioMix);
+  const glbReport = useConfiguratorStore((s) => s.glbReport);
+  const glbError = useConfiguratorStore((s) => s.glbError);
+  const customAudioName = useConfiguratorStore((s) => s.customAudioName);
+
+  const setSteeringMode = useConfiguratorStore((s) => s.setSteeringMode);
+  const toggleAbs = useConfiguratorStore((s) => s.toggleAbs);
+  const toggleTcs = useConfiguratorStore((s) => s.toggleTcs);
+  const toggleTransmissionMode = useConfiguratorStore((s) => s.toggleTransmissionMode);
+  const toggleGhostEnabled = useConfiguratorStore((s) => s.toggleGhostEnabled);
+  const toggleTelemetryVisible = useConfiguratorStore((s) => s.toggleTelemetryVisible);
+  const toggleGaugeCluster = useConfiguratorStore((s) => s.toggleGaugeCluster);
   const toggleShowroomTour = useConfiguratorStore((s) => s.toggleShowroomTour);
-  const setEngineRunning = useConfiguratorStore((s) => s.setEngineRunning);
-  const setRevving = useConfiguratorStore((s) => s.setRevving);
-  const setBraking = useConfiguratorStore((s) => s.setBraking);
-  const setSteerDir = useConfiguratorStore((s) => s.setSteerDir);
+  const setCameraSensitivity = useConfiguratorStore((s) => s.setCameraSensitivity);
+  const setDriveCameraMode = useConfiguratorStore((s) => s.setDriveCameraMode);
+  const setQualityMode = useConfiguratorStore((s) => s.setQualityMode);
+  const setShadowsEnabled = useConfiguratorStore((s) => s.setShadowsEnabled);
+  const setBloomEnabled = useConfiguratorStore((s) => s.setBloomEnabled);
+  const setVfxDensity = useConfiguratorStore((s) => s.setVfxDensity);
   const setVolume = useConfiguratorStore((s) => s.setVolume);
-  const setCustomAudioName = useConfiguratorStore((s) => s.setCustomAudioName);
+  const setAudioMix = useConfiguratorStore((s) => s.setAudioMix);
   const setGlbModel = useConfiguratorStore((s) => s.setGlbModel);
   const setGlbReport = useConfiguratorStore((s) => s.setGlbReport);
   const setGlbError = useConfiguratorStore((s) => s.setGlbError);
+  const setCustomAudioName = useConfiguratorStore((s) => s.setCustomAudioName);
+  const togglePhotoMode = useConfiguratorStore((s) => s.togglePhotoMode);
 
   const handleGlbFile = (file: File | undefined) => {
     if (!file) return;
     if (!/\.(glb|gltf)$/i.test(file.name)) {
-      setGlbError('Lütfen .glb veya .gltf formatında bir 3D model seçin.');
+      setGlbError('Lütfen .glb veya .gltf formatında 3D model seçin.');
       return;
     }
     const prevUrl = useConfiguratorStore.getState().glbUrl;
-    if (prevUrl && prevUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(prevUrl);
-    }
-    const objectUrl = URL.createObjectURL(file);
-    setGlbModel(objectUrl, file.name);
-  };
-
-  const handleClearGlb = () => {
-    const prevUrl = useConfiguratorStore.getState().glbUrl;
-    if (prevUrl && prevUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(prevUrl);
-    }
-    setGlbModel(null, null);
-    setGlbReport(null);
+    if (prevUrl && prevUrl.startsWith('blob:')) URL.revokeObjectURL(prevUrl);
+    setGlbModel(URL.createObjectURL(file), file.name);
   };
 
   const handleAudioFile = async (file: File | undefined) => {
@@ -941,101 +1633,985 @@ export function StudioOverlay() {
       setCustomAudioName(file.name);
       setGlbError(null);
     } catch {
-      setGlbError('Ses dosyası çözümlenemedi. MP3, WAV veya OPUS dosyası deneyin.');
+      setGlbError('Ses dosyası çözümlenemedi. MP3 veya WAV deneyin.');
     }
   };
 
+  if (tab === 'driving') {
+    return (
+      <div className="ui-row-grid ui-cols-2">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">DİREKSİYON &amp; YARDIMLAR</span>
+          </div>
+          <div className="ui-btn-grid-2">
+            <button
+              type="button"
+              className={`ui-chip ${steeringMode === 'normal' ? 'active' : ''}`}
+              onClick={() => setSteeringMode('normal')}
+            >
+              <WatermarkIcon name="steering" size={26} />
+              <span>Normal Sürüş</span>
+            </button>
+            <button
+              type="button"
+              className={`ui-chip ${steeringMode === 'drift' ? 'active' : ''}`}
+              onClick={() => setSteeringMode('drift')}
+            >
+              <WatermarkIcon name="steering" size={26} />
+              <span>Drift Modu</span>
+            </button>
+          </div>
+          <div className="ui-btn-grid-2">
+            <PillToggle label="ABS Fren" checked={absEnabled} onToggle={toggleAbs} />
+            <PillToggle label="TCS Çekiş" checked={tcsEnabled} onToggle={toggleTcs} />
+            <PillToggle label="Manuel Vites" checked={transmissionMode === 'manual'} onToggle={toggleTransmissionMode} />
+            <PillToggle label="Hayalet Araç" checked={ghostEnabled} onToggle={toggleGhostEnabled} />
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">KAMERA, KADRAN &amp; TELEMETRİ</span>
+            <span className="ui-group-val">{cameraSensitivity.toFixed(1)}x</span>
+          </div>
+          <div className="ui-slider-row">
+            <span>Hassasiyet</span>
+            <input
+              type="range"
+              min={0.4}
+              max={1.8}
+              step={0.1}
+              value={cameraSensitivity}
+              aria-label="Kamera hassasiyeti"
+              onChange={(e) => setCameraSensitivity(Number(e.target.value))}
+            />
+            <strong>{cameraSensitivity.toFixed(1)}x</strong>
+          </div>
+          <div className="ui-btn-grid-3">
+            {DRIVE_CAMERA_ORDER.slice(0, 3).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`ui-chip ${driveCameraMode === m ? 'active' : ''}`}
+                onClick={() => setDriveCameraMode(m)}
+              >
+                {getDriveCameraLabel(m).split(' ')[0]}
+              </button>
+            ))}
+          </div>
+          <div className="ui-btn-grid-3">
+            <PillToggle label="Telemetri" checked={telemetryVisible} onToggle={toggleTelemetryVisible} />
+            <PillToggle label="Kadran" checked={showGaugeCluster} onToggle={toggleGaugeCluster} />
+            <PillToggle label="360° Tur" checked={showroomTour} onToggle={toggleShowroomTour} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === 'graphics_audio') {
+    return (
+      <div className="ui-row-grid ui-cols-3">
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">GRAFİK &amp; VFX</span>
+            <span className="ui-group-val">{qualityMode === 'balanced' ? 'Akıcı 60 FPS' : 'Ultra'}</span>
+          </div>
+          <div className="ui-btn-grid-2">
+            <button type="button" className={`ui-chip ${qualityMode === 'balanced' ? 'active' : ''}`} onClick={() => setQualityMode('balanced')}>
+              <WatermarkIcon name="graphics" size={26} />
+              <span>Akıcı (60 FPS)</span>
+            </button>
+            <button type="button" className={`ui-chip ${qualityMode === 'ultra' ? 'active' : ''}`} onClick={() => setQualityMode('ultra')}>
+              <WatermarkIcon name="graphics" size={26} />
+              <span>Ultra</span>
+            </button>
+          </div>
+          <div className="ui-btn-grid-2">
+            <PillToggle label="Gölgeler" checked={shadowsEnabled} onToggle={() => setShadowsEnabled(!shadowsEnabled)} />
+            <PillToggle label="Bloom" checked={bloomEnabled} onToggle={() => setBloomEnabled(!bloomEnabled)} />
+          </div>
+          <div className="ui-btn-grid-3">
+            {(
+              [
+                { id: 'low', label: 'VFX Düşük' },
+                { id: 'medium', label: 'VFX Orta' },
+                { id: 'high', label: 'VFX Yüksek' },
+              ] as { id: VfxDensity; label: string }[]
+            ).map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                className={`ui-chip ${vfxDensity === v.id ? 'active' : ''}`}
+                onClick={() => setVfxDensity(v.id)}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">4 KANALLI SES MİKSERİ</span>
+          </div>
+          <div className="ui-slider-row">
+            <span>Ana</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={volume}
+              aria-label="Ana ses"
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setVolume(v);
+                v10Audio.setVolume(v);
+              }}
+            />
+            <strong>{Math.round(volume * 100)}%</strong>
+          </div>
+          <div className="ui-slider-row">
+            <span>Motor</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={audioMix.engine}
+              aria-label="Motor sesi"
+              onChange={(e) => setAudioMix({ engine: Number(e.target.value) })}
+            />
+            <strong>{Math.round(audioMix.engine * 100)}%</strong>
+          </div>
+          <div className="ui-slider-row">
+            <span>Egzoz</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={audioMix.exhaust}
+              aria-label="Egzoz sesi"
+              onChange={(e) => setAudioMix({ exhaust: Number(e.target.value) })}
+            />
+            <strong>{Math.round(audioMix.exhaust * 100)}%</strong>
+          </div>
+          <div className="ui-slider-row">
+            <span>Efekt</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={audioMix.effects}
+              aria-label="Efekt sesi"
+              onChange={(e) => setAudioMix({ effects: Number(e.target.value) })}
+            />
+            <strong>{Math.round(audioMix.effects * 100)}%</strong>
+          </div>
+        </div>
+
+        <div className="ui-group">
+          <div className="ui-group-head">
+            <span className="ui-group-label">ÖZEL MODEL, SES &amp; FOTOĞRAF</span>
+          </div>
+          <div className="ui-btn-grid-2">
+            <label className="ui-chip" style={{ cursor: 'pointer' }}>
+              <Upload size={12} />
+              <span>.GLB Yükle</span>
+              <input
+                type="file"
+                accept=".glb,.gltf"
+                style={{ display: 'none' }}
+                onChange={(e) => handleGlbFile(e.target.files?.[0])}
+              />
+            </label>
+            <label className="ui-chip" style={{ cursor: 'pointer' }}>
+              <Volume2 size={12} />
+              <span>Özel Ses</span>
+              <input
+                type="file"
+                accept=".mp3,.wav,.ogg,.opus,audio/*"
+                style={{ display: 'none' }}
+                onChange={(e) => void handleAudioFile(e.target.files?.[0])}
+              />
+            </label>
+          </div>
+          <div className="ui-btn-grid-2">
+            <button type="button" className="ui-chip" onClick={togglePhotoMode}>
+              <Camera size={12} />
+              <span>Fotoğraf (P)</span>
+            </button>
+            {customAudioName ? (
+              <button
+                type="button"
+                className="ui-chip active"
+                onClick={() => {
+                  v10Audio.clearCustomAudio();
+                  setCustomAudioName(null);
+                }}
+              >
+                Sesi Sıfırla
+              </button>
+            ) : glbReport ? (
+              <button
+                type="button"
+                className="ui-chip active"
+                onClick={() => {
+                  const prevUrl = useConfiguratorStore.getState().glbUrl;
+                  if (prevUrl && prevUrl.startsWith('blob:')) URL.revokeObjectURL(prevUrl);
+                  setGlbModel(null, null);
+                  setGlbReport(null);
+                }}
+              >
+                .GLB Kaldır
+              </button>
+            ) : null}
+          </div>
+          {glbError && <div className="ui-group-val" style={{ color: '#f87171' }}>{glbError}</div>}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="ui-keys-grid" aria-label="Kontrol kısayolları">
+      {CONTROL_SHORTCUTS.map((item) => (
+        <div key={item.key} className="ui-key-item">
+          <kbd>{item.key}</kbd>
+          <span>{item.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+});
+
+/* ==================== DRIVE MODE: LEFT SINGLE-COLUMN ICON + KEY RAIL ==================== */
+const DriveLeftRail = memo(function DriveLeftRail({
+  onOpenPause,
+  onResetRoad,
+}: {
+  onOpenPause: () => void;
+  onResetRoad: () => void;
+}) {
+  const telemetryVisible = useConfiguratorStore((s) => s.telemetryVisible);
+  const transmissionMode = useConfiguratorStore((s) => s.transmissionMode);
+  const driveCameraMode = useConfiguratorStore((s) => s.driveCameraMode);
+  const absEnabled = useConfiguratorStore((s) => s.absEnabled);
+  const tcsEnabled = useConfiguratorStore((s) => s.tcsEnabled);
+  const headlightsOn = useConfiguratorStore((s) => s.headlightsOn);
+
+  const toggleTelemetryVisible = useConfiguratorStore((s) => s.toggleTelemetryVisible);
+  const toggleTransmissionMode = useConfiguratorStore((s) => s.toggleTransmissionMode);
+  const cycleDriveCameraMode = useConfiguratorStore((s) => s.cycleDriveCameraMode);
+  const toggleAbs = useConfiguratorStore((s) => s.toggleAbs);
+  const toggleTcs = useConfiguratorStore((s) => s.toggleTcs);
+  const toggleHeadlights = useConfiguratorStore((s) => s.toggleHeadlights);
+
+  const assistsOn = absEnabled || tcsEnabled;
+
+  const handleToggleAssists = () => {
+    if (assistsOn) {
+      if (absEnabled) toggleAbs();
+      if (tcsEnabled) toggleTcs();
+    } else {
+      if (!absEnabled) toggleAbs();
+      if (!tcsEnabled) toggleTcs();
+    }
+  };
+
+  return (
+    <aside className="drv-left-rail" aria-label="Sürüş kısayol şeridi">
+      <button
+        type="button"
+        className={`drv-rail-pill ${telemetryVisible ? 'active' : ''}`}
+        onClick={toggleTelemetryVisible}
+        title="Telemetri Aç / Kapa (T)"
+        aria-label="Telemetri Aç/Kapa"
+        aria-pressed={telemetryVisible}
+      >
+        <kbd>T</kbd>
+        <span className="drv-rail-icon">
+          <Activity size={16} />
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className={`drv-rail-pill ${transmissionMode === 'manual' ? 'active' : ''}`}
+        onClick={toggleTransmissionMode}
+        title={`Vites: ${transmissionMode === 'manual' ? 'Manuel (M)' : 'Otomatik (A)'} (G)`}
+        aria-label="Vites Modu"
+      >
+        <kbd>G</kbd>
+        <span className="drv-rail-icon">
+          <GearboxSvg size={16} />
+          <span className="drv-rail-badge-letter">
+            {transmissionMode === 'manual' ? 'M' : 'A'}
+          </span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className="drv-rail-pill"
+        onClick={cycleDriveCameraMode}
+        title={`Kamera: ${getDriveCameraLabel(driveCameraMode)} (C)`}
+        aria-label="Kamera Değiştir"
+      >
+        <kbd>C</kbd>
+        <span className="drv-rail-icon">
+          <Camera size={16} />
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className={`drv-rail-pill ${assistsOn ? 'active' : 'off-warn'}`}
+        onClick={handleToggleAssists}
+        title={`ABS / TCS: ${assistsOn ? 'Açık' : 'Kapalı'} (X)`}
+        aria-label="ABS ve TCS Sürüş Yardımları"
+        aria-pressed={assistsOn}
+      >
+        <kbd>X</kbd>
+        <span className="drv-rail-icon">
+          <Shield size={16} />
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className={`drv-rail-pill ${headlightsOn ? 'active-lights' : ''}`}
+        onClick={toggleHeadlights}
+        title={`Farlar: ${headlightsOn ? 'Açık' : 'Kapalı'} (L)`}
+        aria-label="Farlar"
+        aria-pressed={headlightsOn}
+      >
+        <kbd>L</kbd>
+        <span className="drv-rail-icon">
+          <HeadlightSvg size={16} />
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className="drv-rail-pill"
+        onClick={onResetRoad}
+        title="Yola Sıfırla (R)"
+        aria-label="Yola Sıfırla"
+      >
+        <kbd>R</kbd>
+        <span className="drv-rail-icon">
+          <RotateCw size={15} />
+        </span>
+      </button>
+
+      <button
+        type="button"
+        className="drv-rail-pill"
+        onClick={onOpenPause}
+        title="Duraklat / Menü (ESC)"
+        aria-label="Duraklat / Menü"
+      >
+        <kbd>ESC</kbd>
+        <span className="drv-rail-icon">
+          <Menu size={16} />
+        </span>
+      </button>
+    </aside>
+  );
+});
+
+/* ==================== DRIVE MODE: HIGHWAY / TOPSPEED SLIM TOP PILL ==================== */
+const HighwayTopPill = memo(function HighwayTopPill() {
+  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const crashed = useConfiguratorStore((s) => s.crashed);
+  const makasScore = useConfiguratorStore((s) => s.makasScore);
+  const distRef = useRef<HTMLSpanElement>(null);
+  const curveBoxRef = useRef<HTMLSpanElement>(null);
+  const curveArrowRef = useRef<HTMLSpanElement>(null);
+  const curveLabelRef = useRef<HTMLElement>(null);
+
+  const visible = (drivingMode === 'highway' || drivingMode === 'topspeed') && !crashed;
+
+  useEffect(() => {
+    if (!visible) return;
+    let rafId = 0;
+    let lastDistStr = '';
+    let lastCurveKey = '';
+    const tick = () => {
+      if (distRef.current) {
+        const nextDist = `${(liveDriveMotion.distanceMeters / 1000).toFixed(2)} km`;
+        if (nextDist !== lastDistStr) {
+          lastDistStr = nextDist;
+          distRef.current.textContent = nextDist;
+        }
+      }
+      if (curveBoxRef.current && curveArrowRef.current && curveLabelRef.current) {
+        const dir = liveDriveMotion.upcomingCurveDir;
+        const sev = liveDriveMotion.upcomingCurveSeverity;
+        const show = drivingMode === 'highway' && dir !== 0 && sev > 0;
+        const curveKey = show ? `${dir}` : 'none';
+        if (curveKey !== lastCurveKey) {
+          lastCurveKey = curveKey;
+          if (show) {
+            curveBoxRef.current.style.display = 'inline-flex';
+            curveArrowRef.current.textContent = dir > 0 ? '↶' : '↷';
+            curveLabelRef.current.textContent = dir > 0 ? 'SOL' : 'SAĞ';
+          } else {
+            curveBoxRef.current.style.display = 'none';
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [visible, drivingMode]);
+
+  if (!visible) return null;
+
+  return (
+    <div className="stage-pill-hud" aria-label="Yol sürüş özeti">
+      <div className="stage-pill-row">
+        <span className="stage-pill-dist">
+          <strong ref={distRef}>0.00 km</strong>
+        </span>
+        {drivingMode === 'highway' && (
+          <span className="stage-pill-time">MAKAS {TR_INT.format(makasScore)}</span>
+        )}
+        {drivingMode === 'topspeed' && <span className="stage-pill-time">HIZ PİSTİ</span>}
+        <span ref={curveBoxRef} className="stage-pill-curve" style={{ display: 'none' }}>
+          <span ref={curveArrowRef} className="stage-pill-curve-arrow" aria-hidden="true">
+            ↶
+          </span>
+          <strong ref={curveLabelRef}>SOL</strong>
+        </span>
+      </div>
+    </div>
+  );
+});
+
+/* ==================== DRIVE MODE: ESC PAUSE MENU ==================== */
+const DrivePauseMenu = memo(function DrivePauseMenu({
+  closing,
+  onResume,
+  onResetRoad,
+  onReturnGarage,
+}: {
+  closing?: boolean;
+  onResume: () => void;
+  onResetRoad: () => void;
+  onReturnGarage: () => void;
+}) {
+  const [quickOpen, setQuickOpen] = useState(false);
+  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
+  const paintId = useConfiguratorStore((s) => s.paintId);
+  const customPaintHex = useConfiguratorStore((s) => s.customPaintHex);
+  const absEnabled = useConfiguratorStore((s) => s.absEnabled);
+  const tcsEnabled = useConfiguratorStore((s) => s.tcsEnabled);
+  const transmissionMode = useConfiguratorStore((s) => s.transmissionMode);
+  const setPaintId = useConfiguratorStore((s) => s.setPaintId);
+  const toggleAbs = useConfiguratorStore((s) => s.toggleAbs);
+  const toggleTcs = useConfiguratorStore((s) => s.toggleTcs);
+  const toggleTransmissionMode = useConfiguratorStore((s) => s.toggleTransmissionMode);
+
+  const car = getCarById(activeCarId);
+
+  return (
+    <div className={`pause-overlay ${closing ? 'closing' : ''}`} role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div className="pause-card">
+        <div className="pause-head">
+          <h2 id="pause-title" className="pause-title">
+            DURAKLATILDI
+          </h2>
+          <span className="pause-sub">{car.shortLabel}</span>
+        </div>
+
+        <div className="pause-actions">
+          <button type="button" className="pause-btn primary" onClick={onResume}>
+            <span>Devam Et</span>
+            <kbd>ESC</kbd>
+          </button>
+          <button type="button" className="pause-btn" onClick={onResetRoad}>
+            <span>Yola Sıfırla</span>
+            <kbd>R</kbd>
+          </button>
+          <button
+            type="button"
+            className="pause-btn"
+            onClick={() => setQuickOpen((o) => !o)}
+          >
+            <span>Hızlı Boya / Ayar</span>
+            <span>{quickOpen ? '−' : '+'}</span>
+          </button>
+
+          {quickOpen && (
+            <div className="pause-quick-box">
+              <div className="pause-swatch-row">
+                {car.paints.map((p) => {
+                  const selected = !customPaintHex && p.id === paintId;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`ui-paint-swatch ${selected ? 'active' : ''}`}
+                      onClick={() => setPaintId(p.id)}
+                    >
+                      <span className="ui-paint-sample" style={{ background: p.hex }} />
+                      <span>{p.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="ui-btn-grid-3">
+                <button type="button" className={`ui-chip ${absEnabled ? 'active' : ''}`} onClick={toggleAbs}>
+                  ABS
+                </button>
+                <button type="button" className={`ui-chip ${tcsEnabled ? 'active' : ''}`} onClick={toggleTcs}>
+                  TCS
+                </button>
+                <button
+                  type="button"
+                  className={`ui-chip ${transmissionMode === 'manual' ? 'active' : ''}`}
+                  onClick={toggleTransmissionMode}
+                >
+                  {transmissionMode === 'manual' ? 'MT' : 'AT'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <button type="button" className="pause-btn danger" onClick={onReturnGarage}>
+            <span>Garaja Dön</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/* ==================== SHOWROOM: DRIVE MAP PICKER OVERLAY ==================== */
+const DriveMapPickerModal = memo(function DriveMapPickerModal({
+  closing,
+  preferredDriveVenue,
+  onSelectMapAndStart,
+  onCancel,
+}: {
+  closing?: boolean;
+  preferredDriveVenue: DrivableMapId;
+  onSelectMapAndStart: (mapId: DrivableMapId) => void;
+  onCancel: () => void;
+}) {
+  const gameMode = useConfiguratorStore((s) => s.gameMode);
+  const setGameMode = useConfiguratorStore((s) => s.setGameMode);
+  const bestTimeAttackSec = useConfiguratorStore((s) => s.bestTimeAttackSec);
+  const bestDriftScore = useConfiguratorStore((s) => s.bestDriftScore);
+  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
+  const car = getCarById(activeCarId);
+
+  return (
+    <div
+      className={`map-picker-overlay ${closing ? 'closing' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="map-picker-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
+    >
+      <div className="map-picker-panel">
+        <div className="map-picker-head">
+          <div className="map-picker-title-wrap">
+            <span className="map-picker-eyebrow">SÜRÜŞ BAŞLAT • {car.shortLabel}</span>
+            <h2 id="map-picker-title" className="map-picker-title">
+              HARİTA SEÇ
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            className="map-picker-cancel-btn"
+            onClick={onCancel}
+            aria-label="İptal ve Geri Dön (ESC)"
+          >
+            <ArrowLeft size={14} />
+            <span>İptal / Geri</span>
+            <kbd>ESC</kbd>
+          </button>
+        </div>
+
+        <div className="map-picker-grid" role="list" aria-label="Sürülebilir haritalar">
+          {DRIVE_MAP_OPTIONS.map((item, idx) => {
+            const isPreferred = item.id === preferredDriveVenue;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="listitem"
+                className={`map-picker-card sr-stagger-card ${isPreferred ? 'preferred' : ''}`}
+                style={{ '--stagger-i': idx } as CSSProperties}
+                onClick={() => onSelectMapAndStart(item.id)}
+              >
+                <VenuePreviewSvg venue={item.id} />
+                <span className="map-picker-card-scrim" aria-hidden="true" />
+                <span className="map-picker-card-top">
+                  <span className={`map-picker-tag ${item.accent}`}>{item.tag}</span>
+                  <span className="map-picker-launch-pill">
+                    <Play size={11} fill="currentColor" />
+                    <span>BAŞLAT</span>
+                  </span>
+                </span>
+                <span className="map-picker-card-copy">
+                  <strong>{item.label}</strong>
+                  <small>{item.desc}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="map-picker-footer">
+          <span className="map-picker-mode-label">OYUN MODU</span>
+          <div className="map-picker-mode-row" role="radiogroup" aria-label="Oyun modu seçimi">
+            {(
+              [
+                { id: 'free_roam', label: 'Serbest Sürüş', sub: 'Açık Yol' },
+                {
+                  id: 'time_attack',
+                  label: 'Time Attack',
+                  sub: bestTimeAttackSec ? formatStageTime(bestTimeAttackSec) : '3 Sektör',
+                },
+                {
+                  id: 'drift_challenge',
+                  label: 'Drift',
+                  sub: bestDriftScore > 0 ? TR_INT.format(bestDriftScore) : 'Kombo',
+                },
+              ] as const
+            ).map((gm) => {
+              const active = gameMode === gm.id;
+              return (
+                <button
+                  key={gm.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`map-picker-mode-pill ${active ? 'active' : ''}`}
+                  onClick={() => {
+                    v10Audio.playUiTick('tab');
+                    setGameMode(gm.id);
+                  }}
+                >
+                  <strong>{gm.label}</strong>
+                  <small>{gm.sub}</small>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/* ==================== MAIN OVERLAY ROOT ==================== */
+export const StudioOverlay = memo(function StudioOverlay() {
+  const activeMenuTab = useConfiguratorStore((s) => s.activeMenuTab);
+  const setActiveMenuTab = useConfiguratorStore((s) => s.setActiveMenuTab);
+  const setActiveTuningSubTab = useConfiguratorStore((s) => s.setActiveTuningSubTab);
+  const activeDrawer: DrawerId | null = activeMenuTab === 'none' ? null : activeMenuTab;
+
+  const [brandFilter, setBrandFilter] = useState<'all' | ShowroomBrandKey>('all');
+  const [modifyMajor, setModifyMajor] = useState<ModifyMajor>('motor');
+  const [motorSub, setMotorSub] = useState<MotorSubTab>('stage');
+  const [exteriorSub, setExteriorSub] = useState<ExteriorSubTab>('paint');
+  const [mapTab, setMapTab] = useState<MapTab>('venue');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('driving');
+  const [pauseOpen, setPauseOpen] = useState(false);
+  const [pauseClosing, setPauseClosing] = useState(false);
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
+  const [mapPickerClosing, setMapPickerClosing] = useState(false);
+  const [showroomExiting, setShowroomExiting] = useState(false);
+  const [driveExiting, setDriveExiting] = useState(false);
+  const [preferredDriveVenue, setPreferredDriveVenue] = useState<DrivableMapId>('mountain');
+  const transitionTimerRef = useRef<number | null>(null);
+  const pauseTimerRef = useRef<number | null>(null);
+  const mapPickerTimerRef = useRef<number | null>(null);
+  const mapPickerOpenRef = useRef(false);
+
+  useEffect(() => {
+    mapPickerOpenRef.current = mapPickerOpen;
+  }, [mapPickerOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+      if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
+      if (mapPickerTimerRef.current !== null) window.clearTimeout(mapPickerTimerRef.current);
+    };
+  }, []);
+
+  const openMapPickerSmooth = useCallback(() => {
+    if (mapPickerTimerRef.current !== null) {
+      window.clearTimeout(mapPickerTimerRef.current);
+      mapPickerTimerRef.current = null;
+    }
+    v10Audio.playUiTick('tab');
+    setActiveMenuTab('none');
+    setMapPickerClosing(false);
+    setMapPickerOpen(true);
+  }, [setActiveMenuTab]);
+
+  const closeMapPickerSmooth = useCallback(() => {
+    setMapPickerOpen((isOpen) => {
+      if (!isOpen) return false;
+      v10Audio.playUiTick('click');
+      setMapPickerClosing(true);
+      if (mapPickerTimerRef.current !== null) window.clearTimeout(mapPickerTimerRef.current);
+      mapPickerTimerRef.current = window.setTimeout(() => {
+        mapPickerTimerRef.current = null;
+        setMapPickerClosing(false);
+        setMapPickerOpen(false);
+      }, 175);
+      return true;
+    });
+  }, []);
+
+  const closePauseSmooth = useCallback(() => {
+    setPauseOpen((isOpen) => {
+      if (!isOpen) return false;
+      v10Audio.playUiTick('click');
+      setPauseClosing(true);
+      if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = window.setTimeout(() => {
+        pauseTimerRef.current = null;
+        setPauseClosing(false);
+        setPauseOpen(false);
+      }, 175);
+      return true;
+    });
+  }, []);
+
+  const openPauseSmooth = useCallback(() => {
+    if (pauseTimerRef.current !== null) {
+      window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+    }
+    v10Audio.playUiTick('tab');
+    setPauseClosing(false);
+    setPauseOpen(true);
+  }, []);
+
+  // Minimal atomic subscriptions at root (ZERO high-frequency RPM/speed/input subscriptions!)
+  const drivingMode = useConfiguratorStore((s) => s.drivingMode);
+  const nightMode = useConfiguratorStore((s) => s.nightMode);
+  const photoMode = useConfiguratorStore((s) => s.photoMode);
+  const crashed = useConfiguratorStore((s) => s.crashed);
+  const crashInfo = useConfiguratorStore((s) => s.crashInfo);
+  const mountainFinished = useConfiguratorStore((s) => s.mountainFinished);
+  const stageFinishSummary = useConfiguratorStore((s) => s.stageFinishSummary);
+  const gameMode = useConfiguratorStore((s) => s.gameMode);
+  const bestTimeAttackSec = useConfiguratorStore((s) => s.bestTimeAttackSec);
+  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
+  const tuningStage = useConfiguratorStore((s) => s.tuningStage);
+
+  const isDriveMode = drivingMode !== 'static';
   const activeCar = getCarById(activeCarId);
-  const activeDrivetrain = getCarDrivetrain(activeCar.id);
-  const tunedPerf = useMemo(
-    () => computeTunedPerformance(activeCar, activeDrivetrain, tuningStage),
-    [activeCar, activeDrivetrain, tuningStage],
-  );
-  const activeBrand = getCarBrand(activeCar);
-  const activeBrandKey = getShowroomBrandKey(activeCar);
-  const activeCountry = getBrandCountryTheme(activeBrandKey);
-  const [brandTab, setBrandTab] = useState<ShowroomBrandKey>(activeBrandKey);
-  const activePaint = getCarPaintById(activeCar, paintId);
-  const anyDoorOpen = areAnyDoorsOpen(doors);
-  const isCoupe = activeCar.bodyStyle === 'coupe';
 
-  const preloadByUrl = useCallback((url: string | undefined) => {
-    if (url) requestGlbPreload(url, (u) => useGLTF.preload(u));
-  }, []);
-
-  // Do NOT wrap selectCar in startTransition: ActiveCarStage already uses useDeferredValue so the
-  // UI card & telemetry highlight in 1 frame while the previous 3D car stays at 60 FPS during GLB load!
-  const handleSelectCar = useCallback(
-    (id: BmwCarId) => {
-      selectCar(id);
-    },
-    [selectCar],
-  );
-
-  const handleSelectBrand = useCallback((brand: ShowroomBrandKey) => {
-    startTransition(() => {
-      setBrandTab(brand);
-    });
-  }, []);
-
-  // Keep brand tab aligned when cycling cars
-  useEffect(() => {
-    setBrandTab(activeBrandKey);
-  }, [activeBrandKey]);
-
-  // Auto-collapse big bottom dock when actively driving on Highway so road stays 100% clear!
-  useEffect(() => {
-    if (drivingMode === 'highway') {
-      setDockCollapsed(true);
-    } else if (drivingMode === 'static' && seatedSeat === 'none') {
-      setDockCollapsed(false);
-    }
-  }, [drivingMode, seatedSeat]);
-
-  const handleCycleCar = (dir: -1 | 1) => {
-    const idx = BMW_FLEET.findIndex((c) => c.id === activeCarId);
-    const nextIdx = (idx + dir + BMW_FLEET.length) % BMW_FLEET.length;
-    handleSelectCar(BMW_FLEET[nextIdx].id);
-  };
-
-  const handleCycleTab = (dir: -1 | 1) => {
-    startTransition(() => {
-      setShowroomTab((cur) => {
-        const idx = SHOWROOM_TABS.findIndex((t) => t.id === cur);
-        const next = SHOWROOM_TABS[(idx + dir + SHOWROOM_TABS.length) % SHOWROOM_TABS.length];
-        return next.id;
-      });
-      setDockCollapsed(false);
-    });
-  };
-
-  // Sync document theme attribute
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', nightMode ? 'dark' : 'light');
   }, [nightMode]);
 
-  // Multi-key keyboard driving + showroom navigation controls
-  const heldKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    v10Audio.setVolume(useConfiguratorStore.getState().volume);
+  }, []);
 
+  useEffect(() => {
+    if (isDriveMode) {
+      setActiveMenuTab('none');
+      setPauseOpen(false);
+      setMapPickerOpen(false);
+      setMapPickerClosing(false);
+    } else {
+      setPauseOpen(false);
+    }
+  }, [isDriveMode, setActiveMenuTab]);
+
+  const heldKeysRef = useRef<Set<string>>(new Set());
+  const brandStripRef = useRef<HTMLDivElement>(null);
+  const modifySubTabsRef = useRef<HTMLDivElement>(null);
+  const mapTabsRef = useRef<HTMLDivElement>(null);
+  const settingsTabsRef = useRef<HTMLDivElement>(null);
+
+  const brandIndicatorRef = useSlidingIndicator(brandStripRef, `${activeDrawer}-${brandFilter}`);
+  const modifyIndicatorRef = useSlidingIndicator(
+    modifySubTabsRef,
+    `${activeDrawer}-${modifyMajor}-${motorSub}-${exteriorSub}`,
+  );
+  const mapIndicatorRef = useSlidingIndicator(mapTabsRef, `${activeDrawer}-${mapTab}`);
+  const settingsIndicatorRef = useSlidingIndicator(
+    settingsTabsRef,
+    `${activeDrawer}-${settingsTab}`,
+  );
+
+  const scrollBrandStrip = useCallback((dir: -1 | 1) => {
+    brandStripRef.current?.scrollBy({ left: dir * 260, behavior: 'smooth' });
+  }, []);
+
+  const startDriveSession = useCallback(
+    (target?: 'mountain' | 'highway' | 'topspeed' | 'dyno', modeOverride?: GameMode) => {
+      const dest = target ?? preferredDriveVenue;
+      const st = useConfiguratorStore.getState();
+      v10Audio.playUiTick('click');
+      heldKeysRef.current.clear();
+      setActiveMenuTab('none');
+      setPauseOpen(false);
+      setPauseClosing(false);
+
+      const commitDrive = () => {
+        setShowroomExiting(false);
+        setMapPickerOpen(false);
+        setMapPickerClosing(false);
+        startTransition(() => {
+          if (dest === 'mountain') {
+            st.startMountainGameMode(modeOverride ?? st.gameMode);
+          } else {
+            st.setDrivingMode(dest as DrivingMode);
+          }
+        });
+        window.requestAnimationFrame(() => {
+          v10Audio.setVolume(st.volume);
+          v10Audio.start();
+        });
+      };
+
+      if (st.drivingMode === 'static') {
+        setShowroomExiting(true);
+        if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = window.setTimeout(() => {
+          transitionTimerRef.current = null;
+          commitDrive();
+        }, 175);
+      } else {
+        commitDrive();
+      }
+    },
+    [preferredDriveVenue, setActiveMenuTab],
+  );
+
+  const handleSelectMapAndStart = useCallback(
+    (mapId: DrivableMapId) => {
+      if (mapPickerTimerRef.current !== null) {
+        window.clearTimeout(mapPickerTimerRef.current);
+        mapPickerTimerRef.current = null;
+      }
+      setPreferredDriveVenue(mapId);
+      setMapPickerClosing(true);
+      startDriveSession(mapId);
+    },
+    [startDriveSession],
+  );
+
+  const handleSelectVenue = useCallback((id: VenueId) => {
+    const st = useConfiguratorStore.getState();
+    if (id === 'mountain' || id === 'highway' || id === 'topspeed' || id === 'dyno') {
+      setPreferredDriveVenue(id);
+      return;
+    }
+    startTransition(() => {
+      st.setVenueId(id);
+    });
+  }, []);
+
+  const handleSelectGameMode = useCallback((mode: GameMode) => {
+    useConfiguratorStore.getState().setGameMode(mode);
+  }, []);
+
+  const handleEngineToggle = useCallback(() => {
+    const st = useConfiguratorStore.getState();
+    if (st.engineRunning) {
+      v10Audio.stop();
+      st.setEngineRunning(false);
+    } else {
+      v10Audio.setVolume(st.volume);
+      v10Audio.start();
+      st.setEngineRunning(true);
+    }
+  }, []);
+
+  const handleReturnGarage = useCallback(() => {
+    v10Audio.playUiTick('click');
+    heldKeysRef.current.clear();
+    setPauseOpen(false);
+    setPauseClosing(false);
+    setDriveExiting(true);
+    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+    transitionTimerRef.current = window.setTimeout(() => {
+      transitionTimerRef.current = null;
+      setDriveExiting(false);
+      startTransition(() => {
+        useConfiguratorStore.getState().setDrivingMode('static');
+      });
+    }, 175);
+  }, []);
+
+  const handleResetRoad = useCallback(() => {
+    heldKeysRef.current.clear();
+    setPauseOpen(false);
+    useConfiguratorStore.getState().resetVehicleToRoad();
+  }, []);
+
+  const handleTogglePrimary = useCallback(
+    (id: DrawerId) => {
+      v10Audio.playUiTick('tab');
+      const cur = useConfiguratorStore.getState().activeMenuTab;
+      const next: ActiveMenuTab = cur === id ? 'none' : id;
+      startTransition(() => {
+        if (next === 'tuning') {
+          setActiveTuningSubTab(resolveTuningCameraSub(modifyMajor, motorSub, exteriorSub));
+        } else {
+          setActiveMenuTab(next);
+        }
+      });
+    },
+    [modifyMajor, motorSub, exteriorSub, setActiveMenuTab, setActiveTuningSubTab],
+  );
+
+  const handlePhotoDownload = useCallback(() => {
+    const capture = (window as unknown as { __captureStudioPng?: () => string }).__captureStudioPng;
+    if (!capture) return;
+    const dataUrl = capture();
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `performans-garaji-${activeCar.id}-${tuningStage}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }, [activeCar.id, tuningStage]);
+
+  // Unified keyboard handler
   useEffect(() => {
     const syncKeysToStore = () => {
       const keys = heldKeysRef.current;
       const st = useConfiguratorStore.getState();
+      const onRoad = isRoadDrivingMode(st.drivingMode);
 
-      const gasHeld = keys.has('Space') || keys.has('KeyW') || keys.has('ArrowUp');
+      const gasHeld = keys.has('KeyW') || keys.has('ArrowUp') || (!onRoad && keys.has('Space'));
       const brakeHeld = keys.has('KeyS') || keys.has('ArrowDown');
+      const handbrakeHeld = onRoad && keys.has('Space');
       const leftHeld = keys.has('KeyA') || keys.has('ArrowLeft');
       const rightHeld = keys.has('KeyD') || keys.has('ArrowRight');
 
-      if (st.engineRunning) {
-        setRevving(gasHeld);
-      }
-      setBraking(brakeHeld);
-      if (st.drivingMode === 'highway') {
-        const nextSteer = leftHeld && !rightHeld ? 1 : rightHeld && !leftHeld ? -1 : 0;
-        setSteerDir(nextSteer);
+      if (st.engineRunning) st.setRevving(gasHeld);
+      st.setBraking(brakeHeld);
+      st.setHandbrake(handbrakeHeld);
+      if (onRoad) {
+        st.setSteerDir(rightHeld && !leftHeld ? 1 : leftHeld && !rightHeld ? -1 : 0);
       } else {
-        setSteerDir(0);
+        st.setSteerDir(0);
       }
     };
 
@@ -1054,64 +2630,121 @@ export function StudioOverlay() {
       if (document.activeElement?.tagName === 'INPUT') return;
       const st = useConfiguratorStore.getState();
 
-      // Photo Mode (P to toggle, Escape to exit)
       if (e.code === 'KeyP' && !e.repeat) {
         e.preventDefault();
         st.togglePhotoMode();
         return;
       }
-      if (e.code === 'Escape' && st.photoMode) {
+
+      if (e.code === 'Escape' && !e.repeat) {
         e.preventDefault();
-        st.setPhotoMode(false);
+        if (st.photoMode) {
+          st.setPhotoMode(false);
+          return;
+        }
+        if (st.drivingMode === 'static') {
+          if (mapPickerOpenRef.current) {
+            closeMapPickerSmooth();
+          } else {
+            st.setActiveMenuTab('none');
+          }
+        } else if (!st.crashed && st.mountainFinished === null) {
+          heldKeysRef.current.clear();
+          st.setRevving(false);
+          st.setBraking(false);
+          st.setHandbrake(false);
+          st.setSteerDir(0);
+          setPauseOpen((isOpen) => {
+            if (isOpen) {
+              v10Audio.playUiTick('click');
+              setPauseClosing(true);
+              if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
+              pauseTimerRef.current = window.setTimeout(() => {
+                pauseTimerRef.current = null;
+                setPauseClosing(false);
+                setPauseOpen(false);
+              }, 175);
+              return true;
+            }
+            v10Audio.playUiTick('tab');
+            setPauseClosing(false);
+            return true;
+          });
+        }
         return;
       }
 
-      // Quick restart shortcut (R or Enter) on highway crash screen
-      if (st.crashed && st.drivingMode === 'highway') {
+      if (st.crashed && isRoadDrivingMode(st.drivingMode)) {
         if (e.code === 'KeyR' || e.code === 'Enter') {
           e.preventDefault();
           heldKeysRef.current.clear();
-          st.restartHighway();
+          if (st.drivingMode === 'mountain') st.restartMountain();
+          else st.restartHighway();
           v10Audio.setVolume(st.volume);
           v10Audio.start();
         }
         return;
       }
 
-      // LB/RB-style Tab Cycle (Q / E) & Dock Toggle (M) + VAREX (V) + Selektör (F) + Horn (H)
       if (!e.repeat) {
-        if (e.code === 'KeyQ') {
+        const drivingActive = st.drivingMode !== 'static';
+
+        if (e.code === 'KeyR' && isRoadDrivingMode(st.drivingMode)) {
           e.preventDefault();
-          startTransition(() => {
-            setShowroomTab((cur) => {
-              const idx = SHOWROOM_TABS.findIndex((t) => t.id === cur);
-              return SHOWROOM_TABS[(idx - 1 + SHOWROOM_TABS.length) % SHOWROOM_TABS.length].id;
-            });
-            setDockCollapsed(false);
-          });
+          heldKeysRef.current.clear();
+          setPauseOpen(false);
+          st.resetVehicleToRoad();
           return;
         }
-        if (e.code === 'KeyE') {
+        if (e.code === 'KeyG' && drivingActive) {
           e.preventDefault();
-          startTransition(() => {
-            setShowroomTab((cur) => {
-              const idx = SHOWROOM_TABS.findIndex((t) => t.id === cur);
-              return SHOWROOM_TABS[(idx + 1) % SHOWROOM_TABS.length].id;
-            });
-            setDockCollapsed(false);
-          });
+          st.toggleTransmissionMode();
           return;
         }
-        if (e.code === 'KeyM') {
+        if (e.code === 'KeyX' && drivingActive) {
           e.preventDefault();
-          setDockCollapsed((c) => !c);
+          const on = st.absEnabled || st.tcsEnabled;
+          if (on) {
+            if (st.absEnabled) st.toggleAbs();
+            if (st.tcsEnabled) st.toggleTcs();
+          } else {
+            if (!st.absEnabled) st.toggleAbs();
+            if (!st.tcsEnabled) st.toggleTcs();
+          }
+          return;
+        }
+        if (e.code === 'KeyL') {
+          e.preventDefault();
+          st.toggleHeadlights();
+          return;
+        }
+        if (drivingActive && st.transmissionMode === 'manual') {
+          if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+            e.preventDefault();
+            st.queueManualShift(1);
+            return;
+          }
+          if (e.code === 'KeyQ' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
+            e.preventDefault();
+            st.queueManualShift(-1);
+            return;
+          }
+        }
+        if (e.code === 'KeyC') {
+          e.preventDefault();
+          st.cycleDriveCameraMode();
+          return;
+        }
+        if (e.code === 'KeyT') {
+          e.preventDefault();
+          st.toggleTelemetryVisible();
           return;
         }
         if (e.code === 'KeyV') {
           e.preventDefault();
-          const nextVarex = !st.varexOpen;
+          const next = !st.varexOpen;
           st.toggleVarex();
-          v10Audio.setVarexOpen(nextVarex, true);
+          v10Audio.setVarexOpen(next, true);
           return;
         }
         if (e.code === 'KeyF') {
@@ -1125,6 +2758,28 @@ export function StudioOverlay() {
           v10Audio.playHorn(getCarBrand(getCarById(st.activeCarId)));
           return;
         }
+        if (e.code === 'KeyU' && st.drivingMode === 'mountain') {
+          e.preventDefault();
+          heldKeysRef.current.clear();
+          st.turnAroundMountain();
+          return;
+        }
+        if (e.code === 'F3') {
+          e.preventDefault();
+          st.togglePhysicsDebug();
+          return;
+        }
+        if (e.code === 'F4') {
+          e.preventDefault();
+          st.togglePerfMonitor();
+          return;
+        }
+      }
+
+      if (e.code === 'KeyB') {
+        e.preventDefault();
+        liveDriveMotion.lookBackActive = true;
+        return;
       }
 
       if (!isDrivingKey(e.code)) return;
@@ -1133,7 +2788,7 @@ export function StudioOverlay() {
         e.code === 'KeyS' ||
         e.code === 'ArrowDown' ||
         ((e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp') && st.engineRunning) ||
-        st.drivingMode === 'highway';
+        isRoadDrivingMode(st.drivingMode);
       if (!shouldCapture) return;
 
       e.preventDefault();
@@ -1145,122 +2800,38 @@ export function StudioOverlay() {
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (document.activeElement?.tagName === 'INPUT') return;
+      if (e.code === 'KeyB') {
+        e.preventDefault();
+        liveDriveMotion.lookBackActive = false;
+        return;
+      }
       if (!isDrivingKey(e.code)) return;
-
       if (heldKeysRef.current.has(e.code)) {
         e.preventDefault();
         heldKeysRef.current.delete(e.code);
         syncKeysToStore();
-      } else if (e.code === 'Space' && useConfiguratorStore.getState().engineRunning) {
-        e.preventDefault();
-        setRevving(false);
       }
     };
 
-    const onWindowBlur = () => {
+    const onBlur = () => {
       heldKeysRef.current.clear();
-      setRevving(false);
-      setBraking(false);
-      setSteerDir(0);
+      liveDriveMotion.lookBackActive = false;
+      const st = useConfiguratorStore.getState();
+      st.setRevving(false);
+      st.setBraking(false);
+      st.setHandbrake(false);
+      st.setSteerDir(0);
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('blur', onBlur);
     };
-  }, [setRevving, setBraking, setSteerDir]);
-
-  const handleEngineToggle = () => {
-    if (engineRunning) {
-      v10Audio.stop();
-      setEngineRunning(false);
-    } else {
-      v10Audio.setVolume(volume);
-      v10Audio.start();
-      setEngineRunning(true);
-    }
-  };
-
-  const handleVolumeChange = (nextVol: number) => {
-    setVolume(nextVol);
-    v10Audio.setVolume(nextVol);
-  };
-
-  const handleDrivingModeSelect = (mode: DrivingMode) => {
-    setDrivingMode(mode);
-    if (mode !== 'static') {
-      v10Audio.setVolume(volume);
-      v10Audio.start();
-    }
-  };
-
-  const handleVenueSelect = (id: VenueId) => {
-    startTransition(() => {
-      setVenueId(id);
-    });
-    if (id === 'dyno' || id === 'highway') {
-      // Defer WebAudio graph start by 1 animation frame so the venue swap paints with zero main-thread audio stall
-      window.requestAnimationFrame(() => {
-        v10Audio.setVolume(volume);
-        v10Audio.start();
-      });
-    }
-  };
-
-  const handleRestartHighway = () => {
-    heldKeysRef.current.clear();
-    restartHighway();
-    v10Audio.setVolume(volume);
-    v10Audio.start();
-  };
-
-  const handleVarexToggle = () => {
-    const next = !varexOpen;
-    toggleVarex();
-    v10Audio.setVarexOpen(next, true);
-  };
-
-  const handleHornPress = () => {
-    v10Audio.setVolume(volume);
-    v10Audio.playHorn(activeBrand);
-  };
-
-  const handlePhotoDownload = () => {
-    const capture = (window as unknown as { __captureStudioPng?: () => string }).__captureStudioPng;
-    if (!capture) return;
-    const dataUrl = capture();
-    const link = document.createElement('a');
-    link.href = dataUrl;
-    link.download = `performans-garaji-${activeCar.id}-${tuningStage}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  const venueLabel =
-    VENUE_OPTIONS.find((v) => v.id === venueId)?.label ?? 'Borusan';
-
-  const activeTabMeta =
-    SHOWROOM_TABS.find((t) => t.id === showroomTab) ?? SHOWROOM_TABS[0];
-
-  const renderVenueIcon = (id: VenueId) => {
-    switch (id) {
-      case 'borusan':
-        return <Building2 size={13} />;
-      case 'parking':
-        return <Warehouse size={13} />;
-      case 'highway':
-        return <Route size={13} />;
-      case 'dyno':
-        return <Activity size={13} />;
-      case 'studio':
-        return <Camera size={13} />;
-    }
-  };
+  }, []);
 
   if (photoMode) {
     return (
@@ -1268,22 +2839,15 @@ export function StudioOverlay() {
         <span className="photo-mode-badge">
           <Camera size={14} />
           <span>{activeCar.shortLabel}</span>
-          {tuningStage !== 'stock' && <strong className="photo-stage-tag">{tunedPerf.stageTag}</strong>}
         </span>
-        <button
-          type="button"
-          className="photo-action-btn primary"
-          onClick={handlePhotoDownload}
-          title="3D sahneyi yüksek çözünürlüklü PNG olarak indir"
-        >
+        <button type="button" className="photo-action-btn primary" onClick={handlePhotoDownload}>
           <Download size={14} />
           <span>PNG İndir</span>
         </button>
         <button
           type="button"
           className="photo-action-btn"
-          onClick={() => setPhotoMode(false)}
-          title="Fotoğraf modundan çık (P veya ESC)"
+          onClick={() => useConfiguratorStore.getState().setPhotoMode(false)}
         >
           <X size={14} />
           <span>Çık</span>
@@ -1293,1207 +2857,507 @@ export function StudioOverlay() {
     );
   }
 
-  const showSpecCard = !dockCollapsed && drivingMode !== 'highway' && seatedSeat === 'none';
-
   return (
-    <div className={`showroom-hud-shell ${dockCollapsed ? 'dock-collapsed' : 'dock-open'}`}>
-      {/* TOP AAA SHOWROOM HEADER BAR */}
-      <header className="showroom-topbar">
-        <div className="topbar-left">
-          <div className="topbar-emblem-wrap">
-            <BrandEmblemSvg brand={activeBrandKey} size={34} />
-            {activeBrandKey === 'bmw' && (
-              <span className="topbar-m-mark" aria-hidden="true">
-                <i className="s1" />
-                <i className="s2" />
-                <i className="s3" />
-                <b>M</b>
-              </span>
+    <>
+      <div className="ui-vignette" aria-hidden="true" />
+      <div className={`ui-root ${showroomExiting ? 'sr-exiting' : ''} ${driveExiting ? 'drv-exiting' : ''}`}>
+        {/* ==================== SHOWROOM / GARAJ MODU ==================== */}
+        {!isDriveMode && (
+          <>
+            {/* 1. SOL ÜST — ARAÇ TELEMETRİ BAŞLIĞI */}
+            <ShowroomHeader />
+
+            {/* 2. SAĞ ÜST — HIZLI ARAÇLAR & BAŞLATMA BUTONU */}
+            <ShowroomTopActions onStartDrive={openMapPickerSmooth} />
+
+            {/* HARİTA SEÇİM OVERLAY'İ ("SÜRÜŞE BAŞLA" TIKLANINCA AÇILIR) */}
+            {mapPickerOpen && (
+              <DriveMapPickerModal
+                closing={mapPickerClosing}
+                preferredDriveVenue={preferredDriveVenue}
+                onSelectMapAndStart={handleSelectMapAndStart}
+                onCancel={closeMapPickerSmooth}
+              />
             )}
-          </div>
-          <div className="topbar-divider" aria-hidden="true" />
-          <div className="topbar-titles">
-            <div className="topbar-title-row">
-              <h1 className="topbar-main-title">
-                {activeCar.fullName.toUpperCase()} <span className="topbar-pipe">|</span>{' '}
-                <span className="topbar-section-accent">{activeTabMeta.headerTitle}</span>
-              </h1>
-              <div className="car-cycle-group" role="group" aria-label="Hızlı araç değiştir">
-                <button
-                  type="button"
-                  className="car-cycle-btn"
-                  onClick={() => handleCycleCar(-1)}
-                  aria-label="Önceki araç"
-                  title="Önceki araç"
-                >
-                  <ChevronLeft size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="car-cycle-btn"
-                  onClick={() => handleCycleCar(1)}
-                  aria-label="Sonraki araç"
-                  title="Sonraki araç"
-                >
-                  <ChevronRight size={14} />
-                </button>
-              </div>
-            </div>
-            <div className="topbar-breadcrumb">
-              <span>{activeTabMeta.breadcrumb}</span>
-              <LiveDriveStatusPill />
-              {varexOpen && <span className="status-mini-pill varex-pill">VAREX AÇIK</span>}
-            </div>
-          </div>
-        </div>
 
-        {/* Top-Right Profile / Live Telemetry Box (RACER / CR / REP style!) */}
-        <div className="topbar-right">
-          <div className="topbar-profile-box">
-            <div className="profile-stat">
-              <span className="profile-stat-label">GÜÇ / STAGE</span>
-              <span className="profile-stat-val accent-gold">
-                {tunedPerf.horsepower} HP {tuningStage !== 'stock' ? `· ${tunedPerf.stageTag}` : ''}
-              </span>
-            </div>
-            <div className="profile-stat-sep" />
-            <div className="profile-stat">
-              <span className="profile-stat-label">MAKAS REKOR</span>
-              <span className="profile-stat-val">{bestMakasScore.toLocaleString('tr-TR')}</span>
-            </div>
-            <div className="profile-stat-sep" />
-            <div className="profile-stat">
-              <span className="profile-stat-label">MEKAN</span>
-              <span className="profile-stat-val accent-cyan">{venueLabel.toUpperCase()}</span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="topbar-icon-btn"
-            onClick={togglePhotoMode}
-            title="Fotoğraf Modu (P)"
-          >
-            <Camera size={14} />
-            <span>Fotoğraf</span>
-          </button>
-          <button
-            type="button"
-            className={`topbar-icon-btn ${dockCollapsed ? 'accent' : ''}`}
-            onClick={() => setDockCollapsed((c) => !c)}
-            title="Alt menüyü gizle / göster (M)"
-            aria-expanded={!dockCollapsed}
-          >
-            {dockCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-            <span>{dockCollapsed ? 'Menüyü Aç' : 'Gizle'}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* HORIZONTAL AAA NAVIGATION BAR (LB/Q — TABS — RB/E) */}
-      <nav className="showroom-nav-bar" role="tablist" aria-label="Showroom ana navigasyon">
-        <button
-          type="button"
-          className="nav-bumper-btn"
-          onClick={() => handleCycleTab(-1)}
-          title="Önceki sekme (Q)"
-          aria-label="Önceki sekme"
-        >
-          Q
-        </button>
-        <div className="showroom-nav-tabs">
-          {SHOWROOM_TABS.map((tab) => {
-            const active = showroomTab === tab.id && !dockCollapsed;
-            return (
+            {/* 3. SAĞ KENAR — DİKEY ANA NAVİGASYON RAYI */}
+            <nav className="sr-right-rail" aria-label="Ana menü">
               <button
-                key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                className={`showroom-nav-tab ${active ? 'active' : ''}`}
-                onClick={() => {
-                  startTransition(() => {
-                    setShowroomTab(tab.id);
-                    setDockCollapsed(false);
-                  });
-                }}
+                className={`sr-rail-btn ${activeDrawer === 'garage' ? 'active' : ''}`}
+                onClick={() => handleTogglePrimary('garage')}
+                aria-pressed={activeDrawer === 'garage'}
               >
-                {tab.label}
+                <WatermarkIcon name="garage" size={38} />
+                <Car size={20} />
+                <span>GARAJ</span>
               </button>
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          className="nav-bumper-btn"
-          onClick={() => handleCycleTab(1)}
-          title="Sonraki sekme (E)"
-          aria-label="Sonraki sekme"
-        >
-          E
-        </button>
-      </nav>
+              <button
+                type="button"
+                className={`sr-rail-btn ${activeDrawer === 'tuning' ? 'active' : ''}`}
+                onClick={() => handleTogglePrimary('tuning')}
+                aria-pressed={activeDrawer === 'tuning'}
+              >
+                <WatermarkIcon name="turbo" size={38} />
+                <Wrench size={20} />
+                <span>MODİFİYE</span>
+              </button>
+              <button
+                type="button"
+                className={`sr-rail-btn ${activeDrawer === 'map' ? 'active' : ''}`}
+                onClick={() => handleTogglePrimary('map')}
+                aria-pressed={activeDrawer === 'map'}
+              >
+                <WatermarkIcon name="mountain" size={38} />
+                <MapIcon size={20} />
+                <span>HARİTA</span>
+              </button>
+              <button
+                type="button"
+                className={`sr-rail-btn ${activeDrawer === 'settings' ? 'active' : ''}`}
+                onClick={() => handleTogglePrimary('settings')}
+                aria-pressed={activeDrawer === 'settings'}
+              >
+                <WatermarkIcon name="steering" size={38} />
+                <Settings size={20} />
+                <span>AYARLAR</span>
+              </button>
+            </nav>
 
-      {/* FLOATING LEFT TELEMETRY & PENTAGON RADAR CARD (Exact Forza/GT Mockup Style!) */}
-      {showSpecCard && (
-        <ShowroomTelemetryCard
-          car={activeCar}
-          stockDrivetrain={activeDrivetrain}
-          tunedPerf={tunedPerf}
-          stage={tuningStage}
-        />
-      )}
-
-      {/* Highway MAKAS Near-Miss Score, Record & Combo Toast */}
-      <MakasHudOverlay />
-
-      {/* Highway EDS Roadside Speed Radar Ticket & Camera Strobe Flash */}
-      <RadarTicketOverlay />
-
-      {/* Seated Quick Exit Pill (always visible when seated inside cabin) */}
-      {seatedSeat !== 'none' && dockCollapsed && (
-        <div className="seated-quick-bar">
-          <button
-            type="button"
-            className="bottom-pill-btn exit-seat-btn"
-            onClick={() => setSeatedSeat('none')}
-          >
-            <LogOut size={14} />
-            <span>Dışarı Çık</span>
-          </button>
-          {drivingMode === 'highway' && (
-            <button
-              type="button"
-              className="bottom-pill-btn"
-              onClick={() => startTransition(() => handleVenueSelect('borusan'))}
+            {/* 4. ALT KENAR — GENİŞ BAĞLAMSAL SEÇİCİ DOCK */}
+            <section
+              className={`sr-drawer ${activeDrawer ? '' : 'closed'}`}
+              aria-label="Bağlamsal alt menü"
+              aria-hidden={!activeDrawer}
             >
-              <Building2 size={14} />
-              <span>Borusan Showroom</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* FULL-WIDTH BOTTOM CINEMATIC DOCK (Matches all 3 Mockups!) */}
-      {!dockCollapsed && (
-        <section className="showroom-bottom-dock" aria-label="Showroom alt kontrol güvertesi">
-          {/* ============ TAB 1: GARAJ (MARKALAR + ARAÇ KARUSELİ) ============ */}
-          {showroomTab === 'garage' && (
-            <GarageDockSection
-              activeCarId={activeCarId}
-              activeCarFullName={activeCar.fullName}
-              brandTab={brandTab}
-              onSelectBrand={handleSelectBrand}
-              onSelectCar={handleSelectCar}
-              onPreloadUrl={preloadByUrl}
-            />
-          )}
-
-          {/* ============ TAB 2: MODİFİYE (EXACT MOCKUP 1: MOTOR / DIŞ GÖRÜNÜM + 4-COL DECK) ============ */}
-          {showroomTab === 'modify' && (
-            <div key="dock-modify" className="dock-tab-pane dock-modify-pane">
-              {/* Centered Twin Sub-Mode Cards (MOTOR vs DIŞ GÖRÜNÜM) */}
-              <div className="modify-subtabs" role="tablist" aria-label="Modifiye alt kategorisi">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={modifySubTab === 'motor'}
-                  className={`modify-subtab-card ${modifySubTab === 'motor' ? 'active' : ''}`}
-                  onClick={() => startTransition(() => setModifySubTab('motor'))}
-                >
-                  <span className="modify-subtab-icon">
-                    <span className="m-tri-stripes" aria-hidden="true">
-                      <i style={{ background: activeCountry.stripes[0] }} />
-                      <i style={{ background: activeCountry.stripes[1] }} />
-                      <i style={{ background: activeCountry.stripes[2] }} />
-                    </span>
-                    <Zap size={17} />
-                  </span>
-                  <span className="modify-subtab-copy">
-                    <strong>MOTOR</strong>
-                    <small>(MEKANİK &amp; GÜÇ)</small>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={modifySubTab === 'exterior'}
-                  className={`modify-subtab-card ${modifySubTab === 'exterior' ? 'active' : ''}`}
-                  onClick={() => startTransition(() => setModifySubTab('exterior'))}
-                >
-                  <span className="modify-subtab-icon">
-                    <Sparkles size={17} />
-                  </span>
-                  <span className="modify-subtab-copy">
-                    <strong>DIŞ GÖRÜNÜM</strong>
-                    <small>(TASARIM &amp; DIŞ AKSAM)</small>
-                  </span>
-                </button>
-              </div>
-
-              {/* SUBTAB A: MOTOR (CLEAN 3-COLUMN MECHANICAL & AUDIO DECK) */}
-              {modifySubTab === 'motor' && (
-                <div className="mod-deck-grid mod-deck-3">
-                  {/* Col 1: STAGE YAZILIM & VAREX */}
-                  <div className="mod-deck-col">
-                    <div className="section-header">
-                      <span className="section-title">
-                        <Zap size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                        STAGE YAZILIM &amp; VAREX
-                      </span>
-                      <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
-                        {tunedPerf.horsepower} HP · {tunedPerf.drivetrain.topSpeedKmh} km/h
-                      </span>
-                    </div>
-                    <div className="chip-grid-4" role="radiogroup" aria-label="Motor Stage Tuning Yazılımı">
-                      {TUNING_STAGES.map((stg) => (
+              {activeDrawer && (
+                <>
+                  <div className="sr-tier2-bar">
+                    {activeDrawer === 'garage' && (
+                      <div className="sr-tier2-scroll-wrap">
                         <button
-                          key={stg.id}
                           type="button"
-                          role="radio"
-                          aria-checked={tuningStage === stg.id}
-                          className={`studio-chip stage-chip ${tuningStage === stg.id ? 'active' : ''} stage-${stg.id}`}
-                          onClick={() => setTuningStage(stg.id)}
-                          title={stg.description}
+                          className="sr-tier2-arrow"
+                          onClick={() => scrollBrandStrip(-1)}
+                          aria-label="Markaları sola kaydır"
+                          title="Sola kaydır"
                         >
-                          {stg.shortLabel}
+                          <ChevronLeft size={15} />
                         </button>
-                      ))}
-                    </div>
-                    <div className="tuning-stats-strip">
-                      <span>
-                        <strong>{tunedPerf.horsepower}</strong> HP
-                        {tunedPerf.horsepower > activeCar.horsepower && (
-                          <em className="tuning-delta">+{tunedPerf.horsepower - activeCar.horsepower}</em>
-                        )}
-                      </span>
-                      <span>
-                        <strong>{tunedPerf.torqueNm}</strong> Nm
-                      </span>
-                      <span>
-                        0-100: <strong>{tunedPerf.drivetrain.zeroToHundredSec}s</strong>
-                      </span>
-                      {tunedPerf.hasTurboBov && <span className="bov-badge">BOV</span>}
-                    </div>
-                    <button
-                      type="button"
-                      className={`varex-toggle-btn ${varexOpen ? 'open' : ''}`}
-                      onClick={handleVarexToggle}
-                      aria-pressed={varexOpen}
-                      title="VAREX Vanalı Egzoz (V tuşu)"
-                    >
-                      <Wind size={14} />
-                      <span>{varexOpen ? 'VAREX Egzoz Açık (Düz Boru)' : 'VAREX Egzoz Kapalı (V)'}</span>
-                      <kbd>V</kbd>
-                    </button>
-                  </div>
-
-                  {/* Col 2: HIZLI SÜRÜŞ AKSİYONLARI */}
-                  <div className="mod-deck-col">
-                    <div className="section-header">
-                      <span className="section-title">
-                        <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                        HIZLI AKSİYONLAR
-                      </span>
-                      <span className="section-meta">{varexOpen ? 'VAREX Açık' : 'Hazır'}</span>
-                    </div>
-                    <div className="chip-grid-2">
-                      <button
-                        type="button"
-                        className="studio-chip"
-                        onClick={triggerSelektorFlash}
-                        title="Selektör çak (F)"
-                      >
-                        <Sparkles size={13} />
-                        <span>Selektör (F)</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="studio-chip"
-                        onClick={handleHornPress}
-                        title="Korna çal (H)"
-                      >
-                        <Bell size={13} />
-                        <span>Korna (H)</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Col 3: MOTOR SESİ & KONTROL */}
-                  <div className="mod-deck-col">
-                    <div className="section-header">
-                      <span className="section-title">
-                        <Volume2 size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                        {activeCar.engineLabel} SESİ
-                      </span>
-                      <span className="section-meta">
-                        {engineRunning ? 'Çalışıyor' : 'Kapalı'}
-                      </span>
-                    </div>
-                    <EngineRpmBar redlineRpm={activeCar.redlineRpm} />
-                    <EnginePedalControls
-                      engineCode={activeCar.engineCode}
-                      onEngineToggle={handleEngineToggle}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* SUBTAB B: DIŞ GÖRÜNÜM (4-COLUMN EXTERIOR DECK) */}
-              {modifySubTab === 'exterior' && (
-                <div className="mod-deck-grid">
-                  {/* Col 1: BOYA & KAPLAMA */}
-                  <div className="mod-deck-col">
-                    <div className="section-header">
-                      <span className="section-title">BOYA &amp; KAPLAMA</span>
-                      <span className="section-meta">
-                        {customPaintHex ? customPaintHex.toUpperCase() : activePaint.name}
-                      </span>
-                    </div>
-                    <div className="paint-grid compact-paint-grid" role="radiogroup" aria-label="Araç boya rengi">
-                      {activeCar.paints.map((p) => {
-                        const isSelected = !customPaintHex && p.id === paintId;
-                        return (
+                        <div
+                          ref={brandStripRef}
+                          className="sr-tier2-tabs"
+                          role="tablist"
+                          aria-label="Marka filtresi"
+                        >
                           <button
-                            key={p.id}
                             type="button"
-                            role="radio"
-                            aria-checked={isSelected}
-                            className={`paint-swatch-btn ${isSelected ? 'active' : ''}`}
-                            onClick={() => setPaintId(p.id)}
-                            title={`${p.name} — ${p.oemName}`}
+                            role="tab"
+                            aria-selected={brandFilter === 'all'}
+                            className={`sr-tier2-btn ${brandFilter === 'all' ? 'active' : ''}`}
+                            onClick={() => {
+                              v10Audio.playUiTick('tab');
+                              startTransition(() => setBrandFilter('all'));
+                            }}
                           >
-                            <span
-                              className="paint-dot"
-                              style={{ background: p.hex, borderColor: p.swatchBorder }}
-                            />
-                            <span className="paint-label">{p.name}</span>
+                            <span>Tümü</span>
+                            <span className="sr-tier2-count">{BMW_FLEET.length}</span>
                           </button>
-                        );
-                      })}
-                    </div>
-                    <div className="paint-custom-row">
-                      <div className="chip-grid-4" style={{ flex: 1 }}>
-                        {PAINT_FINISH_OPTIONS.map((fin) => (
+                          {SHOWROOM_BRAND_GROUPS.map((group) => (
+                            <button
+                              key={group.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={brandFilter === group.id}
+                              className={`sr-tier2-btn ${brandFilter === group.id ? 'active' : ''}`}
+                              onClick={() => {
+                                v10Audio.playUiTick('tab');
+                                startTransition(() => setBrandFilter(group.id));
+                              }}
+                            >
+                              <BrandEmblemSvg brand={group.id} size={16} />
+                              <span>{group.label}</span>
+                              <span className="sr-tier2-count">{group.cars.length}</span>
+                            </button>
+                          ))}
+                          <span ref={brandIndicatorRef} className="sr-tab-indicator" aria-hidden="true" />
+                        </div>
+                        <button
+                          type="button"
+                          className="sr-tier2-arrow"
+                          onClick={() => scrollBrandStrip(1)}
+                          aria-label="Markaları sağa kaydır"
+                          title="Sağa kaydır"
+                        >
+                          <ChevronRight size={15} />
+                        </button>
+                      </div>
+                    )}
+
+                    {activeDrawer === 'tuning' && (
+                      <div className="mod-tier2-group">
+                        <div className="mod-major-switch" role="tablist" aria-label="Modifiye ana kategori">
                           <button
-                            key={fin.id}
                             type="button"
-                            className={`studio-chip ${paintFinish === fin.id ? 'active' : ''}`}
-                            onClick={() => setPaintFinish(fin.id)}
+                            role="tab"
+                            aria-selected={modifyMajor === 'motor'}
+                            className={`mod-major-btn ${modifyMajor === 'motor' ? 'active' : ''}`}
+                            onClick={() => {
+                              v10Audio.playUiTick('tab');
+                              startTransition(() => setModifyMajor('motor'));
+                              setActiveTuningSubTab(resolveTuningCameraSub('motor', motorSub, exteriorSub));
+                            }}
                           >
-                            {fin.label}
+                            <WatermarkIcon name="turbo" size={30} />
+                            <Zap size={14} />
+                            <span>MOTOR</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={modifyMajor === 'exterior'}
+                            className={`mod-major-btn ${modifyMajor === 'exterior' ? 'active' : ''}`}
+                            onClick={() => {
+                              v10Audio.playUiTick('tab');
+                              startTransition(() => setModifyMajor('exterior'));
+                              setActiveTuningSubTab(resolveTuningCameraSub('exterior', motorSub, exteriorSub));
+                            }}
+                          >
+                            <WatermarkIcon name="paint" size={30} />
+                            <Sparkles size={14} />
+                            <span>DIŞ GÖRÜNÜM</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={modifyMajor === 'inspect'}
+                            className={`mod-major-btn ${modifyMajor === 'inspect' ? 'active' : ''}`}
+                            onClick={() => {
+                              v10Audio.playUiTick('tab');
+                              startTransition(() => setModifyMajor('inspect'));
+                              setActiveTuningSubTab('inspect');
+                            }}
+                          >
+                            <WatermarkIcon name="door" size={30} />
+                            <Eye size={14} />
+                            <span>İNCELEME</span>
+                          </button>
+                        </div>
+
+                        {modifyMajor !== 'inspect' && (
+                          <>
+                            <span className="mod-tier2-sep" aria-hidden="true" />
+                            <div
+                              ref={modifySubTabsRef}
+                              className="sr-tier2-tabs"
+                              role="tablist"
+                              aria-label="Modifiye alt sekmeleri"
+                            >
+                              {modifyMajor === 'motor'
+                                ? MOTOR_SUBTABS.map((t) => (
+                                    <button
+                                      key={t.id}
+                                      type="button"
+                                      role="tab"
+                                      aria-selected={motorSub === t.id}
+                                      className={`sr-tier2-btn ${motorSub === t.id ? 'active' : ''}`}
+                                      onClick={() => {
+                                        v10Audio.playUiTick('tab');
+                                        startTransition(() => setMotorSub(t.id));
+                                        setActiveTuningSubTab(resolveTuningCameraSub('motor', t.id, exteriorSub));
+                                      }}
+                                    >
+                                      <WatermarkIcon name={t.wm} size={28} />
+                                      <span>{t.label}</span>
+                                    </button>
+                                  ))
+                                : EXTERIOR_SUBTABS.map((t) => (
+                                    <button
+                                      key={t.id}
+                                      type="button"
+                                      role="tab"
+                                      aria-selected={exteriorSub === t.id}
+                                      className={`sr-tier2-btn ${exteriorSub === t.id ? 'active' : ''}`}
+                                      onClick={() => {
+                                        v10Audio.playUiTick('tab');
+                                        startTransition(() => setExteriorSub(t.id));
+                                        setActiveTuningSubTab(resolveTuningCameraSub('exterior', motorSub, t.id));
+                                      }}
+                                    >
+                                      <WatermarkIcon name={t.wm} size={28} />
+                                      <span>{t.label}</span>
+                                    </button>
+                                  ))}
+                              <span ref={modifyIndicatorRef} className="sr-tab-indicator" aria-hidden="true" />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {activeDrawer === 'map' && (
+                      <div
+                        ref={mapTabsRef}
+                        className="sr-tier2-tabs"
+                        role="tablist"
+                        aria-label="Harita ve mod sekmeleri"
+                      >
+                        {(
+                          [
+                            { id: 'venue', label: 'MEKAN & MOD', wm: 'mountain' as WatermarkIconName },
+                            { id: 'atmosphere', label: 'ATMOSFER', wm: 'sun' as WatermarkIconName },
+                            { id: 'rules', label: 'TRAFİK & KURALLAR', wm: 'traffic' as WatermarkIconName },
+                          ] as const
+                        ).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={mapTab === t.id}
+                            className={`sr-tier2-btn ${mapTab === t.id ? 'active' : ''}`}
+                            onClick={() => {
+                              v10Audio.playUiTick('tab');
+                              startTransition(() => setMapTab(t.id));
+                            }}
+                          >
+                            <WatermarkIcon name={t.wm} size={28} />
+                            <span>{t.label}</span>
                           </button>
                         ))}
+                        <span ref={mapIndicatorRef} className="sr-tab-indicator" aria-hidden="true" />
                       </div>
-                      <label className="paint-color-pill" title="Serbest özel boya rengi seç">
-                        <input
-                          type="color"
-                          value={customPaintHex ?? activePaint.hex}
-                          aria-label="Serbest araç boya rengi seç"
-                          onChange={(e) => setCustomPaintHex(e.target.value)}
-                        />
-                        <span>Özel</span>
-                      </label>
-                    </div>
-                  </div>
+                    )}
 
-                  {/* Col 2: ANGEL EYES & FARLAR */}
-                  <div className="mod-deck-col">
-                    <div className="section-header">
-                      <span className="section-title">ANGEL EYES &amp; FARLAR</span>
-                      <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
-                        {angelEyesEffect === 'static'
-                          ? angelEyesColor.toUpperCase()
-                          : getAngelEyesEffectLabel(angelEyesEffect)}
-                      </span>
-                    </div>
-                    <div className="toggle-pair-row">
-                      <div className="toggle-row compact-toggle-row">
-                        <span>Angel Eyes</span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={angelEyesOn}
-                          className={`toggle-switch ${angelEyesOn ? 'on' : ''}`}
-                          onClick={() => setAngelEyesOn(!angelEyesOn)}
-                        >
-                          <span className="toggle-thumb" />
-                        </button>
-                      </div>
-                      <div className="toggle-row compact-toggle-row">
-                        <span>Xenon Far</span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={headlightsOn}
-                          className={`toggle-switch ${headlightsOn ? 'on' : ''}`}
-                          onClick={toggleHeadlights}
-                        >
-                          <span className="toggle-thumb" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="angel-row" role="group" aria-label="Angel Eyes renk seçenekleri">
-                      {ANGEL_EYE_PRESETS.map((preset) => {
-                        const active = angelEyesColor.toLowerCase() === preset.hex.toLowerCase();
-                        return (
+                    {activeDrawer === 'settings' && (
+                      <div
+                        ref={settingsTabsRef}
+                        className="sr-tier2-tabs"
+                        role="tablist"
+                        aria-label="Ayarlar sekmeleri"
+                      >
+                        {(
+                          [
+                            { id: 'driving', label: 'SÜRÜŞ', wm: 'steering' as WatermarkIconName },
+                            { id: 'graphics_audio', label: 'GRAFİK & SES', wm: 'audio' as WatermarkIconName },
+                            { id: 'controls', label: 'KONTROLLER', wm: 'controls' as WatermarkIconName },
+                          ] as const
+                        ).map((t) => (
                           <button
-                            key={preset.id}
+                            key={t.id}
                             type="button"
-                            className={`angel-dot-btn ${active ? 'active' : ''}`}
-                            style={{
-                              background: preset.hex,
-                              boxShadow: active ? `0 0 12px ${preset.hex}` : 'none',
+                            role="tab"
+                            aria-selected={settingsTab === t.id}
+                            className={`sr-tier2-btn ${settingsTab === t.id ? 'active' : ''}`}
+                            onClick={() => {
+                              v10Audio.playUiTick('tab');
+                              startTransition(() => setSettingsTab(t.id));
                             }}
-                            title={preset.name}
-                            aria-label={`Angel Eyes rengi: ${preset.name}`}
-                            onClick={() => setAngelEyesColor(preset.hex)}
-                          />
-                        );
-                      })}
-                      <label className="angel-custom-picker" title="Özel renk seç">
-                        <input
-                          type="color"
-                          value={angelEyesColor}
-                          aria-label="Özel Angel Eyes rengi seç"
-                          onChange={(e) => setAngelEyesColor(e.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <div className="angel-effect-grid compact-effect-grid">
-                      {ANGEL_EYES_EFFECTS.map((ef) => {
-                        const active = angelEyesOn && angelEyesEffect === ef.id;
-                        return (
-                          <button
-                            key={ef.id}
-                            type="button"
-                            className={`angel-effect-btn ${active ? 'active' : ''} effect-${ef.id}`}
-                            aria-pressed={active}
-                            onClick={() => setAngelEyesEffect(ef.id)}
                           >
-                            {ef.label}
+                            <WatermarkIcon name={t.wm} size={28} />
+                            <span>{t.label}</span>
                           </button>
-                        );
-                      })}
-                    </div>
+                        ))}
+                        <span ref={settingsIndicatorRef} className="sr-tab-indicator" aria-hidden="true" />
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      className="sr-drawer-close"
+                      onClick={() => {
+                        v10Audio.playUiTick('click');
+                        setActiveMenuTab('none');
+                      }}
+                      aria-label="Kapat (ESC)"
+                      title="Kapat (ESC)"
+                    >
+                      <X size={15} />
+                    </button>
                   </div>
 
-                  {/* Col 3: JANT & SÜSPANSİYON */}
-                  <div className="mod-deck-col">
-                    <div className="section-header">
-                      <span className="section-title">
-                        <ArrowDownToLine size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                        JANT &amp; SÜSPANSİYON
-                      </span>
-                      <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
-                        {rideHeightMm === 0 ? 'Stok' : `${rideHeightMm} mm`}
-                      </span>
-                    </div>
-                    <div className="chip-grid-3">
-                      {WHEEL_OPTIONS.map((w) => (
-                        <button
-                          key={w.id}
-                          type="button"
-                          className={`studio-chip ${wheelId === w.id ? 'active' : ''}`}
-                          onClick={() => setWheelId(w.id)}
-                          title={`${w.name} — ${w.finish}`}
-                        >
-                          {w.name}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="chip-grid-4">
-                      {SUSPENSION_PRESETS.map((preset) => (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          className={`studio-chip ${rideHeightMm === preset.mm ? 'active' : ''}`}
-                          onClick={() => setRideHeightMm(preset.mm)}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      type="range"
-                      min={-80}
-                      max={0}
-                      step={5}
-                      value={rideHeightMm}
-                      aria-label="Araç süspansiyon basıklık ayarı (mm)"
-                      onChange={(e) => setRideHeightMm(Number(e.target.value))}
-                      style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
-                    />
-                  </div>
-
-                  {/* Col 4: CAM FİLMİ & SİNYAL */}
-                  <div className="mod-deck-col">
-                    <div className="section-header">
-                      <span className="section-title">CAM FİLMİ &amp; SİNYAL</span>
-                      <span className="section-meta">
-                        {signalMode === 'off'
-                          ? 'Sinyal Kapalı'
-                          : signalMode === 'hazard'
-                            ? 'Dörtlü Aktif'
-                            : signalMode === 'left'
-                              ? 'Sol Sinyal'
-                              : 'Sağ Sinyal'}
-                      </span>
-                    </div>
-                    <div className="chip-grid-4" role="radiogroup" aria-label="Cam filmi koyuluğu">
-                      {WINDOW_TINT_OPTIONS.map((tint) => (
-                        <button
-                          key={tint.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={windowTint === tint.id}
-                          className={`studio-chip ${windowTint === tint.id ? 'active' : ''}`}
-                          onClick={() => setWindowTint(tint.id)}
-                        >
-                          {tint.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="chip-grid-3">
-                      <button
-                        type="button"
-                        className={`studio-chip ${signalMode === 'left' ? 'signal-active' : ''}`}
-                        onClick={() => setSignalMode('left')}
-                        aria-pressed={signalMode === 'left'}
-                      >
-                        <ArrowLeft size={13} />
-                        <span>Sol</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`studio-chip ${signalMode === 'hazard' ? 'signal-active' : ''}`}
-                        onClick={() => setSignalMode('hazard')}
-                        aria-pressed={signalMode === 'hazard'}
-                      >
-                        <TriangleAlert size={13} />
-                        <span>Dörtlü</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`studio-chip ${signalMode === 'right' ? 'signal-active' : ''}`}
-                        onClick={() => setSignalMode('right')}
-                        aria-pressed={signalMode === 'right'}
-                      >
-                        <span>Sağ</span>
-                        <ArrowRight size={13} />
-                      </button>
+                  <div className="sr-drawer-body">
+                    <div
+                      key={
+                        activeDrawer === 'garage'
+                          ? `g-${brandFilter}`
+                          : activeDrawer === 'tuning'
+                            ? `m-${modifyMajor}-${motorSub}-${exteriorSub}`
+                            : activeDrawer === 'map'
+                              ? `map-${mapTab}`
+                              : `set-${settingsTab}`
+                      }
+                      className="sr-panel-enter"
+                    >
+                      {activeDrawer === 'garage' && <GarageDrawerContent brandFilter={brandFilter} />}
+                      {activeDrawer === 'tuning' && (
+                        <ModifyDrawerContent
+                          major={modifyMajor}
+                          motorSub={motorSub}
+                          exteriorSub={exteriorSub}
+                          onEngineToggle={handleEngineToggle}
+                        />
+                      )}
+                      {activeDrawer === 'map' && (
+                        <MapDrawerContent
+                          tab={mapTab}
+                          preferredDriveVenue={preferredDriveVenue}
+                          onSelectVenue={handleSelectVenue}
+                          onSelectGameMode={handleSelectGameMode}
+                        />
+                      )}
+                      {activeDrawer === 'settings' && <SettingsDrawerContent tab={settingsTab} />}
                     </div>
                   </div>
-                </div>
+                </>
               )}
-            </div>
-          )}
+            </section>
+          </>
+        )}
 
-          {/* ============ TAB 3: AÇILIR PARÇALAR (AYRI MENÜ) ============ */}
-          {showroomTab === 'parts' && (
-            <div key="dock-parts" className="dock-tab-pane">
-              <div className="mod-deck-grid mod-deck-2">
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <DoorOpen size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      KAPUT, BAGAJ &amp; TOPLU KONTROL
-                    </span>
-                    <span className="section-meta">3D model üzerinden de tıklanabilir</span>
-                  </div>
-                  <div className="chip-grid-3">
-                    <button
-                      type="button"
-                      className={`studio-chip ${hoodOpen ? 'active' : ''}`}
-                      onClick={toggleHood}
-                      aria-pressed={hoodOpen}
-                    >
-                      Kaput ({hoodOpen ? 'Açık' : 'Kapalı'})
-                    </button>
-                    <button
-                      type="button"
-                      className={`studio-chip ${trunkOpen ? 'active' : ''}`}
-                      onClick={toggleTrunk}
-                      aria-pressed={trunkOpen}
-                    >
-                      Bagaj ({trunkOpen ? 'Açık' : 'Kapalı'})
-                    </button>
-                    <button
-                      type="button"
-                      className={`studio-chip ${anyDoorOpen ? 'active' : ''}`}
-                      onClick={toggleAllDoors}
-                      aria-pressed={anyDoorOpen}
-                    >
-                      <DoorOpen size={13} />
-                      <span>{anyDoorOpen ? 'Kapıları Kapat' : 'Tüm Kapıları Aç'}</span>
-                    </button>
-                  </div>
-                  <div className="chip-grid-2">
-                    <button
-                      type="button"
-                      className="studio-chip"
-                      onClick={() => {
-                        if (!hoodOpen) toggleHood();
-                        if (!trunkOpen) toggleTrunk();
-                        if (!anyDoorOpen) toggleAllDoors();
-                      }}
-                    >
-                      Tüm Parçaları Aç
-                    </button>
-                    <button
-                      type="button"
-                      className="studio-chip"
-                      onClick={() => {
-                        if (hoodOpen) toggleHood();
-                        if (trunkOpen) toggleTrunk();
-                        if (anyDoorOpen) toggleAllDoors();
-                      }}
-                    >
-                      Tüm Parçaları Kapat
-                    </button>
-                  </div>
-                </div>
+        {/* ==================== SÜRÜŞ (DRIVE) MODU ==================== */}
+        {isDriveMode && (
+          <>
+            <DriveLeftRail onOpenPause={openPauseSmooth} onResetRoad={handleResetRoad} />
+            <TelemetryHud />
+            <HighwayTopPill />
+            <DragyHud />
+            <BrandGaugeCluster />
 
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <DoorOpen size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      KAPI KONTROLLERİ
-                    </span>
-                    <span className="section-meta">{isCoupe ? '2 Kapılı Coupe' : '4 Kapılı Gövde'}</span>
-                  </div>
-                  <div className="chip-grid-2">
-                    <button
-                      type="button"
-                      className={`studio-chip ${doors.frontLeft ? 'active' : ''}`}
-                      onClick={() => toggleDoor('frontLeft')}
-                      aria-pressed={doors.frontLeft}
-                    >
-                      {isCoupe ? 'Sol Kapı' : 'Sol Ön Kapı'}
-                    </button>
-                    <button
-                      type="button"
-                      className={`studio-chip ${doors.frontRight ? 'active' : ''}`}
-                      onClick={() => toggleDoor('frontRight')}
-                      aria-pressed={doors.frontRight}
-                    >
-                      {isCoupe ? 'Sağ Kapı' : 'Sağ Ön Kapı'}
-                    </button>
-                    {!isCoupe && (
-                      <>
-                        <button
-                          type="button"
-                          className={`studio-chip ${doors.rearLeft ? 'active' : ''}`}
-                          onClick={() => toggleDoor('rearLeft')}
-                          aria-pressed={doors.rearLeft}
-                        >
-                          Sol Arka Kapı
-                        </button>
-                        <button
-                          type="button"
-                          className={`studio-chip ${doors.rearRight ? 'active' : ''}`}
-                          onClick={() => toggleDoor('rearRight')}
-                          aria-pressed={doors.rearRight}
-                        >
-                          Sağ Arka Kapı
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+            {pauseOpen && !crashed && mountainFinished === null && (
+              <DrivePauseMenu
+                closing={pauseClosing}
+                onResume={closePauseSmooth}
+                onResetRoad={handleResetRoad}
+                onReturnGarage={handleReturnGarage}
+              />
+            )}
+          </>
+        )}
 
-          {/* ============ TAB 4: KOLTUKLAR / İÇ KABİN (AYRI MENÜ) ============ */}
-          {showroomTab === 'seats' && (
-            <div key="dock-seats" className="dock-tab-pane">
-              <div className="mod-deck-grid mod-deck-2">
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <Armchair size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      KOLTUĞA OTUR (İÇ KAMERA)
-                    </span>
-                    <span className="section-meta">
-                      {seatedSeat === 'none' ? 'Dış Görünüm' : getSeatPreset(seatedSeat).shortLabel}
-                    </span>
-                  </div>
-                  <div className="chip-grid-4">
-                    {SEAT_PRESETS.map((seat) => (
-                      <button
-                        key={seat.id}
-                        type="button"
-                        className={`studio-chip ${seatedSeat === seat.id ? 'active' : ''}`}
-                        onClick={() => setSeatedSeat(seat.id)}
-                        aria-pressed={seatedSeat === seat.id}
-                      >
-                        <Armchair size={13} />
-                        <span>{seat.shortLabel}</span>
-                      </button>
-                    ))}
-                  </div>
-                  {seatedSeat !== 'none' && (
-                    <button
-                      type="button"
-                      className="studio-chip exit-seat-inline"
-                      onClick={() => setSeatedSeat('none')}
-                    >
-                      <LogOut size={13} />
-                      <span>Araçtan Çık (Dış Kamera)</span>
-                    </button>
-                  )}
-                </div>
+        <PhysicsDebugHud />
+        <PerfMonitorHud />
 
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <Zap size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      KOKPİT HIZLI KONTROLLER
-                    </span>
-                    <span className="section-meta">{engineRunning ? 'Kontak Açık' : 'Kontak Kapalı'}</span>
-                  </div>
-                  <div className="chip-grid-4">
-                    <button
-                      type="button"
-                      className={`studio-chip ${engineRunning ? 'active' : ''}`}
-                      onClick={handleEngineToggle}
-                      aria-pressed={engineRunning}
-                    >
-                      <Volume2 size={13} />
-                      <span>{engineRunning ? 'Stop' : 'Çalıştır'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`studio-chip ${headlightsOn ? 'active' : ''}`}
-                      onClick={toggleHeadlights}
-                      aria-pressed={headlightsOn}
-                    >
-                      <Sparkles size={13} />
-                      <span>Farlar</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="studio-chip"
-                      onClick={triggerSelektorFlash}
-                    >
-                      <span>Selektör (F)</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="studio-chip"
-                      onClick={handleHornPress}
-                    >
-                      <Bell size={13} />
-                      <span>Korna (H)</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ============ TAB 5: MEKAN & SÜRÜŞ ============ */}
-          {showroomTab === 'venue' && (
-            <div key="dock-venue" className="dock-tab-pane">
-              <div className="mod-deck-grid mod-deck-3">
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      MEKAN SEÇİMİ
-                    </span>
-                    <span className="section-meta">{venueLabel}</span>
-                  </div>
-                  <div className="venue-grid-flat" role="group" aria-label="Mekan seçimi">
-                    {VENUE_OPTIONS.map((v) => (
-                      <button
-                        key={v.id}
-                        type="button"
-                        className={`studio-chip venue-chip ${venueId === v.id ? 'active' : ''}`}
-                        onClick={() => startTransition(() => handleVenueSelect(v.id))}
-                        aria-pressed={venueId === v.id}
-                      >
-                        {renderVenueIcon(v.id)}
-                        <span>{v.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <Route size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      SÜRÜŞ &amp; DYNO MODU
-                    </span>
-                    <span className="section-meta">
-                      {drivingMode === 'static' ? 'Statik' : drivingMode === 'dyno' ? '4WD Dyno' : 'Gece Otoyolu'}
-                    </span>
-                  </div>
-                  <div className="chip-grid-3" role="group" aria-label="Dinamik sürüş ve dyno modu">
-                    <button
-                      type="button"
-                      className={`studio-chip ${drivingMode === 'static' ? 'active' : ''}`}
-                      onClick={() => startTransition(() => handleDrivingModeSelect('static'))}
-                      aria-pressed={drivingMode === 'static'}
-                    >
-                      Statik
-                    </button>
-                    <button
-                      type="button"
-                      className={`studio-chip ${drivingMode === 'dyno' ? 'drive-active' : ''}`}
-                      onClick={() => startTransition(() => handleDrivingModeSelect('dyno'))}
-                      aria-pressed={drivingMode === 'dyno'}
-                    >
-                      <Activity size={13} />
-                      <span>Dyno</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`studio-chip ${drivingMode === 'highway' ? 'drive-active' : ''}`}
-                      onClick={() => startTransition(() => handleDrivingModeSelect('highway'))}
-                      aria-pressed={drivingMode === 'highway'}
-                    >
-                      <Route size={13} />
-                      <span>Gece Otoyolu</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">HAVA &amp; AYDINLATMA</span>
-                    <span className="section-meta">
-                      {weatherMode === 'clear' ? 'Açık' : weatherMode === 'rain' ? 'Yağmur' : 'Kar'}
-                    </span>
-                  </div>
-                  <div className="chip-grid-3" role="group" aria-label="Hava durumu">
-                    {(
-                      [
-                        { id: 'clear', label: 'Açık', icon: <Sun size={13} /> },
-                        { id: 'rain', label: 'Yağmur', icon: <CloudRain size={13} /> },
-                        { id: 'snow', label: 'Kar', icon: <Snowflake size={13} /> },
-                      ] as { id: WeatherMode; label: string; icon: ReactNode }[]
-                    ).map((w) => (
-                      <button
-                        key={w.id}
-                        type="button"
-                        className={`studio-chip ${weatherMode === w.id ? 'active' : ''}`}
-                        onClick={() => setWeatherMode(w.id)}
-                        aria-pressed={weatherMode === w.id}
-                      >
-                        {w.icon}
-                        <span>{w.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="toggle-row compact-toggle-row">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {nightMode ? <Moon size={13} /> : <Sun size={13} />}
-                      {nightMode ? 'Gece Modu' : 'Gündüz Modu'}
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={nightMode}
-                      className={`toggle-switch ${nightMode ? 'on' : ''}`}
-                      onClick={toggleNightMode}
-                    >
-                      <span className="toggle-thumb" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ============ TAB 6: KAMERA ============ */}
-          {showroomTab === 'camera' && (
-            <div key="dock-camera" className="dock-tab-pane">
-              <div className="mod-deck-grid mod-deck-1">
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <Camera size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      KAMERA AÇILARI &amp; SHOWROOM TURU
-                    </span>
-                    <span className="section-meta">{showroomTour ? 'Tur Aktif' : 'Serbest Orbit'}</span>
-                  </div>
-                  <div className="camera-chips-row">
-                    {CAMERA_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        className={`studio-chip ${
-                          seatedSeat === 'none' && cameraView === preset.id && !showroomTour ? 'active' : ''
-                        }`}
-                        onClick={() => setCameraView(preset.id)}
-                      >
-                        {preset.id === 'engine' ? `${activeCar.engineCode} Motor` : preset.label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className={`studio-chip ${showroomTour ? 'active' : ''}`}
-                      onClick={toggleShowroomTour}
-                      aria-pressed={showroomTour}
-                    >
-                      <RotateCw size={13} />
-                      <span>Showroom Turu</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ============ TAB 5: AYARLAR ============ */}
-          {showroomTab === 'settings' && (
-            <div key="dock-settings" className="dock-tab-pane">
-              <div className="mod-deck-grid mod-deck-3">
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <SlidersHorizontal size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      GRAFİK &amp; GÖSTERGE
-                    </span>
-                    <span className="section-meta">
-                      {qualityMode === 'balanced' ? 'Akıcı (60 FPS)' : 'Ultra'}
-                    </span>
-                  </div>
-                  <div className="chip-grid-2">
-                    <button
-                      type="button"
-                      className={`studio-chip ${qualityMode === 'balanced' ? 'active' : ''}`}
-                      onClick={() => setQualityMode('balanced')}
-                      aria-pressed={qualityMode === 'balanced'}
-                    >
-                      Akıcı (Yüksek FPS)
-                    </button>
-                    <button
-                      type="button"
-                      className={`studio-chip ${qualityMode === 'ultra' ? 'active' : ''}`}
-                      onClick={() => setQualityMode('ultra')}
-                      aria-pressed={qualityMode === 'ultra'}
-                    >
-                      Ultra Kalite
-                    </button>
-                  </div>
-                  <div className="toggle-row compact-toggle-row">
-                    <span>Marka Devir Göstergesi</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={showGaugeCluster}
-                      className={`toggle-switch ${showGaugeCluster ? 'on' : ''}`}
-                      onClick={toggleGaugeCluster}
-                    >
-                      <span className="toggle-thumb" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <Volume2 size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      SES SEVİYESİ &amp; ÖZEL SES
-                    </span>
-                    <span className="section-meta" style={{ fontFamily: 'var(--font-mono)' }}>
-                      {Math.round(volume * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={volume}
-                    aria-label="Motor ses seviyesi"
-                    onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                    style={{ width: '100%', accentColor: 'var(--accent-primary)' }}
-                  />
-                  <div className="chip-grid-2">
-                    <label className="studio-chip" style={{ cursor: 'pointer' }}>
-                      <Volume2 size={13} />
-                      <span>Özel Ses Yükle</span>
-                      <input
-                        type="file"
-                        accept=".mp3,.wav,.ogg,.opus,audio/*"
-                        style={{ display: 'none' }}
-                        onChange={(e) => void handleAudioFile(e.target.files?.[0])}
-                      />
-                    </label>
-                    {customAudioName ? (
-                      <button
-                        type="button"
-                        className="studio-chip"
-                        onClick={() => {
-                          v10Audio.clearCustomAudio();
-                          setCustomAudioName(null);
-                        }}
-                      >
-                        Varsayılana Dön
-                      </button>
-                    ) : (
-                      <span className="section-meta" style={{ alignSelf: 'center', textAlign: 'center' }}>
-                        {activeCar.id === 'e60-m5' ? 'Gerçek E60 S85 Aktif' : `${activeCar.engineCode} Sentez`}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mod-deck-col">
-                  <div className="section-header">
-                    <span className="section-title">
-                      <Upload size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      GERÇEK 3D .GLB MODEL
-                    </span>
-                    <span className="section-meta">{glbName ? 'CAD .GLB Aktif' : 'Stüdyo 3D'}</span>
-                  </div>
-                  <div className="chip-grid-2">
-                    <label className="studio-chip" style={{ cursor: 'pointer' }}>
-                      <Upload size={13} />
-                      <span>{activeCar.chassisCode} .GLB Yükle</span>
-                      <input
-                        type="file"
-                        accept=".glb,.gltf"
-                        style={{ display: 'none' }}
-                        onChange={(e) => handleGlbFile(e.target.files?.[0])}
-                      />
-                    </label>
-                    {glbReport && (
-                      <button type="button" className="studio-chip" onClick={handleClearGlb}>
-                        Kaldır
-                      </button>
-                    )}
-                  </div>
-                  {glbReport && (
-                    <div className="rig-status-box">
-                      <span className="section-meta">
-                        <strong>{glbReport.fileName}</strong> · Boya: {glbReport.paintMeshes} · Far: {glbReport.lightMeshes}
-                      </span>
-                    </div>
-                  )}
-                  {glbError && (
-                    <div className="rig-error-box" role="alert">
-                      {glbError}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* BOTTOM INTERACTIVE SHORTCUT LEGEND BAR (EXACT MOCKUP 1, 2, 3 FOOTER!) */}
-          <footer className="showroom-footer-bar" aria-label="Kısayol çubuğu">
-            <button type="button" className="footer-hint-btn" onClick={() => handleCycleTab(1)}>
-              <span className="hint-key green">Q/E</span>
-              <span>SEKME DEĞİŞTİR</span>
-            </button>
-            <button type="button" className="footer-hint-btn" onClick={() => setShowroomTab('modify')}>
-              <span className="hint-key blue">X</span>
-              <span>MODİFİYE &amp; BOYA</span>
-            </button>
-            <button type="button" className="footer-hint-btn" onClick={handleEngineToggle}>
-              <span className="hint-key amber">Y</span>
-              <span>{engineRunning ? 'MOTORU DURDUR' : 'MOTORU ÇALIŞTIR'}</span>
-            </button>
-            <button type="button" className="footer-hint-btn" onClick={handleVarexToggle}>
-              <span className="hint-key">V</span>
-              <span>VAREX {varexOpen ? 'AÇIK' : 'KAPALI'}</span>
-            </button>
-            <button type="button" className="footer-hint-btn" onClick={togglePhotoMode}>
-              <span className="hint-key">P</span>
-              <span>FOTOĞRAF MODU</span>
-            </button>
-            <button
-              type="button"
-              className="footer-hint-btn"
-              onClick={() => setDockCollapsed(true)}
-            >
-              <span className="hint-key red">M</span>
-              <span>MENÜYÜ GİZLE</span>
-            </button>
-          </footer>
-        </section>
-      )}
-
-      {/* Live Highway & Dyno Driving Controls Bar (isolated memo leaf -> 0 StudioOverlay re-renders on W/A/S/D!) */}
-      <HighwayDriveDock
-        onSelektor={triggerSelektorFlash}
-        onHorn={handleHornPress}
-      />
-
-      {/* Brand-Authentic Live RPM / Speed / Gear / Boost HUD Gauge Cluster */}
-      {(dockCollapsed || drivingMode !== 'static') && <BrandGaugeCluster />}
-
-      {/* Highway Crash Screen ("ÇARPTIN!") with Impact Telemetry & Instant Restart */}
-      {crashed && crashInfo && drivingMode === 'highway' && (
-        <div
-          className="crash-overlay"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="crash-modal-title"
-        >
-          <div className="crash-card">
-            <div className="crash-badge">
-              <TriangleAlert size={30} />
-            </div>
-            <h2 id="crash-modal-title" className="crash-title">
-              ÇARPTIN!
-            </h2>
-            <p className="crash-subtitle">
-              <strong>{activeCar.shortLabel}</strong> ile{' '}
-              <strong>{crashInfo.impactSpeedKmh} km/h</strong> hızda{' '}
-              <strong>{crashInfo.vehicleLabel}</strong> aracına çarptın.
-            </p>
-            <div className="crash-stats-grid">
-              <div className="crash-stat-box">
-                <span className="crash-stat-label">Çarpma Hızı</span>
-                <span className="crash-stat-value">{crashInfo.impactSpeedKmh} km/h</span>
-              </div>
-              <div className="crash-stat-box">
-                <span className="crash-stat-label">En Yüksek Hız</span>
-                <span className="crash-stat-value">{crashInfo.maxSpeedKmh} km/h</span>
-              </div>
-              <div className="crash-stat-box">
-                <span className="crash-stat-label">Kat Edilen</span>
-                <span className="crash-stat-value">{crashInfo.distanceKm.toFixed(2)} km</span>
-              </div>
-            </div>
-            {(crashInfo.makasScore ?? 0) > 0 && (
-              <div className="crash-makas-banner">
-                <Trophy size={14} />
-                <span>
-                  Makas Skoru: <strong>{(crashInfo.makasScore ?? 0).toLocaleString('tr-TR')}</strong>
-                  {(crashInfo.bestCombo ?? 0) > 1 ? ` · En İyi Kombo x${crashInfo.bestCombo}` : ''}
+        {/* Etap Tamamlama Modalı */}
+        {drivingMode === 'mountain' && mountainFinished !== null && (
+          <div className="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="finish-title">
+            <div className="pause-card">
+              <div className="pause-head">
+                <h2 id="finish-title" className="pause-title">
+                  <Trophy size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                  {mountainFinished === 'summit' ? 'ZİRVEYE ULAŞTIN' : 'ETAP TAMAMLANDI'}
+                </h2>
+                <span className="pause-sub">
+                  {GAME_MODE_META[stageFinishSummary?.gameMode ?? gameMode].shortLabel}
                 </span>
               </div>
-            )}
-            <div className="crash-actions">
-              <button
-                type="button"
-                className="crash-restart-btn"
-                onClick={handleRestartHighway}
-              >
-                <RotateCw size={16} />
-                <span>Yeniden Başlat</span>
-                <kbd>R</kbd>
-              </button>
-              <button
-                type="button"
-                className="crash-exit-btn"
-                onClick={() => startTransition(() => handleDrivingModeSelect('static'))}
-              >
-                Showroom&apos;a Dön
-              </button>
+
+              <div className="ui-btn-grid-2">
+                <div className="ui-key-item">
+                  <span>Süre:</span>
+                  <strong>
+                    {formatStageTime(stageFinishSummary?.totalTimeSec ?? liveDriveMotion.raceElapsedSec)}
+                  </strong>
+                </div>
+                <div className="ui-key-item">
+                  <span>Vmax:</span>
+                  <strong>
+                    {stageFinishSummary?.maxSpeedKmh ?? Math.round(liveDriveMotion.maxSpeedKmh)} km/h
+                  </strong>
+                </div>
+                <div className="ui-key-item">
+                  <span>Drift:</span>
+                  <strong>
+                    {TR_INT.format(stageFinishSummary?.driftScore ?? liveDriveMotion.driftTotalScore)}
+                  </strong>
+                </div>
+                <div className="ui-key-item">
+                  <span>En İyi:</span>
+                  <strong>{formatStageTime(stageFinishSummary?.bestTimeSec ?? bestTimeAttackSec)}</strong>
+                </div>
+              </div>
+
+              <div className="ui-btn-grid-3">
+                {[0, 1, 2].map((idx) => {
+                  const split = stageFinishSummary?.sectorTimes[idx] ?? liveDriveMotion.sectorSplits[idx];
+                  const best = stageFinishSummary?.bestSectorTimes?.[idx] ?? null;
+                  const delta = split !== null && best !== null ? split - best : null;
+                  return (
+                    <div key={idx} className="ui-key-item">
+                      <span>S{idx + 1}</span>
+                      <strong>{formatStageTime(split)}</strong>
+                      {delta !== null && <small>{formatDeltaSeconds(delta)}</small>}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="pause-actions">
+                <button
+                  type="button"
+                  className="pause-btn primary"
+                  onClick={() => startDriveSession('mountain', stageFinishSummary?.gameMode ?? gameMode)}
+                >
+                  <span>Tekrar Sür</span>
+                  <RotateCw size={14} />
+                </button>
+                <button type="button" className="pause-btn" onClick={handleReturnGarage}>
+                  <span>Garaja Dön</span>
+                  <Compass size={14} />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+
+        {/* Kaza Modalı */}
+        {crashed && crashInfo && isRoadDrivingMode(drivingMode) && (
+          <div className="pause-overlay" role="alertdialog" aria-modal="true" aria-labelledby="crash-title">
+            <div className="pause-card">
+              <div className="pause-head">
+                <h2 id="crash-title" className="pause-title">
+                  <TriangleAlert size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                  ÇARPTIN
+                </h2>
+                <span className="pause-sub">{activeCar.shortLabel}</span>
+              </div>
+              <div className="ui-btn-grid-3">
+                <div className="ui-key-item">
+                  <span>Çarpma</span>
+                  <strong>{crashInfo.impactSpeedKmh} km/h</strong>
+                </div>
+                <div className="ui-key-item">
+                  <span>Vmax</span>
+                  <strong>{crashInfo.maxSpeedKmh} km/h</strong>
+                </div>
+                <div className="ui-key-item">
+                  <span>Mesafe</span>
+                  <strong>{crashInfo.distanceKm.toFixed(2)} km</strong>
+                </div>
+              </div>
+              <div className="pause-actions">
+                <button
+                  type="button"
+                  className="pause-btn primary"
+                  onClick={() => {
+                    heldKeysRef.current.clear();
+                    const st = useConfiguratorStore.getState();
+                    if (drivingMode === 'mountain') st.restartMountain();
+                    else st.restartHighway();
+                    v10Audio.setVolume(st.volume);
+                    v10Audio.start();
+                  }}
+                >
+                  <span>Yeniden Başlat</span>
+                  <kbd>R</kbd>
+                </button>
+                <button type="button" className="pause-btn" onClick={handleReturnGarage}>
+                  <span>Garaja Dön</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
   );
-}
+});

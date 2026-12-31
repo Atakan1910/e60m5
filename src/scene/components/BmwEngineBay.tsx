@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { BmwCarSpec } from '../../config/bmwFleet';
 import { getCarBrand, getCarPaintById } from '../../config/bmwFleet';
-import { useConfiguratorStore } from '../../store/useConfiguratorStore';
+import { liveDriveMotion, useConfiguratorStore } from '../../store/useConfiguratorStore';
 import { V10EngineBay } from './V10EngineBay';
 
 interface BmwEngineBayProps {
@@ -110,9 +110,9 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
   }, [plaqueTex]);
 
   useFrame((state) => {
-    if (!blockRef.current) return;
+    if (!hoodOpen || !blockRef.current) return;
     if (engineRunning) {
-      const rpm = useConfiguratorStore.getState().rpm;
+      const rpm = liveDriveMotion.rpmLive;
       const vib = 0.001 + (rpm / car.redlineRpm) * 0.0022;
       blockRef.current.rotation.z = Math.sin(state.clock.elapsedTime * 68) * vib;
     } else if (Math.abs(blockRef.current.rotation.z) > 0.0001) {

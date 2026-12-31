@@ -221,16 +221,16 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         <planeGeometry args={[14.5, 0.11]} />
         <meshStandardMaterial color={parkingLineColor} roughness={0.72} />
       </mesh>
-      {/* Concrete Wheel-Stop Parking Curbs in each bay */}
+      {/* Concrete Wheel-Stop Parking Curbs in each bay (no castShadow — only player car casts crisp shadows!) */}
       {[-5.8, -3.02, 0, 3.02, 5.8].map((x, idx) => (
-        <mesh key={idx} position={[x, 0.055, -2.72]} castShadow receiveShadow>
+        <mesh key={idx} position={[x, 0.055, -2.72]} receiveShadow>
           <boxGeometry args={[1.65, 0.11, 0.18]} />
           <meshStandardMaterial color={concreteCurbColor} roughness={0.85} />
         </mesh>
       ))}
 
       {/* ==================== 4. RAISED GRANITE SIDEWALK PROMENADE ALONG DEALERSHIP ==================== */}
-      <mesh position={[0, 0.08, -7.8]} receiveShadow castShadow>
+      <mesh position={[0, 0.08, -7.8]} receiveShadow>
         <boxGeometry args={[36, 0.16, 6.2]} />
         <meshStandardMaterial
           color={nightMode ? '#2b323e' : '#cfd6e0'}
@@ -247,7 +247,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
       {/* ==================== 5. 2-STORY BORUSAN OTOMOTİV FLAGSHIP DEALERSHIP BUILDING ==================== */}
       <group position={[0, 0.16, -10.8]}>
         {/* Main Structural Concrete & Composite Building Core */}
-        <mesh position={[0, 2.8, -2.6]} receiveShadow castShadow>
+        <mesh position={[0, 2.8, -2.6]} receiveShadow>
           <boxGeometry args={[28, 5.6, 4.6]} />
           <meshStandardMaterial color={nightMode ? '#141a24' : '#dce3ec'} roughness={0.75} />
         </mesh>
@@ -312,7 +312,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
 
         {/* Vertical Aluminum Curtain-Wall Mullions */}
         {[-9.6, -7.2, -4.8, -2.4, 0, 2.4, 4.8, 7.2, 9.6].map((mx, idx) => (
-          <mesh key={idx} position={[mx, 2.6, 0.06]} castShadow>
+          <mesh key={idx} position={[mx, 2.6, 0.06]}>
             <boxGeometry args={[0.13, 5.2, 0.18]} />
             <meshStandardMaterial color={mullionColor} metalness={0.74} roughness={0.32} />
           </mesh>
@@ -328,7 +328,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         {/* Left & Right Architectural Silver-White Alucobond Composite Cladding Wings with Horizontal Seams */}
         {[-11.8, 11.8].map((wx, idx) => (
           <group key={idx} position={[wx, 2.7, -0.05]}>
-            <mesh castShadow receiveShadow>
+            <mesh receiveShadow>
               <boxGeometry args={[4.4, 5.4, 0.5]} />
               <meshStandardMaterial
                 color={nightMode ? '#9aa6b6' : '#e6ebf2'}
@@ -347,7 +347,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
 
         {/* Iconic Cantilevered Glass Dealership Entrance Canopy + Recessed Warm Downlights */}
         <group position={[0, 2.55, 1.25]}>
-          <mesh castShadow receiveShadow>
+          <mesh receiveShadow>
             <boxGeometry args={[6.2, 0.2, 2.5]} />
             <meshStandardMaterial color="#1c2432" metalness={0.72} roughness={0.32} />
           </mesh>
@@ -390,12 +390,12 @@ export const BorusanShowroom = memo(function BorusanShowroom({
       {[-10.4, 5.2, 10.6].map((lx, idx) => (
         <group key={idx} position={[lx, 0.16, -5.15]}>
           {/* Dark Anthracite Tapered Steel Lamp Post */}
-          <mesh position={[0, 2.65, 0]} castShadow>
+          <mesh position={[0, 2.65, 0]}>
             <cylinderGeometry args={[0.052, 0.082, 5.3, 14]} />
             <meshStandardMaterial color="#1f2633" metalness={0.72} roughness={0.36} />
           </mesh>
           {/* Cantilevered Modern LED Luminaire Arm Pointing Over Parking Lot */}
-          <mesh position={[0, 5.26, 0.42]} castShadow>
+          <mesh position={[0, 5.26, 0.42]}>
             <boxGeometry args={[0.24, 0.08, 0.92]} />
             <meshStandardMaterial color="#1a202c" metalness={0.75} roughness={0.34} />
           </mesh>
@@ -415,7 +415,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
       {/* Sleek Low Architectural Dealership Sidewalk LED Bollards (No visual clutter in front of glass!) */}
       {[-8.4, -3.5, 2.8, 8.0].map((bx, idx) => (
         <group key={idx} position={[bx, 0.16, -4.95]}>
-          <mesh position={[0, 0.42, 0]} castShadow>
+          <mesh position={[0, 0.42, 0]}>
             <cylinderGeometry args={[0.068, 0.072, 0.84, 16]} />
             <meshStandardMaterial color="#1e2532" metalness={0.76} roughness={0.32} />
           </mesh>
@@ -438,11 +438,11 @@ export const BorusanShowroom = memo(function BorusanShowroom({
       {/* ==================== 8. DEALERSHIP FORECOURT FLAGPOLES & LANDSCAPING ==================== */}
       {[7.6, 9.2, 10.8].map((fx, idx) => (
         <group key={idx} position={[fx, 0.16, -5.4]}>
-          <mesh position={[0, 3.2, 0]} castShadow>
+          <mesh position={[0, 3.2, 0]}>
             <cylinderGeometry args={[0.032, 0.055, 6.4, 12]} />
             <meshStandardMaterial color="#c4cdd9" metalness={0.88} roughness={0.22} />
           </mesh>
-          <mesh position={[0.42, 4.95, 0]} rotation={[0, -0.18, 0]} castShadow>
+          <mesh position={[0.42, 4.95, 0]} rotation={[0, -0.18, 0]}>
             <boxGeometry args={[0.78, 2.25, 0.025]} />
             <meshStandardMaterial
               map={textures.banner}
@@ -462,25 +462,25 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         [12.2, -5.9],
       ].map(([px, pz], idx) => (
         <group key={idx} position={[px, 0.16, pz]}>
-          <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
+          <mesh position={[0, 0.28, 0]} receiveShadow>
             <boxGeometry args={[1.45, 0.56, 0.85]} />
             <meshStandardMaterial color={nightMode ? '#222936' : '#64748b'} roughness={0.72} />
           </mesh>
-          <mesh position={[0, 0.72, 0]} castShadow>
+          <mesh position={[0, 0.72, 0]}>
             <boxGeometry args={[1.32, 0.42, 0.72]} />
             <meshStandardMaterial color={nightMode ? '#1b3524' : '#2f5d3f'} roughness={0.88} />
           </mesh>
           {(idx === 0 || idx === 3) && (
             <group position={[0, 0.9, 0]}>
-              <mesh position={[0, 0.45, 0]} castShadow>
+              <mesh position={[0, 0.45, 0]}>
                 <cylinderGeometry args={[0.04, 0.06, 0.9, 8]} />
                 <meshStandardMaterial color="#3b2f26" roughness={0.9} />
               </mesh>
-              <mesh position={[0, 1.05, 0]} castShadow>
+              <mesh position={[0, 1.05, 0]}>
                 <dodecahedronGeometry args={[0.48, 1]} />
                 <meshStandardMaterial color={nightMode ? '#183222' : '#2b593c'} roughness={0.88} />
               </mesh>
-              <mesh position={[0.24, 1.32, 0.12]} castShadow>
+              <mesh position={[0.24, 1.32, 0.12]}>
                 <dodecahedronGeometry args={[0.32, 1]} />
                 <meshStandardMaterial color={nightMode ? '#1e3d29' : '#356c49'} roughness={0.88} />
               </mesh>
@@ -492,7 +492,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
       {/* ==================== 9. FORECOURT ARCHITECTURAL PERIMETER WALL & DISTANT HORIZON SILHOUETTE ==================== */}
       {/* Low Precast Concrete & Manicured Boxwood Hedge Framing the Left & Far Dealership Boundary */}
       <group position={[-15.2, 0, -2.5]}>
-        <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
+        <mesh position={[0, 0.42, 0]} receiveShadow>
           <boxGeometry args={[0.42, 0.84, 24]} />
           <meshStandardMaterial color={nightMode ? '#222936' : '#a8b2bf'} roughness={0.84} />
         </mesh>
@@ -500,7 +500,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
           <boxGeometry args={[0.48, 0.12, 24]} />
           <meshStandardMaterial color={nightMode ? '#394352' : '#cfd7e0'} roughness={0.7} />
         </mesh>
-        <mesh position={[0.55, 0.52, 0]} castShadow>
+        <mesh position={[0.55, 0.52, 0]}>
           <boxGeometry args={[0.68, 1.04, 23.2]} />
           <meshStandardMaterial color={nightMode ? '#14281b' : '#2c583b'} roughness={0.92} />
         </mesh>

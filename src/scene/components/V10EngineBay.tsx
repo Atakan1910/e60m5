@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { useConfiguratorStore } from '../../store/useConfiguratorStore';
+import { liveDriveMotion, useConfiguratorStore } from '../../store/useConfiguratorStore';
 import { getPaintById } from '../../config/e60Config';
 import { createS85Textures } from './s85Textures';
 
@@ -176,7 +176,8 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
   }, [textures, geometries]);
 
   useFrame((state, delta) => {
-    const rpm = useConfiguratorStore.getState().rpm;
+    if (!hoodOpen) return;
+    const rpm = liveDriveMotion.rpmLive;
     if (engineRunning && rpm > 100) {
       const spin = (rpm / 60) * 0.12 * Math.min(delta, 0.05);
       if (crankPulleyRef.current) crankPulleyRef.current.rotation.z += spin;
