@@ -5,6 +5,7 @@ import type { BmwCarSpec } from '../../config/bmwFleet';
 import { getCarBrand, getCarPaintById } from '../../config/bmwFleet';
 import { liveDriveMotion, useConfiguratorStore } from '../../store/useConfiguratorStore';
 import { V10EngineBay } from './V10EngineBay';
+import { getPbrProps } from '../pbrTextures';
 
 interface BmwEngineBayProps {
   car: BmwCarSpec;
@@ -139,11 +140,11 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
       {/* Deep Matte Engine Bay Floor & Firewall */}
       <mesh position={[0, -0.2, 0]}>
         <boxGeometry args={[1.22, 0.05, 1.04]} />
-        <meshStandardMaterial color="#0a0c10" roughness={0.92} metalness={0.18} />
+        <meshStandardMaterial {...getPbrProps('plastic')} color="#0a0c10" roughness={0.86} metalness={0.02} />
       </mesh>
       <mesh position={[0, 0, -0.51]}>
         <boxGeometry args={[1.24, 0.42, 0.05]} />
-        <meshStandardMaterial color="#13161d" roughness={0.85} />
+        <meshStandardMaterial {...getPbrProps('plastic')} color="#13161d" roughness={0.82} metalness={0.02} />
       </mesh>
 
       {/* Painted Strut Towers */}
@@ -151,11 +152,11 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
         <group key={idx} position={[x, 0.03, -0.04]}>
           <mesh>
             <cylinderGeometry args={[0.1, 0.12, 0.2, 18]} />
-            <meshStandardMaterial color={strutHex} metalness={paint.metalness} roughness={0.34} />
+            <meshStandardMaterial {...getPbrProps('painted_metal')} color={strutHex} metalness={paint.metalness} roughness={0.3} />
           </mesh>
           <mesh position={[0, 0.105, 0]}>
             <cylinderGeometry args={[0.085, 0.088, 0.016, 18]} />
-            <meshStandardMaterial color="#9aa4b2" metalness={0.78} roughness={0.35} />
+            <meshStandardMaterial {...getPbrProps('cast_metal')} color="#9aa4b2" metalness={0.85} roughness={0.3} />
           </mesh>
         </group>
       ))}
@@ -163,7 +164,7 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
       {/* Front Radiator Core Slam Panel */}
       <mesh position={[0, 0.02, 0.49]}>
         <boxGeometry args={[0.9, 0.05, 0.09]} />
-        <meshStandardMaterial color="#141820" roughness={0.68} />
+        <meshStandardMaterial {...getPbrProps('plastic')} color="#141820" roughness={0.62} metalness={0.02} />
       </mesh>
 
       {/* Strut Tower Brace (Carbon Boomerang on F80/S55, Forged Aluminum Bar on Classics) */}
@@ -171,21 +172,21 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
         <group position={[0, 0.17, -0.05]}>
           <mesh position={[0.25, 0, -0.14]} rotation={[0, -0.45, 0]}>
             <boxGeometry args={[0.56, 0.022, 0.055]} />
-            <meshStandardMaterial color="#1d222b" metalness={0.45} roughness={0.28} />
+            <meshStandardMaterial {...getPbrProps('painted_metal')} color="#1d222b" metalness={0.55} roughness={0.26} />
           </mesh>
           <mesh position={[-0.25, 0, -0.14]} rotation={[0, 0.45, 0]}>
             <boxGeometry args={[0.56, 0.022, 0.055]} />
-            <meshStandardMaterial color="#1d222b" metalness={0.45} roughness={0.28} />
+            <meshStandardMaterial {...getPbrProps('painted_metal')} color="#1d222b" metalness={0.55} roughness={0.26} />
           </mesh>
           <mesh position={[0, 0.004, 0.04]}>
             <boxGeometry args={[0.98, 0.02, 0.04]} />
-            <meshStandardMaterial color="#232833" metalness={0.5} roughness={0.26} />
+            <meshStandardMaterial {...getPbrProps('metal')} color="#232833" metalness={0.85} roughness={0.25} />
           </mesh>
         </group>
       ) : (
         <mesh position={[0, 0.16, -0.05]}>
           <boxGeometry args={[1.04, 0.018, 0.04]} />
-          <meshStandardMaterial color="#adb7c6" metalness={0.82} roughness={0.32} />
+          <meshStandardMaterial {...getPbrProps('metal')} color="#adb7c6" metalness={0.86} roughness={0.24} />
         </mesh>
       )}
 
@@ -196,16 +197,21 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
             {/* Slanted BMW Inline-4 / Inline-6 Block (iconic 30° BMW slant!) */}
             <mesh position={[0.04, -0.06, 0]} rotation={[0, 0, -0.22]}>
               <boxGeometry args={[0.3, 0.24, car.engineLayout === 'i4' ? 0.5 : 0.72]} />
-              <meshStandardMaterial color="#6e7785" metalness={0.78} roughness={0.42} />
+              <meshStandardMaterial {...getPbrProps('cast_metal')} color="#6e7785" metalness={0.84} roughness={0.34} />
             </mesh>
             {/* Stamped M Power Valve Cover */}
             <mesh position={[0.09, 0.09, 0]} rotation={[0, 0, -0.22]}>
               <boxGeometry args={[0.24, 0.065, car.engineLayout === 'i4' ? 0.48 : 0.7]} />
-              <meshStandardMaterial color="#1b2028" roughness={0.5} metalness={0.32} />
+              <meshStandardMaterial {...getPbrProps('cast_metal')} color="#1b2028" roughness={0.44} metalness={0.72} />
             </mesh>
             <mesh position={[0.1, 0.125, 0]} rotation={[-Math.PI / 2, 0, -0.02]}>
               <planeGeometry args={[0.22, car.engineLayout === 'i4' ? 0.44 : 0.64]} />
-              <meshStandardMaterial map={plaqueTex} roughness={0.45} metalness={0.25} />
+              <meshStandardMaterial
+                {...getPbrProps('metal', { includeAlbedo: false, useBumpInsteadOfNormal: true })}
+                map={plaqueTex}
+                roughness={0.35}
+                metalness={0.65}
+              />
             </mesh>
 
             {/* Individual Throttle Body Runners (4 on S14, 6 on S50/S54) or Top Chargecooler on S55/B58 */}
@@ -213,13 +219,13 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
               <>
                 <mesh position={[-0.14, 0.105, 0.02]}>
                   <boxGeometry args={[0.24, 0.09, 0.44]} />
-                  <meshStandardMaterial color="#272e3a" metalness={0.62} roughness={0.36} />
+                  <meshStandardMaterial {...getPbrProps('cast_metal')} color="#272e3a" metalness={0.82} roughness={0.34} />
                 </mesh>
                 {/* Charge Pipes */}
                 {[-0.08, 0.14].map((px, i) => (
                   <mesh key={i} position={[px, 0.06, 0.34]} rotation={[Math.PI / 2, 0, 0]}>
                     <cylinderGeometry args={[0.028, 0.028, 0.28, 12]} />
-                    <meshStandardMaterial color="#181c24" roughness={0.52} />
+                    <meshStandardMaterial {...getPbrProps('rubber')} color="#181c24" roughness={0.82} metalness={0.0} />
                   </mesh>
                 ))}
               </>
@@ -227,7 +233,7 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
               <>
                 <mesh position={[-0.22, 0.07, 0]}>
                   <boxGeometry args={[0.16, 0.11, car.engineLayout === 'i4' ? 0.44 : 0.64]} />
-                  <meshStandardMaterial color="#191d24" roughness={0.58} metalness={0.24} />
+                  <meshStandardMaterial {...getPbrProps('plastic')} color="#191d24" roughness={0.56} metalness={0.02} />
                 </mesh>
                 {Array.from({ length: cylinderCount }).map((_, idx) => {
                   const span = car.engineLayout === 'i4' ? 0.34 : 0.56;
@@ -235,7 +241,7 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
                   return (
                     <mesh key={idx} position={[-0.08, 0.075, z]} rotation={[0, 0, Math.PI / 2]}>
                       <cylinderGeometry args={[0.022, 0.024, 0.18, 12]} />
-                      <meshStandardMaterial color="#9aa4b4" metalness={0.82} roughness={0.32} />
+                      <meshStandardMaterial {...getPbrProps('metal')} color="#9aa4b4" metalness={0.86} roughness={0.26} />
                     </mesh>
                   );
                 })}
@@ -247,7 +253,7 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
             {/* 90° V8 Engine Core (S62 / S65 NA V8 or S63 Twin-Turbo V8) */}
             <mesh position={[0, -0.09, 0]}>
               <boxGeometry args={[0.52, 0.22, 0.64]} />
-              <meshStandardMaterial color="#6b7482" metalness={0.78} roughness={0.44} />
+              <meshStandardMaterial {...getPbrProps('cast_metal')} color="#6b7482" metalness={0.84} roughness={0.34} />
             </mesh>
             {[-1, 1].map((side) => (
               <mesh

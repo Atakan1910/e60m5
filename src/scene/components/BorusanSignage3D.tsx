@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { getPbrProps } from '../pbrTextures';
 
 const brushedMetalTexCache = new Map<string, THREE.CanvasTexture | null>();
 const _signDummy = new THREE.Object3D();
@@ -629,11 +630,15 @@ export function BmwRoundel3D({
       {nightMode && (
         <mesh position={[0, 0, 0.002]}>
           <ringGeometry args={[radius * 0.94, radius * 1.14, 48]} />
-          <meshBasicMaterial
+          <meshStandardMaterial
             color="#d8ecff"
+            emissive="#cde4ff"
+            emissiveIntensity={1.2}
             transparent
             opacity={0.28}
             depthWrite={false}
+            roughness={0.4}
+            metalness={0.0}
           />
         </mesh>
       )}
@@ -641,19 +646,19 @@ export function BmwRoundel3D({
       {/* Brushed Stainless-Steel Cylindrical Emblem Housing */}
       <mesh position={[0, 0, depth * 0.5]} rotation={[Math.PI / 2, 0, 0]}>
         <cylinderGeometry args={[radius * 1.02, radius * 1.04, depth, 48]} />
-        <meshStandardMaterial color="#cfd7e2" metalness={0.9} roughness={0.2} />
+        <meshStandardMaterial {...getPbrProps('metal')} color="#cfd7e2" metalness={0.88} roughness={0.22} />
       </mesh>
 
       {/* Sculpted 3D Outer Chrome Bevel Rim */}
       <mesh position={[0, 0, depth]}>
         <torusGeometry args={[radius * 0.99, radius * 0.042, 16, 56]} />
-        <meshStandardMaterial color="#e8eef6" metalness={0.94} roughness={0.14} />
+        <meshStandardMaterial {...getPbrProps('chrome')} color="#e8eef6" metalness={0.94} roughness={0.14} />
       </mesh>
 
       {/* Sculpted 3D Inner Chrome Separator Ring around Bavarian Blue/White Core */}
       <mesh position={[0, 0, depth + 0.006]}>
         <torusGeometry args={[radius * 0.605, radius * 0.018, 12, 48]} />
-        <meshStandardMaterial color="#dde5f0" metalness={0.92} roughness={0.18} />
+        <meshStandardMaterial {...getPbrProps('chrome')} color="#dde5f0" metalness={0.92} roughness={0.16} />
       </mesh>
 
       {/* Exact 1:1 Circular Enamel Roundel Disc (Internally Backlit Acrylic at Night) */}
@@ -953,18 +958,27 @@ export function BorusanFasciaSign3D({ nightMode }: BorusanFasciaSign3DProps) {
       {/* Slim Dark Architectural Carrier Standoff Rails Behind the 3D Letters */}
       <mesh position={[-3.88, 0.14, 0.305]}>
         <boxGeometry args={[5.48, 0.028, 0.03]} />
-        <meshStandardMaterial color="#121720" metalness={0.7} roughness={0.4} />
+        <meshStandardMaterial {...getPbrProps('metal')} color="#121720" metalness={0.85} roughness={0.28} />
       </mesh>
       <mesh position={[-3.88, -0.14, 0.305]}>
         <boxGeometry args={[5.48, 0.028, 0.03]} />
-        <meshStandardMaterial color="#121720" metalness={0.7} roughness={0.4} />
+        <meshStandardMaterial {...getPbrProps('metal')} color="#121720" metalness={0.85} roughness={0.28} />
       </mesh>
 
       {/* Soft Architectural Halo-Backlight Wall Wash Behind Channel Letters at Night */}
       {nightMode && (
         <mesh position={[-3.88, 0, 0.296]}>
           <planeGeometry args={[5.72, 0.68]} />
-          <meshBasicMaterial color="#cde4ff" transparent opacity={0.09} depthWrite={false} />
+          <meshStandardMaterial
+            color="#cde4ff"
+            emissive="#cde4ff"
+            emissiveIntensity={1.1}
+            transparent
+            opacity={0.09}
+            depthWrite={false}
+            roughness={0.4}
+            metalness={0.0}
+          />
         </mesh>
       )}
 

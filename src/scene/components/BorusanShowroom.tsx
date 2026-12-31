@@ -6,6 +6,7 @@ import {
   BorusanFasciaSign3D,
   buildBmwRoundelFaceTexture,
 } from './BorusanSignage3D';
+import { getPbrProps } from '../pbrTextures';
 
 const _borusanDummy = new THREE.Object3D();
 
@@ -233,16 +234,32 @@ export const BorusanShowroom = memo(function BorusanShowroom({
     const unitCone = new THREE.ConeGeometry(1, 1, 8);
     const unitDodec = new THREE.DodecahedronGeometry(1, 1);
 
-    const matteMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.05 });
-    const metalMat = new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.72 });
-    const cylMat = new THREE.MeshStandardMaterial({ roughness: 0.38, metalness: 0.65 });
+    const matteMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete'),
+      roughness: 0.88,
+      metalness: 0.0,
+    });
+    const metalMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
+      roughness: 0.25,
+      metalness: 0.85,
+    });
+    const cylMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
+      roughness: 0.26,
+      metalness: 0.85,
+    });
     const glowMat = new THREE.MeshStandardMaterial({
       color: '#fff6e8',
       emissive: '#ffe2ba',
       emissiveIntensity: 1.8,
       toneMapped: false,
     });
-    const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0.02 });
+    const foliageMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('foliage', { useBumpInsteadOfNormal: true }),
+      roughness: 0.88,
+      metalness: 0.0,
+    });
 
     return {
       unitBox,
@@ -500,10 +517,11 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         <mesh position={[0, 2.65, -0.5]}>
           <planeGeometry args={[18.8, 5.0]} />
           <meshStandardMaterial
+            {...getPbrProps('studio_plaster')}
             color={nightMode ? '#2a241f' : '#eef2f7'}
             emissive={nightMode ? '#ffcf96' : '#dce6f2'}
             emissiveIntensity={nightMode ? 0.36 : 0.16}
-            roughness={0.7}
+            roughness={0.82}
           />
         </mesh>
 
@@ -536,8 +554,10 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         <mesh key={idx} position={[fx + 0.42, 5.11, -5.4]} rotation={[0, -0.18, 0]}>
           <boxGeometry args={[0.78, 2.25, 0.025]} />
           <meshStandardMaterial
+            {...getPbrProps('fabric', { includeAlbedo: false })}
             map={textures.banner}
-            roughness={0.75}
+            roughness={0.86}
+            metalness={0.0}
             emissive={nightMode ? '#1b263b' : '#000000'}
             emissiveIntensity={nightMode ? 0.3 : 0}
           />
@@ -548,9 +568,10 @@ export const BorusanShowroom = memo(function BorusanShowroom({
       <mesh position={[-24, 3.7, -20.96]}>
         <planeGeometry args={[14.8, 4.6]} />
         <meshStandardMaterial
+          {...getPbrProps('metal', { useBumpInsteadOfNormal: true })}
           color={nightMode ? '#14233a' : '#6b849e'}
-          metalness={0.32}
-          roughness={0.28}
+          metalness={0.65}
+          roughness={0.18}
           emissive={nightMode ? '#1a2e4d' : '#000000'}
           emissiveIntensity={nightMode ? 0.35 : 0}
         />

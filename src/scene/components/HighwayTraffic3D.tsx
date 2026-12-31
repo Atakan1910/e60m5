@@ -17,6 +17,7 @@ import {
   type TrafficRoadMode,
 } from './highwayTrafficMath';
 import { activeHighwayCourse, type RoadCurveSample } from './highwayCurveMath';
+import { getPbrProps } from '../pbrTextures';
 import {
   MOUNTAIN_FINISH_S,
   activeMountainRoute,
@@ -92,11 +93,11 @@ function TrafficVehicleVisual({ arch, wheelRefs, sharedGeos, sharedMats }: Traff
       {isTruck ? (
         <>
           <mesh position={[0, wheelR * 0.72 + 0.85, l * 0.33]} scale={[w * 0.92, 1.62, l * 0.29]} geometry={sharedGeos.box}>
-            <meshStandardMaterial color={arch.bodyColor} roughness={0.36} metalness={0.22} />
+            <meshStandardMaterial {...getPbrProps('painted_metal')} color={arch.bodyColor} roughness={0.3} metalness={0.62} />
           </mesh>
           <mesh position={[0, wheelR * 0.72 + 1.18, l * 0.476]} scale={[w * 0.82, 0.68, 1]} geometry={sharedGeos.plane} material={sharedMats.glass} />
           <mesh position={[0, wheelR * 0.8 + bh * 0.5, -l * 0.14]} scale={[w, bh, l * 0.68]} geometry={sharedGeos.box}>
-            <meshStandardMaterial color="#edf1f7" roughness={0.48} metalness={0.14} />
+            <meshStandardMaterial {...getPbrProps('painted_metal')} color="#edf1f7" roughness={0.38} metalness={0.5} />
           </mesh>
           {[-w * 0.504, w * 0.504].map((sx, sIdx) => (
             <mesh
@@ -106,7 +107,7 @@ function TrafficVehicleVisual({ arch, wheelRefs, sharedGeos, sharedMats }: Traff
               scale={[l * 0.62, 0.24, 1]}
               geometry={sharedGeos.plane}
             >
-              <meshStandardMaterial color={arch.accentColor} roughness={0.4} />
+              <meshStandardMaterial {...getPbrProps('plastic')} color={arch.accentColor} roughness={0.42} metalness={0.02} />
             </mesh>
           ))}
           {[-w * 0.42, 0, w * 0.42].map((cx, cIdx) => (
@@ -124,9 +125,10 @@ function TrafficVehicleVisual({ arch, wheelRefs, sharedGeos, sharedMats }: Traff
         <>
           <mesh position={[0, chassisY, 0]} scale={[w, bh, l]} geometry={sharedGeos.box}>
             <meshStandardMaterial
+              {...getPbrProps('painted_metal')}
               color={arch.bodyColor}
-              metalness={isVan ? 0.24 : 0.68}
-              roughness={isVan ? 0.36 : 0.22}
+              metalness={isVan ? 0.58 : 0.78}
+              roughness={isVan ? 0.32 : 0.22}
             />
           </mesh>
           <mesh position={[0, wheelR * 0.68, -l * 0.502]} scale={[w * 0.92, 0.18, 0.06]} geometry={sharedGeos.box} material={sharedMats.trim} />
@@ -145,9 +147,10 @@ function TrafficVehicleVisual({ arch, wheelRefs, sharedGeos, sharedMats }: Traff
             geometry={sharedGeos.box}
           >
             <meshStandardMaterial
+              {...getPbrProps('painted_metal')}
               color={arch.bodyColor}
-              metalness={isVan ? 0.22 : 0.64}
-              roughness={0.26}
+              metalness={isVan ? 0.58 : 0.76}
+              roughness={0.24}
             />
           </mesh>
           <mesh
@@ -547,19 +550,22 @@ export const HighwayTraffic3D = memo(function HighwayTraffic3D({
       roughness: 0.12,
     });
     const tire = new THREE.MeshStandardMaterial({
+      ...getPbrProps('rubber'),
       color: '#14171c',
-      roughness: 0.88,
-      metalness: 0.06,
+      roughness: 0.86,
+      metalness: 0.0,
     });
     const rim = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
       color: '#b4becb',
-      metalness: 0.85,
+      metalness: 0.86,
       roughness: 0.22,
     });
     const trim = new THREE.MeshStandardMaterial({
+      ...getPbrProps('plastic'),
       color: '#181c22',
-      roughness: 0.65,
-      metalness: 0.25,
+      roughness: 0.58,
+      metalness: 0.02,
     });
     const headlight = new THREE.MeshStandardMaterial({
       color: '#f2f8ff',

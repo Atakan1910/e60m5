@@ -26,6 +26,7 @@ import {
   activeHighwayCourse,
   type RoadCurveSample,
 } from './highwayCurveMath';
+import { getPbrProps } from '../pbrTextures';
 
 const _hwLampDummy = new THREE.Object3D();
 
@@ -224,13 +225,27 @@ const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
   const instAssets = useMemo(() => {
     const divGeo = new THREE.PlaneGeometry(0.12, 5.8);
     divGeo.rotateX(-Math.PI / 2);
-    const divMat = new THREE.MeshStandardMaterial({ color: '#d8a71e', roughness: 0.62 });
+    const divMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete', { useBumpInsteadOfNormal: true }),
+      color: '#d8a71e',
+      roughness: 0.72,
+      metalness: 0.0,
+    });
 
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const boxMat = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.12 });
+    const boxMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete'),
+      roughness: 0.9,
+      metalness: 0.0,
+    });
 
     const hazGeo = new THREE.BoxGeometry(0.7, 0.72, 0.7);
-    const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazard ?? undefined, roughness: 0.65 });
+    const hazMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
+      map: textures.hazard ?? undefined,
+      roughness: 0.78,
+      metalness: 0.0,
+    });
 
     const ledGeo = new THREE.BoxGeometry(0.09, 0.03, 3.45);
     const ledMat = new THREE.MeshStandardMaterial({
@@ -366,27 +381,32 @@ const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
 
       <mesh position={[0, 0.055, -2.85]}>
         <boxGeometry args={[1.8, 0.11, 0.18]} />
-        <meshStandardMaterial map={textures.hazard} roughness={0.7} />
+        <meshStandardMaterial
+          {...getPbrProps('concrete', { includeAlbedo: false, useBumpInsteadOfNormal: true })}
+          map={textures.hazard}
+          roughness={0.82}
+          metalness={0.0}
+        />
       </mesh>
 
       {/* Ribbed Brutalist Concrete Ceiling Slab */}
       <mesh position={[0, 4.15, -3]}>
         <boxGeometry args={[38, 0.3, 38]} />
-        <meshStandardMaterial color="#1d2129" roughness={0.92} />
+        <meshStandardMaterial {...getPbrProps('concrete')} color="#1d2129" roughness={0.92} metalness={0.0} />
       </mesh>
 
       {/* Concrete Perimeter Back & Side Walls */}
       <mesh position={[0, 2.0, -16]}>
         <boxGeometry args={[38, 4.2, 0.4]} />
-        <meshStandardMaterial color="#1c2028" roughness={0.9} />
+        <meshStandardMaterial {...getPbrProps('concrete')} color="#1c2028" roughness={0.9} metalness={0.0} />
       </mesh>
       <mesh position={[-16, 2.0, -2]}>
         <boxGeometry args={[0.4, 4.2, 34]} />
-        <meshStandardMaterial color="#1b1f27" roughness={0.9} />
+        <meshStandardMaterial {...getPbrProps('concrete')} color="#1b1f27" roughness={0.9} metalness={0.0} />
       </mesh>
       <mesh position={[16, 2.0, -2]}>
         <boxGeometry args={[0.4, 4.2, 34]} />
-        <meshStandardMaterial color="#1b1f27" roughness={0.9} />
+        <meshStandardMaterial {...getPbrProps('concrete')} color="#1b1f27" roughness={0.9} metalness={0.0} />
       </mesh>
 
       {/* Bay Number Signs on Pillars */}
@@ -1087,7 +1107,12 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
     const oncomingBulbGeo = new THREE.BoxGeometry(0.32, 0.11, 0.08);
     const oncomingBodyGeo = new THREE.BoxGeometry(1.82, 0.56, 4.35);
     const oncomingCabinGeo = new THREE.BoxGeometry(1.48, 0.44, 2.05);
-    const poleMat = new THREE.MeshStandardMaterial({ color: '#3c4554', metalness: 0.7, roughness: 0.35 });
+    const poleMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
+      color: '#3c4554',
+      metalness: 0.85,
+      roughness: 0.26,
+    });
     const headMat = new THREE.MeshStandardMaterial({
       color: '#fff0d4',
       emissive: '#ffba58',
@@ -1111,25 +1136,30 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       fog: false,
     });
     const oncomingBodyMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal'),
       color: '#090c12',
-      roughness: 0.72,
-      metalness: 0.22,
+      roughness: 0.32,
+      metalness: 0.68,
     });
     const radarHousingMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal'),
       color: '#d8dee8',
-      roughness: 0.34,
-      metalness: 0.45,
+      roughness: 0.3,
+      metalness: 0.65,
     });
     const radarStripeMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('plastic'),
       color: '#f5b800',
       emissive: '#d89000',
       emissiveIntensity: 0.35,
       roughness: 0.42,
+      metalness: 0.02,
     });
     const radarLensMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('chrome'),
       color: '#080b12',
-      roughness: 0.08,
-      metalness: 0.85,
+      roughness: 0.1,
+      metalness: 0.9,
     });
     const radarLedMat = new THREE.MeshStandardMaterial({
       color: '#ff2436',
@@ -1144,29 +1174,33 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       toneMapped: false,
     });
     const policeWhiteMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal'),
       color: '#eef2f8',
-      roughness: 0.28,
-      metalness: 0.22,
+      roughness: 0.24,
+      metalness: 0.62,
     });
     const policeBlueMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal'),
       color: '#0042a6',
-      roughness: 0.3,
-      metalness: 0.28,
+      roughness: 0.26,
+      metalness: 0.65,
     });
     const policeSideMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
       map: policeSideTex,
-      roughness: 0.32,
-      metalness: 0.18,
+      roughness: 0.28,
+      metalness: 0.45,
     });
     const policeGlassMat = new THREE.MeshStandardMaterial({
       color: '#0c1320',
-      roughness: 0.1,
-      metalness: 0.78,
+      roughness: 0.08,
+      metalness: 0.82,
     });
     const policeTireMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('rubber'),
       color: '#11141a',
-      roughness: 0.85,
-      metalness: 0.08,
+      roughness: 0.86,
+      metalness: 0.0,
     });
     const policeRedBarMat = new THREE.MeshStandardMaterial({
       color: '#ff2030',
@@ -1193,14 +1227,16 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       toneMapped: false,
     });
     const radarBayMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete'),
       color: '#181c24',
-      roughness: 0.78,
-      metalness: 0.08,
+      roughness: 0.88,
+      metalness: 0.0,
     });
     const tunnelConcreteMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete'),
       color: '#252b36',
-      roughness: 0.84,
-      metalness: 0.14,
+      roughness: 0.9,
+      metalness: 0.0,
       side: THREE.DoubleSide,
     });
     const tunnelLedMat = new THREE.MeshStandardMaterial({
@@ -1211,14 +1247,16 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       side: THREE.DoubleSide,
     });
     const bridgeTowerMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete'),
       color: '#cfd8e6',
-      roughness: 0.42,
-      metalness: 0.28,
+      roughness: 0.84,
+      metalness: 0.0,
     });
     const bridgeSteelMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
       color: '#344156',
-      roughness: 0.48,
-      metalness: 0.68,
+      roughness: 0.28,
+      metalness: 0.85,
     });
     const bridgeCableMat = new THREE.MeshStandardMaterial({
       color: '#b8d4f8',
@@ -1233,9 +1271,10 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       toneMapped: false,
     });
     const bridgeSeaMat = new THREE.MeshStandardMaterial({
-      color: '#041020',
-      roughness: 0.18,
-      metalness: 0.72,
+      ...getPbrProps('water'),
+      color: '#061830',
+      roughness: 0.14,
+      metalness: 0.22,
     });
     const bridgeBeaconMat = new THREE.MeshStandardMaterial({
       color: '#ff2436',
@@ -1694,19 +1733,19 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
       </mesh>
       {/* Separated Opposite Carriageway Deck */}
       <mesh geometry={curvedGeos.oppositeRoad} frustumCulled={false}>
-        <meshStandardMaterial color="#141820" roughness={0.65} metalness={0.12} />
+        <meshStandardMaterial {...getPbrProps('concrete', { useBumpInsteadOfNormal: true })} color="#141820" roughness={0.82} metalness={0.0} />
       </mesh>
       {/* Dark Embankment Valley Ground Following Curves & Viaduct Elevation */}
       <mesh geometry={curvedGeos.ground} frustumCulled={false}>
-        <meshStandardMaterial color="#06090f" roughness={0.96} />
+        <meshStandardMaterial {...getPbrProps('earth', { useBumpInsteadOfNormal: true })} color="#0c1218" roughness={0.94} metalness={0.0} />
       </mesh>
 
       {/* Dynamic Curved Concrete Jersey Barriers + Glowing Amber Reflective Strips */}
       <mesh geometry={curvedGeos.leftBarrier} frustumCulled={false}>
-        <meshStandardMaterial color="#2c3340" roughness={0.82} metalness={0.18} />
+        <meshStandardMaterial {...getPbrProps('concrete', { useBumpInsteadOfNormal: true })} color="#2c3340" roughness={0.9} metalness={0.0} />
       </mesh>
       <mesh geometry={curvedGeos.rightBarrier} frustumCulled={false}>
-        <meshStandardMaterial color="#2c3340" roughness={0.82} metalness={0.18} />
+        <meshStandardMaterial {...getPbrProps('concrete', { useBumpInsteadOfNormal: true })} color="#2c3340" roughness={0.9} metalness={0.0} />
       </mesh>
       <mesh geometry={curvedGeos.leftReflector} frustumCulled={false}>
         <meshStandardMaterial
@@ -2030,13 +2069,13 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
             {[-11.4, 10.0].map((tx, tidx) => (
               <mesh key={tidx} position={[tx, 3.8, 0]}>
                 <boxGeometry args={[0.42, 7.6, 0.42]} />
-                <meshStandardMaterial color="#4e5868" metalness={0.72} roughness={0.38} />
+                <meshStandardMaterial {...getPbrProps('metal')} color="#4e5868" metalness={0.85} roughness={0.28} />
               </mesh>
             ))}
             {/* Overhead Truss Span */}
             <mesh position={[-0.7, 7.3, 0]}>
               <boxGeometry args={[22.0, 0.55, 0.42]} />
-              <meshStandardMaterial color="#4e5868" metalness={0.72} roughness={0.38} />
+              <meshStandardMaterial {...getPbrProps('metal')} color="#4e5868" metalness={0.85} roughness={0.28} />
             </mesh>
             {/* Illuminated KGM Green Destination Signboard */}
             <mesh position={[0, 6.9, -0.26]} rotation={[0, Math.PI, 0]}>
@@ -2068,7 +2107,7 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
         <group position={[-9.85, 0, 0]}>
           <mesh position={[0, 1.45, 0]}>
             <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
-            <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
+            <meshStandardMaterial {...getPbrProps('metal')} color="#7d8796" metalness={0.85} roughness={0.26} />
           </mesh>
           <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
             <planeGeometry args={[1.22, 1.82]} />
@@ -2084,7 +2123,7 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
         <group position={[9.85, 0, 0]}>
           <mesh position={[0, 1.45, 0]}>
             <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
-            <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
+            <meshStandardMaterial {...getPbrProps('metal')} color="#7d8796" metalness={0.85} roughness={0.26} />
           </mesh>
           <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
             <planeGeometry args={[1.22, 1.82]} />
@@ -2114,7 +2153,7 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
             <group position={[-9.85, 0, 0]}>
               <mesh position={[0, 1.45, 0]}>
                 <cylinderGeometry args={[0.055, 0.06, 2.9, 8]} />
-                <meshStandardMaterial color="#7d8796" metalness={0.76} roughness={0.34} />
+                <meshStandardMaterial {...getPbrProps('metal')} color="#7d8796" metalness={0.85} roughness={0.26} />
               </mesh>
               <mesh position={[0, 2.35, -0.06]} rotation={[0, Math.PI, 0]}>
                 <planeGeometry args={[0.85, 1.68]} />
@@ -2133,7 +2172,7 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
               {/* Orange Turkish Motorway SOS Emergency Callbox */}
               <mesh position={[0, 1.05, 0]}>
                 <boxGeometry args={[0.42, 2.1, 0.36]} />
-                <meshStandardMaterial color="#e85d12" roughness={0.42} metalness={0.25} />
+                <meshStandardMaterial {...getPbrProps('plastic')} color="#e85d12" roughness={0.48} metalness={0.02} />
               </mesh>
               <mesh position={[0, 2.18, 0]}>
                 <boxGeometry args={[0.32, 0.14, 0.28]} />
@@ -2151,7 +2190,7 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
               <group key={di} position={[dx, 0.92, 6]}>
                 <mesh>
                   <boxGeometry args={[0.08, 0.32, 0.04]} />
-                  <meshStandardMaterial color="#e8eef6" roughness={0.4} />
+                  <meshStandardMaterial {...getPbrProps('plastic')} color="#e8eef6" roughness={0.48} metalness={0.02} />
                 </mesh>
                 <mesh position={[0, 0.06, -0.025]}>
                   <boxGeometry args={[0.06, 0.1, 0.01]} />
@@ -2363,19 +2402,24 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
       {/* Dark Epoxy Dyno Cell Floor */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.008, 0]}>
         <planeGeometry args={[28, 28]} />
-        <meshStandardMaterial color="#1a1f28" roughness={0.38} metalness={0.25} />
+        <meshStandardMaterial {...getPbrProps('concrete')} color="#1a1f28" roughness={0.42} metalness={0.08} />
       </mesh>
 
       {/* Flush Steel 4WD Dynamometer Pit Deck Plate */}
       <mesh position={[0, -0.002, 0]}>
         <boxGeometry args={[3.4, 0.014, car.lengthMeters + 1.1]} />
-        <meshStandardMaterial color="#252c36" metalness={0.68} roughness={0.42} />
+        <meshStandardMaterial {...getPbrProps('metal')} color="#252c36" metalness={0.85} roughness={0.28} />
       </mesh>
       {/* High-Vis Hazard Safety Perimeter Border around Dyno Pit */}
       {[-1.78, 1.78].map((x, idx) => (
         <mesh key={idx} position={[x, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[0.16, car.lengthMeters + 1.3]} />
-          <meshStandardMaterial map={textures.hazard} roughness={0.55} />
+          <meshStandardMaterial
+            {...getPbrProps('concrete', { includeAlbedo: false, useBumpInsteadOfNormal: true })}
+            map={textures.hazard}
+            roughness={0.68}
+            metalness={0.0}
+          />
         </mesh>
       ))}
 
@@ -2383,7 +2427,7 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
       {[axleZ, -axleZ].map((az, idx) => (
         <mesh key={`pit-${idx}`} position={[0, 0.002, az]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[2.52, 0.56]} />
-          <meshStandardMaterial color="#0b0e14" roughness={0.9} metalness={0.2} />
+          <meshStandardMaterial {...getPbrProps('cast_metal')} color="#0b0e14" roughness={0.42} metalness={0.8} />
         </mesh>
       ))}
       {[axleZ - 0.16, axleZ + 0.16, -axleZ - 0.16, -axleZ + 0.16].map((rz, idx) => (
@@ -2396,7 +2440,12 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
           rotation={[0, 0, Math.PI / 2]}
         >
           <cylinderGeometry args={[0.21, 0.21, 2.35, 24]} />
-          <meshStandardMaterial map={textures.roller} metalness={0.56} roughness={0.48} />
+          <meshStandardMaterial
+            {...getPbrProps('cast_metal', { includeAlbedo: false })}
+            map={textures.roller}
+            metalness={0.84}
+            roughness={0.32}
+          />
         </mesh>
       ))}
 
@@ -2417,7 +2466,7 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
             rotation={[0, Math.atan2(dx, dz), 0]}
           >
             <boxGeometry args={[0.045, 0.012, len]} />
-            <meshStandardMaterial color="#ff6a00" roughness={0.65} />
+            <meshStandardMaterial {...getPbrProps('fabric')} color="#ff6a00" roughness={0.9} metalness={0.0} />
           </mesh>
         );
       })}
@@ -2427,19 +2476,25 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
         {/* Industrial Yellow/Black Fan Shroud */}
         <mesh>
           <cylinderGeometry args={[0.62, 0.62, 0.52, 24, 1, true]} />
-          <meshStandardMaterial color="#d89c14" metalness={0.45} roughness={0.4} side={THREE.DoubleSide} />
+          <meshStandardMaterial
+            {...getPbrProps('painted_metal')}
+            color="#d89c14"
+            metalness={0.72}
+            roughness={0.28}
+            side={THREE.DoubleSide}
+          />
         </mesh>
         {/* Support Stand */}
         <mesh position={[0, -0.48, 0]}>
           <boxGeometry args={[1.1, 0.24, 0.6]} />
-          <meshStandardMaterial color="#1d222b" metalness={0.6} roughness={0.45} />
+          <meshStandardMaterial {...getPbrProps('metal')} color="#1d222b" metalness={0.85} roughness={0.28} />
         </mesh>
         {/* Spinning Multi-Blade Fan Rotor */}
         <group ref={fanBladeRef} rotation={[0, 0, 0]}>
           {[0, 1, 2, 3, 4, 5].map((bi) => (
             <mesh key={bi} rotation={[0, 0, (bi * Math.PI) / 3]}>
               <boxGeometry args={[0.14, 1.06, 0.04]} />
-              <meshStandardMaterial color="#2a313c" metalness={0.75} roughness={0.3} />
+              <meshStandardMaterial {...getPbrProps('metal')} color="#2a313c" metalness={0.85} roughness={0.25} />
             </mesh>
           ))}
         </group>
@@ -2448,20 +2503,20 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
       {/* Acoustic Dyno Cell Back & Side Walls + Live Giant HP/Nm Telemetry Display */}
       <mesh position={[0, 2.5, -7.2]}>
         <boxGeometry args={[18, 5.2, 0.3]} />
-        <meshStandardMaterial color="#181d26" roughness={0.88} />
+        <meshStandardMaterial {...getPbrProps('fabric')} color="#181d26" roughness={0.92} metalness={0.0} />
       </mesh>
       <mesh position={[-7.5, 2.5, 0]}>
         <boxGeometry args={[0.3, 5.2, 16]} />
-        <meshStandardMaterial color="#161b24" roughness={0.88} />
+        <meshStandardMaterial {...getPbrProps('fabric')} color="#161b24" roughness={0.92} metalness={0.0} />
       </mesh>
       <mesh position={[7.5, 2.5, 0]}>
         <boxGeometry args={[0.3, 5.2, 16]} />
-        <meshStandardMaterial color="#161b24" roughness={0.88} />
+        <meshStandardMaterial {...getPbrProps('fabric')} color="#161b24" roughness={0.92} metalness={0.0} />
       </mesh>
       {/* Ceiling Light Grid */}
       <mesh position={[0, 4.9, 0]}>
         <boxGeometry args={[16, 0.25, 16]} />
-        <meshStandardMaterial color="#141820" roughness={0.9} />
+        <meshStandardMaterial {...getPbrProps('concrete')} color="#141820" roughness={0.9} metalness={0.0} />
       </mesh>
       {[-2.4, 2.4].map((lx, idx) => (
         <mesh key={idx} position={[lx, 4.72, 0]}>
@@ -2479,7 +2534,7 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
       <group position={[0, 2.55, -7.02]}>
         <mesh>
           <boxGeometry args={[5.4, 2.75, 0.08]} />
-          <meshStandardMaterial color="#0e1218" metalness={0.5} roughness={0.3} />
+          <meshStandardMaterial {...getPbrProps('plastic')} color="#0e1218" metalness={0.04} roughness={0.48} />
         </mesh>
         <mesh position={[0, 0, 0.05]}>
           <planeGeometry args={[5.15, 2.55]} />
@@ -2497,7 +2552,7 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
       {[-5.2, 5.2].map((tx, idx) => (
         <mesh key={idx} position={[tx, 0.55, -6.5]}>
           <boxGeometry args={[1.65, 1.1, 0.65]} />
-          <meshStandardMaterial color="#b41822" metalness={0.48} roughness={0.34} />
+          <meshStandardMaterial {...getPbrProps('painted_metal')} color="#b41822" metalness={0.72} roughness={0.26} />
         </mesh>
       ))}
     </group>
@@ -2511,18 +2566,26 @@ const WhitePhotoStudioVenue = memo(function WhitePhotoStudioVenue({ active }: { 
       {/* Seamless Matte Pearl Infinity Floor */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
         <planeGeometry args={[90, 90]} />
-        <meshStandardMaterial color="#edf1f6" roughness={0.62} metalness={0.02} />
+        <meshStandardMaterial {...getPbrProps('studio_plaster')} color="#edf1f6" roughness={0.82} metalness={0.0} />
       </mesh>
-      {/* Seamless Infinity Cyclorama Backdrop Dome */}
+      {/* Seamless Infinity Cyclorama Backdrop Dome (PBR studio plaster with gentle bounce) */}
       <mesh>
         <sphereGeometry args={[42, 32, 24]} />
-        <meshBasicMaterial color="#edf1f6" side={THREE.BackSide} />
+        <meshStandardMaterial
+          {...getPbrProps('studio_plaster', { useBumpInsteadOfNormal: true })}
+          color="#edf1f6"
+          emissive="#dfe6ef"
+          emissiveIntensity={0.55}
+          roughness={0.9}
+          metalness={0.0}
+          side={THREE.BackSide}
+        />
       </mesh>
       {/* Crisp Architectural Overhead Softbox Light Bank Frame (non-blooming pure diffuser) */}
       <group position={[0, 5.4, 0]}>
         <mesh>
           <boxGeometry args={[4.4, 0.12, 7.2]} />
-          <meshStandardMaterial color="#232830" roughness={0.5} metalness={0.5} />
+          <meshStandardMaterial {...getPbrProps('metal')} color="#232830" roughness={0.28} metalness={0.85} />
         </mesh>
         <mesh position={[0, -0.07, 0]} rotation={[Math.PI / 2, 0, 0]}>
           <planeGeometry args={[4.1, 6.9]} />

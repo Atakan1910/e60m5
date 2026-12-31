@@ -9,6 +9,7 @@ import {
 } from '../../store/useConfiguratorStore';
 import { HighwayTraffic3D } from './HighwayTraffic3D';
 import { TOP_SPEED_DISTANCE_MARKERS_M } from './topSpeedTrackMath';
+import { getPbrProps } from '../pbrTextures';
 
 interface TopSpeedVenueProps {
   weatherMode: WeatherMode;
@@ -308,9 +309,10 @@ export const TopSpeedVenue = memo(function TopSpeedVenue({
     const reflGeo = new THREE.BoxGeometry(0.08, 0.24, 0.45);
 
     const poleMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
       color: '#465061',
-      metalness: 0.72,
-      roughness: 0.34,
+      metalness: 0.85,
+      roughness: 0.25,
     });
     const headMat = new THREE.MeshStandardMaterial({
       color: '#f2f7ff',
@@ -325,14 +327,16 @@ export const TopSpeedVenue = memo(function TopSpeedVenue({
       toneMapped: false,
     });
     const barrierMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete'),
       color: '#4e5562',
-      roughness: 0.84,
-      metalness: 0.14,
+      roughness: 0.9,
+      metalness: 0.0,
     });
     const darkSteelMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
       color: '#2d3442',
-      roughness: 0.46,
-      metalness: 0.72,
+      roughness: 0.28,
+      metalness: 0.85,
     });
 
     return {
@@ -485,11 +489,11 @@ export const TopSpeedVenue = memo(function TopSpeedVenue({
         {/* Flat Airfield / Desert Proving Ground Apron outside barriers (ZERO triangles under asphalt!) */}
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[BARRIER_X + 90, -0.04, 0]}>
           <planeGeometry args={[180, deckLen + 140]} />
-          <meshStandardMaterial color={apronColor} roughness={0.96} metalness={0.01} />
+          <meshStandardMaterial {...getPbrProps('earth', { useBumpInsteadOfNormal: true })} color={apronColor} roughness={0.94} metalness={0.0} />
         </mesh>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-(BARRIER_X + 90), -0.04, 0]}>
           <planeGeometry args={[180, deckLen + 140]} />
-          <meshStandardMaterial color={apronColor} roughness={0.96} metalness={0.01} />
+          <meshStandardMaterial {...getPbrProps('earth', { useBumpInsteadOfNormal: true })} color={apronColor} roughness={0.94} metalness={0.0} />
         </mesh>
 
         {/* Left & Right Low Concrete Test-Track Safety Barriers */}

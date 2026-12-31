@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { getPbrProps } from '../pbrTextures';
 
 interface MechanicShopVenueProps {
   active: boolean;
@@ -298,7 +299,12 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
 
   const assets = useMemo(() => {
     const trussGeo = new THREE.BoxGeometry(16.2, 0.22, 0.16);
-    const trussMat = new THREE.MeshStandardMaterial({ color: '#272d38', metalness: 0.72, roughness: 0.42 });
+    const trussMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
+      color: '#272d38',
+      metalness: 0.85,
+      roughness: 0.28,
+    });
 
     const lightGeo = new THREE.BoxGeometry(2.6, 0.06, 0.2);
     const lightMat = new THREE.MeshStandardMaterial({
@@ -309,23 +315,50 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
     });
 
     const drumGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.9, 16);
-    const drumMat = new THREE.MeshStandardMaterial({ metalness: 0.55, roughness: 0.38 });
+    const drumMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal'),
+      metalness: 0.72,
+      roughness: 0.28,
+    });
 
     const tireGeo = new THREE.TorusGeometry(0.33, 0.125, 12, 24);
-    const tireMat = new THREE.MeshStandardMaterial({ color: '#171a20', roughness: 0.88, metalness: 0.04 });
+    const tireMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('rubber'),
+      color: '#171a20',
+      roughness: 0.86,
+      metalness: 0.0,
+    });
 
     const rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.12, 18);
     rimGeo.rotateZ(Math.PI / 2);
-    const rimMat = new THREE.MeshStandardMaterial({ color: '#d4dce8', metalness: 0.88, roughness: 0.22 });
+    const rimMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('chrome'),
+      color: '#d4dce8',
+      metalness: 0.92,
+      roughness: 0.18,
+    });
 
     const wallGeo = new THREE.PlaneGeometry(1, 1);
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex ?? undefined, roughness: 0.85 });
+    const wallMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
+      map: wallTex ?? undefined,
+      roughness: 0.88,
+      metalness: 0.0,
+    });
 
     const metalBoxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const metalBoxMat = new THREE.MeshStandardMaterial({ metalness: 0.58, roughness: 0.36 });
+    const metalBoxMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal'),
+      metalness: 0.74,
+      roughness: 0.28,
+    });
 
     const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
-    const cylMat = new THREE.MeshStandardMaterial({ metalness: 0.52, roughness: 0.42 });
+    const cylMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal'),
+      metalness: 0.72,
+      roughness: 0.3,
+    });
 
     const boothGlassGeo = new THREE.PlaneGeometry(1.04, 1.92);
     const boothGlassMat = new THREE.MeshStandardMaterial({
@@ -640,24 +673,29 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
       {/* Dark Industrial Ceiling */}
       <mesh position={[0, 5.2, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <planeGeometry args={[16.6, 15.0]} />
-        <meshStandardMaterial color="#181c24" roughness={0.92} />
+        <meshStandardMaterial {...getPbrProps('concrete')} color="#181c24" roughness={0.9} metalness={0.0} />
       </mesh>
 
       {/* Large Industrial Roll-Up Garage Shutter on Front Wall (+Z = +7.34) */}
       <mesh position={[0, 2.0, 7.34]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[5.8, 4.0]} />
-        <meshStandardMaterial map={shutterTex ?? undefined} metalness={0.55} roughness={0.45} />
+        <meshStandardMaterial
+          {...getPbrProps('metal', { includeAlbedo: false, useBumpInsteadOfNormal: true })}
+          map={shutterTex ?? undefined}
+          metalness={0.82}
+          roughness={0.32}
+        />
       </mesh>
 
       {/* ==================== PAINT BOOTH FACADE ("BOYA KABİNİ / PAINT BOOTH") ==================== */}
       <group position={[-3.2, 0, -7.08]}>
         <mesh position={[0, 1.85, 0]}>
           <boxGeometry args={[6.4, 3.7, 0.48]} />
-          <meshStandardMaterial color="#e6ebf2" roughness={0.36} metalness={0.14} />
+          <meshStandardMaterial {...getPbrProps('painted_metal')} color="#e6ebf2" roughness={0.32} metalness={0.55} />
         </mesh>
         <mesh position={[0, 3.62, 0.25]}>
           <boxGeometry args={[6.42, 0.16, 0.04]} />
-          <meshStandardMaterial color="#0284c7" roughness={0.4} metalness={0.2} />
+          <meshStandardMaterial {...getPbrProps('painted_metal')} color="#0284c7" roughness={0.32} metalness={0.62} />
         </mesh>
         <mesh position={[0, 3.12, 0.28]}>
           <planeGeometry args={[3.4, 0.82]} />
@@ -701,7 +739,7 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
       </mesh>
       <mesh position={[3.42, 0.53, 1.93]} rotation={[0.55, -0.4, 0, 'YXZ']}>
         <cylinderGeometry args={[0.02, 0.02, 1.05, 8]} />
-        <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
+        <meshStandardMaterial {...getPbrProps('chrome')} color="#cbd5e1" metalness={0.92} roughness={0.18} />
       </mesh>
 
       {/* Instanced Workshop Structures & Equipment (cuts ~65 draw calls -> ~20 draw calls!) */}

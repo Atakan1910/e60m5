@@ -8,6 +8,7 @@ import {
   type WeatherMode,
 } from '../../store/useConfiguratorStore';
 import { type RoadCurveSample } from './highwayCurveMath';
+import { getPbrProps } from '../pbrTextures';
 import {
   MOUNTAIN_FINISH_S,
   MOUNTAIN_TUNNEL_END_S,
@@ -2137,84 +2138,95 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       vertexColors: true,
       color: '#ffffff',
       roughness: 0.92,
-      metalness: 0.01,
+      metalness: 0.0,
       side: THREE.FrontSide,
     });
     applySlopeTerrainShader(terrainMat, terrainUniforms);
 
     const spruceTrunkMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('bark', { includeAlbedo: false }),
       map: spruceBarkTex ?? undefined,
       color: '#cbb8a4',
-      roughness: 0.95,
-      metalness: 0.01,
+      roughness: 0.92,
+      metalness: 0.0,
     });
     const spruceCrownMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('foliage', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
       map: pineNeedleTex ?? undefined,
       vertexColors: true,
       color: '#ffffff',
-      roughness: 0.88,
-      metalness: 0.01,
+      roughness: 0.86,
+      metalness: 0.0,
     });
     applyFoliageWindRimShader(spruceCrownMat, foliageUniforms, 0.14, 7.6, 'mt_spruce_wind_rim_v1');
 
     const bushMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('foliage', { useBumpInsteadOfNormal: true }),
       vertexColors: true,
       color: '#ffffff',
-      roughness: 0.92,
-      metalness: 0.01,
+      roughness: 0.88,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFoliageWindRimShader(bushMat, foliageUniforms, 0.06, 1.1, 'mt_bush_wind_rim_v1');
 
     const grassMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('foliage', { useBumpInsteadOfNormal: true }),
       vertexColors: true,
       color: '#ffffff',
-      roughness: 0.90,
-      metalness: 0.01,
+      roughness: 0.9,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFoliageWindRimShader(grassMat, foliageUniforms, 0.085, 0.65, 'mt_grass_wind_rim_v1');
 
     const boulderMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('stone', { useBumpInsteadOfNormal: true }),
       vertexColors: true,
       color: '#ffffff',
       roughness: 0.92,
-      metalness: 0.02,
+      metalness: 0.0,
       flatShading: true,
     });
     const gravelMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('earth', { useBumpInsteadOfNormal: true }),
       vertexColors: true,
       color: '#9b8d7d',
       roughness: 0.94,
-      metalness: 0.02,
+      metalness: 0.0,
       flatShading: true,
     });
     const bollardMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('plastic'),
       vertexColors: true,
       color: '#ffffff',
-      roughness: 0.42,
-      metalness: 0.12,
+      roughness: 0.48,
+      metalness: 0.02,
     });
     const guardrailMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
       color: '#bcc3cc',
-      roughness: 0.38,
-      metalness: 0.72,
+      roughness: 0.28,
+      metalness: 0.85,
     });
     const darkSteelMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
       color: '#3c434d',
-      roughness: 0.48,
-      metalness: 0.66,
+      roughness: 0.3,
+      metalness: 0.85,
     });
     const stonePillarMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('stone'),
       color: '#756e66',
-      roughness: 0.91,
-      metalness: 0.04,
+      roughness: 0.92,
+      metalness: 0.0,
     });
     const rockTunnelMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('stone', { includeAlbedo: false }),
       map: rockTunnelTex ?? undefined,
       color: '#726c66',
-      roughness: 0.93,
-      metalness: 0.04,
+      roughness: 0.92,
+      metalness: 0.0,
       side: THREE.DoubleSide,
     });
     const tunnelGlowMat = new THREE.MeshStandardMaterial({
@@ -2232,28 +2244,32 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       blending: THREE.AdditiveBlending,
     });
     const peakMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('stone', { useBumpInsteadOfNormal: true }),
       vertexColors: true,
       roughness: 0.92,
-      metalness: 0.01,
+      metalness: 0.0,
       flatShading: true,
       fog: true,
     });
     const chevronMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('painted_metal', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
       map: chevronTex ?? undefined,
-      roughness: 0.35,
-      metalness: 0.08,
+      roughness: 0.34,
+      metalness: 0.25,
       side: THREE.DoubleSide,
     });
     const checkeredMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
       map: checkeredTex ?? undefined,
-      roughness: 0.45,
-      metalness: 0.06,
+      roughness: 0.72,
+      metalness: 0.0,
       side: THREE.DoubleSide,
     });
     const plazaMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
       map: parkingTex ?? undefined,
-      roughness: 0.84,
-      metalness: 0.04,
+      roughness: 0.88,
+      metalness: 0.0,
     });
     const sunGlareCoreMat = new THREE.SpriteMaterial({
       map: sunGlareTex ?? undefined,

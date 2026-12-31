@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { getPbrProps } from '../pbrTextures';
 
 interface HomeGarageVenueProps {
   active: boolean;
@@ -312,13 +313,26 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
 
   const assets = useMemo(() => {
     const binGeo = new THREE.BoxGeometry(0.54, 0.34, 0.42);
-    const binMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.08 });
+    const binMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('plastic'),
+      roughness: 0.54,
+      metalness: 0.02,
+    });
 
     const jugGeo = new THREE.BoxGeometry(0.14, 0.28, 0.1);
-    const jugMat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.1 });
+    const jugMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('plastic'),
+      roughness: 0.42,
+      metalness: 0.02,
+    });
 
     const tireGeo = new THREE.TorusGeometry(0.32, 0.115, 12, 24);
-    const tireMat = new THREE.MeshStandardMaterial({ color: '#1b1e24', roughness: 0.86, metalness: 0.05 });
+    const tireMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('rubber'),
+      color: '#1b1e24',
+      roughness: 0.86,
+      metalness: 0.0,
+    });
 
     const lightGeo = new THREE.BoxGeometry(1.55, 0.05, 0.16);
     const lightMat = new THREE.MeshStandardMaterial({
@@ -329,13 +343,27 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
     });
 
     const plankGeo = new THREE.BoxGeometry(1.85, 0.04, 0.52);
-    const plankMat = new THREE.MeshStandardMaterial({ color: '#8f6b47', roughness: 0.78 });
+    const plankMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('wood'),
+      color: '#8f6b47',
+      roughness: 0.76,
+      metalness: 0.0,
+    });
 
     const wallGeo = new THREE.PlaneGeometry(1, 1);
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex ?? undefined, roughness: 0.86 });
+    const wallMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('concrete', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
+      map: wallTex ?? undefined,
+      roughness: 0.88,
+      metalness: 0.0,
+    });
 
     const metalBarGeo = new THREE.BoxGeometry(1, 1, 1);
-    const metalBarMat = new THREE.MeshStandardMaterial({ metalness: 0.72, roughness: 0.38 });
+    const metalBarMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('metal'),
+      metalness: 0.85,
+      roughness: 0.26,
+    });
 
     return {
       binGeo,
@@ -590,28 +618,33 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
       {/* Ceiling Slab */}
       <mesh position={[0, 3.6, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <planeGeometry args={[13.8, 11.2]} />
-        <meshStandardMaterial color="#d4d0c7" roughness={0.92} />
+        <meshStandardMaterial {...getPbrProps('studio_plaster')} color="#d4d0c7" roughness={0.9} metalness={0.0} />
       </mesh>
 
       {/* Sectional Residential Garage Door on Front Wall (+Z = +5.46) */}
       <mesh position={[0, 1.35, 5.45]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[5.4, 2.7]} />
-        <meshStandardMaterial map={doorTex ?? undefined} roughness={0.62} metalness={0.08} />
+        <meshStandardMaterial
+          {...getPbrProps('painted_metal', { includeAlbedo: false, useBumpInsteadOfNormal: true })}
+          map={doorTex ?? undefined}
+          roughness={0.48}
+          metalness={0.35}
+        />
       </mesh>
 
       {/* Wooden Interior Door Leading Into House (Back Wall, center-left) */}
       <group position={[-1.0, 1.08, -5.44]}>
         <mesh>
           <boxGeometry args={[1.04, 2.16, 0.08]} />
-          <meshStandardMaterial color="#e5e0d5" roughness={0.75} />
+          <meshStandardMaterial {...getPbrProps('wood')} color="#e5e0d5" roughness={0.76} metalness={0.0} />
         </mesh>
         <mesh position={[0, 0, 0.03]}>
           <boxGeometry args={[0.9, 2.04, 0.05]} />
-          <meshStandardMaterial color="#8a5a36" roughness={0.68} />
+          <meshStandardMaterial {...getPbrProps('wood')} color="#8a5a36" roughness={0.72} metalness={0.0} />
         </mesh>
         <mesh position={[0.34, -0.05, 0.08]}>
           <sphereGeometry args={[0.04, 10, 10]} />
-          <meshStandardMaterial color="#d4af37" metalness={0.85} roughness={0.25} />
+          <meshStandardMaterial {...getPbrProps('chrome')} color="#d4af37" metalness={0.92} roughness={0.18} />
         </mesh>
       </group>
 
@@ -619,7 +652,7 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
       <group position={[-6.74, 2.05, -1.2]} rotation={[0, Math.PI / 2, 0]}>
         <mesh>
           <boxGeometry args={[2.3, 1.15, 0.08]} />
-          <meshStandardMaterial color="#e8e4dc" roughness={0.72} />
+          <meshStandardMaterial {...getPbrProps('plastic')} color="#e8e4dc" roughness={0.58} metalness={0.02} />
         </mesh>
         <mesh position={[0, 0, 0.05]}>
           <planeGeometry args={[2.08, 0.94]} />
@@ -632,7 +665,7 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
         </mesh>
         <mesh position={[0, 0, 0.06]}>
           <boxGeometry args={[0.05, 0.96, 0.03]} />
-          <meshStandardMaterial color="#e8e4dc" roughness={0.7} />
+          <meshStandardMaterial {...getPbrProps('plastic')} color="#e8e4dc" roughness={0.58} metalness={0.02} />
         </mesh>
       </group>
 
@@ -640,15 +673,20 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
       <group position={[6.28, 0, 1.65]}>
         <mesh position={[0, 0.9, 0]}>
           <boxGeometry args={[0.82, 0.07, 2.6]} />
-          <meshStandardMaterial color="#a67546" roughness={0.68} />
+          <meshStandardMaterial {...getPbrProps('wood')} color="#a67546" roughness={0.72} metalness={0.0} />
         </mesh>
         <mesh position={[0, 0.28, 0]}>
           <boxGeometry args={[0.74, 0.04, 2.45]} />
-          <meshStandardMaterial color="#7d5836" roughness={0.78} />
+          <meshStandardMaterial {...getPbrProps('wood')} color="#7d5836" roughness={0.78} metalness={0.0} />
         </mesh>
         <mesh position={[0.46, 1.72, 0]} rotation={[0, -Math.PI / 2, 0]}>
           <planeGeometry args={[2.35, 1.12]} />
-          <meshStandardMaterial map={pegTex ?? undefined} roughness={0.78} />
+          <meshStandardMaterial
+            {...getPbrProps('wood', { includeAlbedo: false, useBumpInsteadOfNormal: true })}
+            map={pegTex ?? undefined}
+            roughness={0.78}
+            metalness={0.0}
+          />
         </mesh>
       </group>
 

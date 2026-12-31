@@ -15,6 +15,7 @@ import {
   SmokeParticlePool,
   SparkParticlePool,
 } from './drivingVfxMath';
+import { getPbrProps } from '../pbrTextures';
 
 let cachedSmokeTex: THREE.CanvasTexture | null = null;
 let cachedSkidTex: THREE.CanvasTexture | null = null;
@@ -140,11 +141,14 @@ export const DrivingVfx3D = memo(function DrivingVfx3D() {
 
     const skidGeo = new THREE.PlaneGeometry(1, 1);
     skidGeo.rotateX(-Math.PI / 2);
-    const skidMat = new THREE.MeshBasicMaterial({
+    const skidMat = new THREE.MeshStandardMaterial({
+      ...getPbrProps('rubber', { includeAlbedo: false, useBumpInsteadOfNormal: true }),
       map: skidTex ?? undefined,
       color: '#101216',
+      roughness: 0.88,
+      metalness: 0.0,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.54,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
