@@ -232,6 +232,10 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
   const drumsRef = useRef<THREE.InstancedMesh>(null);
   const tiresRef = useRef<THREE.InstancedMesh>(null);
   const displayRimsRef = useRef<THREE.InstancedMesh>(null);
+  const wallsRef = useRef<THREE.InstancedMesh>(null);
+  const shopMetalBoxesRef = useRef<THREE.InstancedMesh>(null);
+  const shopCylsRef = useRef<THREE.InstancedMesh>(null);
+  const boothGlassRef = useRef<THREE.InstancedMesh>(null);
 
   const assets = useMemo(() => {
     const trussGeo = new THREE.BoxGeometry(16.2, 0.22, 0.16);
@@ -255,6 +259,24 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
     rimGeo.rotateZ(Math.PI / 2);
     const rimMat = new THREE.MeshStandardMaterial({ color: '#d4dce8', metalness: 0.88, roughness: 0.22 });
 
+    const wallGeo = new THREE.PlaneGeometry(1, 1);
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex ?? undefined, roughness: 0.85 });
+
+    const metalBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const metalBoxMat = new THREE.MeshStandardMaterial({ metalness: 0.58, roughness: 0.36 });
+
+    const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
+    const cylMat = new THREE.MeshStandardMaterial({ metalness: 0.52, roughness: 0.42 });
+
+    const boothGlassGeo = new THREE.PlaneGeometry(1.04, 1.92);
+    const boothGlassMat = new THREE.MeshStandardMaterial({
+      color: '#f0f8ff',
+      emissive: '#dff0ff',
+      emissiveIntensity: 1.25,
+      roughness: 0.12,
+      metalness: 0.1,
+    });
+
     return {
       trussGeo,
       trussMat,
@@ -266,13 +288,25 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
       tireMat,
       rimGeo,
       rimMat,
+      wallGeo,
+      wallMat,
+      metalBoxGeo,
+      metalBoxMat,
+      cylGeo,
+      cylMat,
+      boothGlassGeo,
+      boothGlassMat,
       trussArgs: [trussGeo, trussMat, 6] as [THREE.BufferGeometry, THREE.Material, number],
       lightArgs: [lightGeo, lightMat, 8] as [THREE.BufferGeometry, THREE.Material, number],
       drumArgs: [drumGeo, drumMat, 7] as [THREE.BufferGeometry, THREE.Material, number],
       tireArgs: [tireGeo, tireMat, 10] as [THREE.BufferGeometry, THREE.Material, number],
       rimArgs: [rimGeo, rimMat, 8] as [THREE.BufferGeometry, THREE.Material, number],
+      wallArgs: [wallGeo, wallMat, 4] as [THREE.BufferGeometry, THREE.Material, number],
+      metalBoxArgs: [metalBoxGeo, metalBoxMat, 36] as [THREE.BufferGeometry, THREE.Material, number],
+      cylArgs: [cylGeo, cylMat, 10] as [THREE.BufferGeometry, THREE.Material, number],
+      boothGlassArgs: [boothGlassGeo, boothGlassMat, 4] as [THREE.BufferGeometry, THREE.Material, number],
     };
-  }, []);
+  }, [wallTex]);
 
   useEffect(() => {
     return () => {
@@ -286,11 +320,158 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
       assets.tireMat.dispose();
       assets.rimGeo.dispose();
       assets.rimMat.dispose();
+      assets.wallGeo.dispose();
+      assets.wallMat.dispose();
+      assets.metalBoxGeo.dispose();
+      assets.metalBoxMat.dispose();
+      assets.cylGeo.dispose();
+      assets.cylMat.dispose();
+      assets.boothGlassGeo.dispose();
+      assets.boothGlassMat.dispose();
     };
   }, [assets]);
 
   useEffect(() => {
     const colorScratch = new THREE.Color();
+
+    // 0. Perimeter walls (4 walls -> 1 draw call)
+    if (wallsRef.current) {
+      const walls: [number, number, number, number, number, number][] = [
+        [0, 2.6, -7.4, 0, 16.6, 5.2],
+        [-8.2, 2.6, 0, Math.PI / 2, 15.0, 5.2],
+        [8.2, 2.6, 0, -Math.PI / 2, 15.0, 5.2],
+        [0, 2.6, 7.4, Math.PI, 16.6, 5.2],
+      ];
+      walls.forEach(([x, y, z, ry, sx, sy], idx) => {
+        _dummy.position.set(x, y, z);
+        _dummy.rotation.set(0, ry, 0);
+        _dummy.scale.set(sx, sy, 1);
+        _dummy.updateMatrix();
+        wallsRef.current!.setMatrixAt(idx, _dummy.matrix);
+      });
+      wallsRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // 0b. Consolidated static workshop steel/box structures (lift, ducts, tool chests, compressor feet, tire changer, diagnostic cart, floor jack, louvers, rim rack -> 1 draw call!)
+    if (shopMetalBoxesRef.current) {
+      let bIdx = 0;
+      const pushBox = (
+        px: number,
+        py: number,
+        pz: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        hex: string,
+        rx = 0,
+        ry = 0,
+        rz = 0,
+      ) => {
+        _dummy.position.set(px, py, pz);
+        _dummy.rotation.set(rx, ry, rz);
+        _dummy.scale.set(sx, sy, sz);
+        _dummy.updateMatrix();
+        shopMetalBoxesRef.current!.setMatrixAt(bIdx, _dummy.matrix);
+        shopMetalBoxesRef.current!.setColorAt(bIdx, colorScratch.set(hex));
+        bIdx++;
+      };
+      // 2 Overhead Ventilation Ducts
+      pushBox(-5.4, 4.6, 0, 0.75, 0.55, 13.8, '#6b7280');
+      pushBox(5.4, 4.6, 0, 0.75, 0.55, 13.8, '#6b7280');
+      // 2-Post Hydraulic Car Lift (Z = -0.35)
+      [-2.25, 2.25].forEach((lx) => {
+        const inward = lx < 0 ? 1 : -1;
+        pushBox(lx, 0.03, -0.35, 0.56, 0.06, 0.62, '#1f242e');
+        pushBox(lx, 1.98, -0.35, 0.3, 3.9, 0.32, '#c81e2b');
+        pushBox(lx + inward * 0.14, 0.55, -0.35, 0.16, 0.72, 0.36, '#1e2430');
+        pushBox(lx + inward * 0.52, 0.13, -0.35 + 0.42, 0.92, 0.08, 0.11, '#f59e0b', 0, inward * -0.58, 0);
+        pushBox(lx + inward * 0.52, 0.13, -0.35 - 0.42, 0.92, 0.08, 0.11, '#f59e0b', 0, inward * 0.58, 0);
+      });
+      // Lift power pack & overhead crossbar
+      pushBox(2.52, 1.55, -0.2, 0.26, 0.56, 0.3, '#1e293b');
+      pushBox(0, 3.88, -0.35, 4.84, 0.22, 0.28, '#c81e2b');
+      // Paint booth exhaust louvers (2)
+      pushBox(-3.2 - 2.4, 0.46, -7.08 + 0.26, 0.92, 0.52, 0.04, '#475569');
+      pushBox(-3.2 + 2.4, 0.46, -7.08 + 0.26, 0.92, 0.52, 0.04, '#475569');
+      // 2 Red Rolling Tool Chests + tops + 8 chrome drawer pulls
+      [
+        [5.2, -5.8, 0],
+        [-6.6, 2.6, Math.PI / 2],
+      ].forEach(([tx, tz, ry]) => {
+        pushBox(tx, 0.56, tz, 1.38, 0.96, 0.62, '#b91c1c', 0, ry, 0);
+        pushBox(tx, 1.07, tz, 1.42, 0.06, 0.66, '#1e2430', 0, ry, 0);
+        const sinR = Math.sin(ry);
+        const cosR = Math.cos(ry);
+        [0.28, 0.48, 0.68, 0.88].forEach((dy) => {
+          pushBox(tx + sinR * 0.32, dy, tz + cosR * 0.32, 1.12, 0.03, 0.03, '#e2e8f0', 0, ry, 0);
+        });
+      });
+      // Air compressor pump & feet
+      pushBox(3.2, 1.05, -6.35, 0.52, 0.36, 0.4, '#1e293b');
+      pushBox(3.2 - 0.45, 0.16, -6.35, 0.14, 0.32, 0.42, '#111827');
+      pushBox(3.2 + 0.45, 0.16, -6.35, 0.14, 0.32, 0.42, '#111827');
+      // Tire changer cabinet & arm
+      pushBox(-7.25, 0.45, -2.5, 0.92, 0.9, 0.88, '#2563eb');
+      pushBox(-7.55, 1.35, -2.5, 0.14, 0.95, 0.16, '#1e293b');
+      // Diagnostic cart body + floor jack chassis + rim rack backing
+      pushBox(7.1, 0.52, 1.6, 0.68, 0.96, 0.56, '#1e293b');
+      pushBox(3.65, 0.08, 1.4, 0.32, 0.12, 0.74, '#dc2626', 0, -0.4, 0);
+      pushBox(8.12, 1.9, -0.65, 0.12, 1.65, 3.4, '#1e2430');
+      shopMetalBoxesRef.current.instanceMatrix.needsUpdate = true;
+      if (shopMetalBoxesRef.current.instanceColor) shopMetalBoxesRef.current.instanceColor.needsUpdate = true;
+    }
+
+    // 0c. Consolidated static cylindrical shop equipment (bollards, lift pads, lift pump, compressor tank, tire table, welding tank, jack handle -> 1 draw call!)
+    if (shopCylsRef.current) {
+      let cIdx = 0;
+      const pushCyl = (
+        px: number,
+        py: number,
+        pz: number,
+        r: number,
+        h: number,
+        hex: string,
+        rx = 0,
+        ry = 0,
+        rz = 0,
+      ) => {
+        _dummy.position.set(px, py, pz);
+        _dummy.rotation.set(rx, ry, rz);
+        _dummy.scale.set(r, h, r);
+        _dummy.updateMatrix();
+        shopCylsRef.current!.setMatrixAt(cIdx, _dummy.matrix);
+        shopCylsRef.current!.setColorAt(cIdx, colorScratch.set(hex));
+        cIdx++;
+      };
+      // 2 yellow bollards
+      pushCyl(-3.15, 0.52, 6.9, 0.11, 1.04, '#f59e0b');
+      pushCyl(3.15, 0.52, 6.9, 0.11, 1.04, '#f59e0b');
+      // 4 rubber lift pads
+      [-2.25, 2.25].forEach((lx) => {
+        const inward = lx < 0 ? 1 : -1;
+        pushCyl(lx + inward * 0.88, 0.19, -0.35 + 0.68, 0.075, 0.04, '#111419');
+        pushCyl(lx + inward * 0.88, 0.19, -0.35 - 0.68, 0.075, 0.04, '#111419');
+      });
+      // Lift hydraulic motor + compressor tank + tire changer turntable + welding tank
+      pushCyl(2.52, 1.98, -0.2, 0.1, 0.34, '#334155');
+      pushCyl(3.2, 0.58, -6.35, 0.36, 1.35, '#1d4ed8', 0, 0, Math.PI / 2);
+      pushCyl(-7.25, 0.94, -2.5, 0.38, 0.08, '#374151');
+      pushCyl(7.45, 0.72, 2.65, 0.13, 1.44, '#15803d');
+      shopCylsRef.current.instanceMatrix.needsUpdate = true;
+      if (shopCylsRef.current.instanceColor) shopCylsRef.current.instanceColor.needsUpdate = true;
+    }
+
+    // 0d. Paint booth illuminated windows (4 panes -> 1 draw call)
+    if (boothGlassRef.current) {
+      [-1.95, -0.58, 0.58, 1.95].forEach((wx, idx) => {
+        _dummy.position.set(-3.2 + wx, 1.78, -7.08 + 0.26);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        boothGlassRef.current!.setMatrixAt(idx, _dummy.matrix);
+      });
+      boothGlassRef.current.instanceMatrix.needsUpdate = true;
+    }
 
     // 1. Open steel roof trusses (6 spans)
     if (trussesRef.current) {
@@ -379,7 +560,7 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
       }
       displayRimsRef.current.instanceMatrix.needsUpdate = true;
     }
-  }, []);
+  }, [assets]);
 
   return (
     <group name="venue_mechanic_shop" visible={active}>
@@ -390,37 +571,10 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
       </mesh>
       <GroundContactShadow opacity={0.68} />
 
-      {/* Dark Industrial Ceiling + Ductwork */}
+      {/* Dark Industrial Ceiling */}
       <mesh position={[0, 5.2, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <planeGeometry args={[16.6, 15.0]} />
         <meshStandardMaterial color="#181c24" roughness={0.92} />
-      </mesh>
-      {/* Overhead Metal Ventilation Duct */}
-      <mesh position={[-5.4, 4.6, 0]}>
-        <boxGeometry args={[0.75, 0.55, 13.8]} />
-        <meshStandardMaterial color="#6b7280" metalness={0.75} roughness={0.35} />
-      </mesh>
-      <mesh position={[5.4, 4.6, 0]}>
-        <boxGeometry args={[0.75, 0.55, 13.8]} />
-        <meshStandardMaterial color="#6b7280" metalness={0.75} roughness={0.35} />
-      </mesh>
-
-      {/* Perimeter Walls (16.4m x 14.8m -> X: ±8.2, Z: ±7.4) */}
-      <mesh position={[0, 2.6, -7.4]}>
-        <planeGeometry args={[16.6, 5.2]} />
-        <meshStandardMaterial map={wallTex ?? undefined} roughness={0.85} />
-      </mesh>
-      <mesh position={[-8.2, 2.6, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[15.0, 5.2]} />
-        <meshStandardMaterial map={wallTex ?? undefined} roughness={0.85} />
-      </mesh>
-      <mesh position={[8.2, 2.6, 0]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[15.0, 5.2]} />
-        <meshStandardMaterial map={wallTex ?? undefined} roughness={0.85} />
-      </mesh>
-      <mesh position={[0, 2.6, 7.4]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[16.6, 5.2]} />
-        <meshStandardMaterial map={wallTex ?? undefined} roughness={0.85} />
       </mesh>
 
       {/* Large Industrial Roll-Up Garage Shutter on Front Wall (+Z = +7.34) */}
@@ -428,105 +582,17 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
         <planeGeometry args={[5.8, 4.0]} />
         <meshStandardMaterial map={shutterTex ?? undefined} metalness={0.55} roughness={0.45} />
       </mesh>
-      {/* Yellow/Black Bumper Bollards Flanking Shutter */}
-      {[-3.15, 3.15].map((bx, i) => (
-        <mesh key={i} position={[bx, 0.52, 6.9]}>
-          <cylinderGeometry args={[0.11, 0.11, 1.04, 12]} />
-          <meshStandardMaterial color="#f59e0b" roughness={0.45} metalness={0.3} />
-        </mesh>
-      ))}
-
-      {/* ==================== 2-POST HYDRAULIC CAR LIFT (X = ±2.25, Z = -0.35) ==================== */}
-      <group position={[0, 0, -0.35]}>
-        {[-2.25, 2.25].map((lx, idx) => {
-          const inward = lx < 0 ? 1 : -1;
-          return (
-            <group key={idx} position={[lx, 0, 0]}>
-              {/* Heavy Steel Baseplate */}
-              <mesh position={[0, 0.03, 0]}>
-                <boxGeometry args={[0.56, 0.06, 0.62]} />
-                <meshStandardMaterial color="#1f242e" metalness={0.75} roughness={0.4} />
-              </mesh>
-              {/* Main Hydraulic Lift Column (Red) */}
-              <mesh position={[0, 1.98, 0]}>
-                <boxGeometry args={[0.3, 3.9, 0.32]} />
-                <meshStandardMaterial color="#c81e2b" metalness={0.48} roughness={0.32} />
-              </mesh>
-              {/* Inner Sliding Carriage */}
-              <mesh position={[inward * 0.14, 0.55, 0]}>
-                <boxGeometry args={[0.16, 0.72, 0.36]} />
-                <meshStandardMaterial color="#1e2430" metalness={0.7} roughness={0.38} />
-              </mesh>
-              {/* Low Swing Lift Arms Framing Car Cleanly (Visible in Wheel Camera!) */}
-              <mesh position={[inward * 0.52, 0.13, 0.42]} rotation={[0, inward * -0.58, 0]}>
-                <boxGeometry args={[0.92, 0.08, 0.11]} />
-                <meshStandardMaterial color="#f59e0b" metalness={0.5} roughness={0.35} />
-              </mesh>
-              <mesh position={[inward * 0.52, 0.13, -0.42]} rotation={[0, inward * 0.58, 0]}>
-                <boxGeometry args={[0.92, 0.08, 0.11]} />
-                <meshStandardMaterial color="#f59e0b" metalness={0.5} roughness={0.35} />
-              </mesh>
-              {/* Rubber Lift Pads */}
-              <mesh position={[inward * 0.88, 0.19, 0.68]}>
-                <cylinderGeometry args={[0.075, 0.075, 0.04, 12]} />
-                <meshStandardMaterial color="#111419" roughness={0.9} />
-              </mesh>
-              <mesh position={[inward * 0.88, 0.19, -0.68]}>
-                <cylinderGeometry args={[0.075, 0.075, 0.04, 12]} />
-                <meshStandardMaterial color="#111419" roughness={0.9} />
-              </mesh>
-            </group>
-          );
-        })}
-        {/* Hydraulic Power Pack & Control Box on Right Column */}
-        <mesh position={[2.52, 1.55, 0.15]}>
-          <boxGeometry args={[0.26, 0.56, 0.3]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.6} roughness={0.4} />
-        </mesh>
-        <mesh position={[2.52, 1.98, 0.15]}>
-          <cylinderGeometry args={[0.1, 0.1, 0.34, 14]} />
-          <meshStandardMaterial color="#334155" metalness={0.75} roughness={0.3} />
-        </mesh>
-        {/* Overhead Steel Crossbar Connecting Both Lift Posts */}
-        <mesh position={[0, 3.88, 0]}>
-          <boxGeometry args={[4.84, 0.22, 0.28]} />
-          <meshStandardMaterial color="#c81e2b" metalness={0.5} roughness={0.34} />
-        </mesh>
-      </group>
 
       {/* ==================== PAINT BOOTH FACADE ("BOYA KABİNİ / PAINT BOOTH") ==================== */}
       <group position={[-3.2, 0, -7.08]}>
-        {/* Clean White Insulated Booth Panels */}
         <mesh position={[0, 1.85, 0]}>
           <boxGeometry args={[6.4, 3.7, 0.48]} />
           <meshStandardMaterial color="#e6ebf2" roughness={0.36} metalness={0.14} />
         </mesh>
-        {/* Blue Accent Perimeter Trim */}
         <mesh position={[0, 3.62, 0.25]}>
           <boxGeometry args={[6.42, 0.16, 0.04]} />
           <meshStandardMaterial color="#0284c7" roughness={0.4} metalness={0.2} />
         </mesh>
-        {/* Glowing Interior Booth Windows (Twin Tall Glass Doors + Side Windows) */}
-        {[-1.95, -0.58, 0.58, 1.95].map((wx, i) => (
-          <mesh key={i} position={[wx, 1.78, 0.26]}>
-            <planeGeometry args={[1.04, 1.92]} />
-            <meshStandardMaterial
-              color="#f0f8ff"
-              emissive="#dff0ff"
-              emissiveIntensity={1.25}
-              roughness={0.12}
-              metalness={0.1}
-            />
-          </mesh>
-        ))}
-        {/* Ventilation Exhaust Louver Grilles */}
-        {[-2.4, 2.4].map((gx, i) => (
-          <mesh key={i} position={[gx, 0.46, 0.26]}>
-            <boxGeometry args={[0.92, 0.52, 0.04]} />
-            <meshStandardMaterial color="#475569" metalness={0.7} roughness={0.38} />
-          </mesh>
-        ))}
-        {/* Illuminated "BOYA KABİNİ / PAINT BOOTH" Sign */}
         <mesh position={[0, 3.12, 0.28]}>
           <planeGeometry args={[3.4, 0.82]} />
           <meshStandardMaterial
@@ -551,7 +617,6 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
             roughness={0.3}
           />
         </mesh>
-        {/* Amber Neon Tube Under Banner */}
         <mesh position={[0, -0.76, 0.04]}>
           <boxGeometry args={[4.4, 0.05, 0.05]} />
           <meshStandardMaterial
@@ -563,107 +628,21 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
         </mesh>
       </group>
 
-      {/* ==================== WORKSHOP EQUIPMENT ==================== */}
-      {/* 1. Red Rolling Tool Chests (2 units) */}
-      {[
-        [5.2, -5.8, 0],
-        [-6.6, 2.6, Math.PI / 2],
-      ].map(([tx, tz, ry], idx) => (
-        <group key={idx} position={[tx, 0, tz]} rotation={[0, ry, 0]}>
-          <mesh position={[0, 0.56, 0]}>
-            <boxGeometry args={[1.38, 0.96, 0.62]} />
-            <meshStandardMaterial color="#b91c1c" metalness={0.5} roughness={0.32} />
-          </mesh>
-          <mesh position={[0, 1.07, 0]}>
-            <boxGeometry args={[1.42, 0.06, 0.66]} />
-            <meshStandardMaterial color="#1e2430" metalness={0.65} roughness={0.35} />
-          </mesh>
-          {/* Chrome drawer pulls */}
-          {[0.28, 0.48, 0.68, 0.88].map((dy, di) => (
-            <mesh key={di} position={[0, dy, 0.32]}>
-              <boxGeometry args={[1.12, 0.03, 0.03]} />
-              <meshStandardMaterial color="#e2e8f0" metalness={0.85} roughness={0.2} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-
-      {/* 2. Large Blue Industrial Air Compressor (Back-Right) */}
-      <group position={[3.2, 0, -6.35]}>
-        <mesh position={[0, 0.58, 0]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.36, 0.36, 1.35, 18]} />
-          <meshStandardMaterial color="#1d4ed8" metalness={0.52} roughness={0.32} />
-        </mesh>
-        <mesh position={[0, 1.05, 0]}>
-          <boxGeometry args={[0.52, 0.36, 0.4]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.72} roughness={0.38} />
-        </mesh>
-        <mesh position={[-0.45, 0.16, 0]}>
-          <boxGeometry args={[0.14, 0.32, 0.42]} />
-          <meshStandardMaterial color="#111827" roughness={0.6} />
-        </mesh>
-        <mesh position={[0.45, 0.16, 0]}>
-          <boxGeometry args={[0.14, 0.32, 0.42]} />
-          <meshStandardMaterial color="#111827" roughness={0.6} />
-        </mesh>
-      </group>
-
-      {/* 3. Tire Changer & Wheel Balancer Machine (Left Wall) */}
-      <group position={[-7.25, 0, -2.5]}>
-        <mesh position={[0, 0.45, 0]}>
-          <boxGeometry args={[0.92, 0.9, 0.88]} />
-          <meshStandardMaterial color="#2563eb" metalness={0.45} roughness={0.38} />
-        </mesh>
-        <mesh position={[0, 0.94, 0]}>
-          <cylinderGeometry args={[0.38, 0.38, 0.08, 16]} />
-          <meshStandardMaterial color="#374151" metalness={0.8} roughness={0.3} />
-        </mesh>
-        <mesh position={[-0.3, 1.35, 0]}>
-          <boxGeometry args={[0.14, 0.95, 0.16]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.7} roughness={0.35} />
-        </mesh>
-      </group>
-
-      {/* 4. Diagnostic Cart + Welding Gas Tank (Right Side) */}
-      <group position={[7.1, 0, 1.6]}>
-        <mesh position={[0, 0.52, 0]}>
-          <boxGeometry args={[0.68, 0.96, 0.56]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.55} roughness={0.4} />
-        </mesh>
-        <mesh position={[-0.2, 1.22, 0]} rotation={[0, -Math.PI / 2, 0]}>
-          <planeGeometry args={[0.48, 0.32]} />
-          <meshStandardMaterial
-            color="#0ea5e9"
-            emissive="#38bdf8"
-            emissiveIntensity={1.1}
-          />
-        </mesh>
-      </group>
-      {/* Green/Yellow Welding Cylinder */}
-      <mesh position={[7.45, 0.72, 2.65]}>
-        <cylinderGeometry args={[0.13, 0.13, 1.44, 14]} />
-        <meshStandardMaterial color="#15803d" metalness={0.45} roughness={0.35} />
+      {/* Diagnostic Screen Glow + Floor Jack Handle */}
+      <mesh position={[6.9, 1.22, 1.6]} rotation={[0, -Math.PI / 2, 0]}>
+        <planeGeometry args={[0.48, 0.32]} />
+        <meshStandardMaterial color="#0ea5e9" emissive="#38bdf8" emissiveIntensity={1.1} />
+      </mesh>
+      <mesh position={[3.42, 0.53, 1.93]} rotation={[0.55, -0.4, 0, 'YXZ']}>
+        <cylinderGeometry args={[0.02, 0.02, 1.05, 8]} />
+        <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
       </mesh>
 
-      {/* 5. Low-Profile Floor Jack Resting Beside Lift */}
-      <group position={[3.65, 0.08, 1.4]} rotation={[0, -0.4, 0]}>
-        <mesh>
-          <boxGeometry args={[0.32, 0.12, 0.74]} />
-          <meshStandardMaterial color="#dc2626" metalness={0.55} roughness={0.35} />
-        </mesh>
-        <mesh position={[0, 0.45, 0.58]} rotation={[0.55, 0, 0]}>
-          <cylinderGeometry args={[0.02, 0.02, 1.05, 8]} />
-          <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
-        </mesh>
-      </group>
-
-      {/* 6. Right-Wall Rim Display Rack Backing */}
-      <mesh position={[8.12, 1.9, -0.65]}>
-        <boxGeometry args={[0.12, 1.65, 3.4]} />
-        <meshStandardMaterial color="#1e2430" metalness={0.5} roughness={0.45} />
-      </mesh>
-
-      {/* Instanced Repeating Workshop Structures & Props (stable args + frustumCulled={false}) */}
+      {/* Instanced Workshop Structures & Equipment (cuts ~65 draw calls -> ~20 draw calls!) */}
+      <instancedMesh ref={wallsRef} args={assets.wallArgs} frustumCulled={false} />
+      <instancedMesh ref={shopMetalBoxesRef} args={assets.metalBoxArgs} frustumCulled={false} />
+      <instancedMesh ref={shopCylsRef} args={assets.cylArgs} frustumCulled={false} />
+      <instancedMesh ref={boothGlassRef} args={assets.boothGlassArgs} frustumCulled={false} />
       <instancedMesh ref={trussesRef} args={assets.trussArgs} frustumCulled={false} />
       <instancedMesh ref={lightsRef} args={assets.lightArgs} frustumCulled={false} />
       <instancedMesh ref={drumsRef} args={assets.drumArgs} frustumCulled={false} />

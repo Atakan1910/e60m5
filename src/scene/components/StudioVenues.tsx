@@ -134,6 +134,8 @@ function buildParkingSignTexture(code: string): THREE.CanvasTexture | null {
   return tex;
 }
 
+const _parkingDummy = new THREE.Object3D();
+
 const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
   weatherMode,
   qualityMode,
@@ -155,16 +157,136 @@ const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
     };
   }, []);
 
-  const pillarCoords: [number, number][] = [
-    [-4.6, -4.6],
-    [4.6, -4.6],
-    [-4.6, 4.6],
-    [4.6, 4.6],
-    [-4.6, -12.5],
-    [4.6, -12.5],
-    [-12.0, -4.6],
-    [12.0, -4.6],
-  ];
+  const dividersRef = useRef<THREE.InstancedMesh>(null);
+  const concreteBoxesRef = useRef<THREE.InstancedMesh>(null);
+  const hazardBandsRef = useRef<THREE.InstancedMesh>(null);
+  const ledTubesRef = useRef<THREE.InstancedMesh>(null);
+
+  const instAssets = useMemo(() => {
+    const divGeo = new THREE.PlaneGeometry(0.12, 5.8);
+    divGeo.rotateX(-Math.PI / 2);
+    const divMat = new THREE.MeshStandardMaterial({ color: '#d8a71e', roughness: 0.62 });
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const boxMat = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.12 });
+
+    const hazGeo = new THREE.BoxGeometry(0.7, 0.72, 0.7);
+    const hazMat = new THREE.MeshStandardMaterial({ map: textures.hazard ?? undefined, roughness: 0.65 });
+
+    const ledGeo = new THREE.BoxGeometry(0.09, 0.03, 3.45);
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: '#eef6ff',
+      emissive: '#dcecff',
+      emissiveIntensity: 2.8,
+      toneMapped: false,
+    });
+
+    return {
+      divGeo,
+      divMat,
+      boxGeo,
+      boxMat,
+      hazGeo,
+      hazMat,
+      ledGeo,
+      ledMat,
+      divArgs: [divGeo, divMat, 4] as [THREE.BufferGeometry, THREE.Material, number],
+      boxArgs: [boxGeo, boxMat, 25] as [THREE.BufferGeometry, THREE.Material, number],
+      hazArgs: [hazGeo, hazMat, 8] as [THREE.BufferGeometry, THREE.Material, number],
+      ledArgs: [ledGeo, ledMat, 9] as [THREE.BufferGeometry, THREE.Material, number],
+    };
+  }, [textures.hazard]);
+
+  useEffect(() => {
+    return () => {
+      instAssets.divGeo.dispose();
+      instAssets.divMat.dispose();
+      instAssets.boxGeo.dispose();
+      instAssets.boxMat.dispose();
+      instAssets.hazGeo.dispose();
+      instAssets.hazMat.dispose();
+      instAssets.ledGeo.dispose();
+      instAssets.ledMat.dispose();
+    };
+  }, [instAssets]);
+
+  const pillarCoords = useMemo<[number, number][]>(
+    () => [
+      [-4.6, -4.6],
+      [4.6, -4.6],
+      [-4.6, 4.6],
+      [4.6, 4.6],
+      [-4.6, -12.5],
+      [4.6, -12.5],
+      [-12.0, -4.6],
+      [12.0, -4.6],
+    ],
+    [],
+  );
+
+  useEffect(() => {
+    const col = new THREE.Color();
+    if (dividersRef.current) {
+      [-1.75, 1.75, -5.2, 5.2].forEach((x, idx) => {
+        _parkingDummy.position.set(x, 0.004, 0);
+        _parkingDummy.rotation.set(0, 0, 0);
+        _parkingDummy.scale.set(1, 1, 1);
+        _parkingDummy.updateMatrix();
+        dividersRef.current!.setMatrixAt(idx, _parkingDummy.matrix);
+      });
+      dividersRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    if (concreteBoxesRef.current) {
+      let idx = 0;
+      const pushBox = (x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: string) => {
+        _parkingDummy.position.set(x, y, z);
+        _parkingDummy.rotation.set(0, 0, 0);
+        _parkingDummy.scale.set(sx, sy, sz);
+        _parkingDummy.updateMatrix();
+        concreteBoxesRef.current!.setMatrixAt(idx, _parkingDummy.matrix);
+        concreteBoxesRef.current!.setColorAt(idx, col.set(hex));
+        idx++;
+      };
+      // 6 ceiling beams
+      [-12, -8, -4, 0, 4, 8].forEach((z) => pushBox(0, 3.82, z, 36, 0.42, 0.48, '#232832'));
+      // 2 overhead ventilation ducts
+      [-3.2, 3.2].forEach((x) => pushBox(x, 3.55, -3, 0.48, 0.28, 30, '#4c5564'));
+      // 9 LED housings
+      [-5.2, 0, 5.2].forEach((x) =>
+        [-9.5, -3.5, 2.5].forEach((z) => pushBox(x, 3.58, z, 0.16, 0.08, 3.6, '#1a1f28')),
+      );
+      // 8 structural pillars
+      pillarCoords.forEach(([px, pz]) => pushBox(px, 2.0, pz, 0.68, 4.0, 0.68, '#2a303a'));
+      concreteBoxesRef.current.instanceMatrix.needsUpdate = true;
+      if (concreteBoxesRef.current.instanceColor) concreteBoxesRef.current.instanceColor.needsUpdate = true;
+    }
+
+    if (hazardBandsRef.current) {
+      pillarCoords.forEach(([px, pz], idx) => {
+        _parkingDummy.position.set(px, 0.65, pz);
+        _parkingDummy.rotation.set(0, 0, 0);
+        _parkingDummy.scale.set(1, 1, 1);
+        _parkingDummy.updateMatrix();
+        hazardBandsRef.current!.setMatrixAt(idx, _parkingDummy.matrix);
+      });
+      hazardBandsRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    if (ledTubesRef.current) {
+      let idx = 0;
+      [-5.2, 0, 5.2].forEach((x) =>
+        [-9.5, -3.5, 2.5].forEach((z) => {
+          _parkingDummy.position.set(x, 3.53, z);
+          _parkingDummy.rotation.set(0, 0, 0);
+          _parkingDummy.scale.set(1, 1, 1);
+          _parkingDummy.updateMatrix();
+          ledTubesRef.current!.setMatrixAt(idx++, _parkingDummy.matrix);
+        }),
+      );
+      ledTubesRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [instAssets, pillarCoords]);
 
   return (
     <group name="venue_underground_parking" visible={active}>
@@ -181,57 +303,16 @@ const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
       </mesh>
       <GroundContactShadow opacity={0.86} />
 
-      {/* Yellow Painted Parking Bay Dividers */}
-      {[-1.75, 1.75, -5.2, 5.2].map((x, idx) => (
-        <mesh key={idx} position={[x, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[0.12, 5.8]} />
-          <meshStandardMaterial color="#d8a71e" roughness={0.62} />
-        </mesh>
-      ))}
       <mesh position={[0, 0.055, -2.85]}>
         <boxGeometry args={[1.8, 0.11, 0.18]} />
         <meshStandardMaterial map={textures.hazard} roughness={0.7} />
       </mesh>
 
-      {/* Ribbed Brutalist Concrete Ceiling Slab + Transverse Structural Beams */}
+      {/* Ribbed Brutalist Concrete Ceiling Slab */}
       <mesh position={[0, 4.15, -3]}>
         <boxGeometry args={[38, 0.3, 38]} />
         <meshStandardMaterial color="#1d2129" roughness={0.92} />
       </mesh>
-      {[-12, -8, -4, 0, 4, 8].map((z, idx) => (
-        <mesh key={idx} position={[0, 3.82, z]}>
-          <boxGeometry args={[36, 0.42, 0.48]} />
-          <meshStandardMaterial color="#232832" roughness={0.88} />
-        </mesh>
-      ))}
-      {/* Galvanized Overhead Ventilation Ducts */}
-      {[-3.2, 3.2].map((x, idx) => (
-        <mesh key={idx} position={[x, 3.55, -3]}>
-          <boxGeometry args={[0.48, 0.28, 30]} />
-          <meshStandardMaterial color="#4c5564" metalness={0.65} roughness={0.38} />
-        </mesh>
-      ))}
-
-      {/* Overhead Industrial Fluorescent LED Light Tubes (Creates crisp longitudinal clearcoat reflections!) */}
-      {[-5.2, 0, 5.2].map((x) =>
-        [-9.5, -3.5, 2.5].map((z) => (
-          <group key={`${x}-${z}`} position={[x, 3.58, z]}>
-            <mesh>
-              <boxGeometry args={[0.16, 0.08, 3.6]} />
-              <meshStandardMaterial color="#1a1f28" roughness={0.6} />
-            </mesh>
-            <mesh position={[0, -0.05, 0]}>
-              <boxGeometry args={[0.09, 0.03, 3.45]} />
-              <meshStandardMaterial
-                color="#eef6ff"
-                emissive="#dcecff"
-                emissiveIntensity={2.8}
-                toneMapped={false}
-              />
-            </mesh>
-          </group>
-        )),
-      )}
 
       {/* Concrete Perimeter Back & Side Walls */}
       <mesh position={[0, 2.0, -16]}>
@@ -247,24 +328,12 @@ const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
         <meshStandardMaterial color="#1b1f27" roughness={0.9} />
       </mesh>
 
-      {/* Structural Columns with Yellow/Black Hazard Chevrons & Bay Signs */}
+      {/* Bay Number Signs on Pillars */}
       {pillarCoords.map(([px, pz], idx) => (
-        <group key={idx} position={[px, 0, pz]}>
-          <mesh position={[0, 2.0, 0]}>
-            <boxGeometry args={[0.68, 4.0, 0.68]} />
-            <meshStandardMaterial color="#2a303a" roughness={0.88} />
-          </mesh>
-          {/* Yellow/Black Hazard Lower Bumper Band */}
-          <mesh position={[0, 0.65, 0]}>
-            <boxGeometry args={[0.7, 0.72, 0.7]} />
-            <meshStandardMaterial map={textures.hazard} roughness={0.65} />
-          </mesh>
-          {/* Bay Number Sign */}
-          <mesh position={[0, 2.35, 0.35]}>
-            <planeGeometry args={[0.52, 0.26]} />
-            <meshStandardMaterial map={idx % 2 === 0 ? textures.signA : textures.signB} />
-          </mesh>
-        </group>
+        <mesh key={idx} position={[px, 2.35, pz + 0.35]}>
+          <planeGeometry args={[0.52, 0.26]} />
+          <meshStandardMaterial map={idx % 2 === 0 ? textures.signA : textures.signB} />
+        </mesh>
       ))}
 
       {/* Subtle Warm Amber Emergency Wall Wash Accent in Back */}
@@ -272,6 +341,12 @@ const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
         <boxGeometry args={[1.1, 0.28, 0.08]} />
         <meshStandardMaterial color="#ff4422" emissive="#ff3814" emissiveIntensity={2.2} toneMapped={false} />
       </mesh>
+
+      {/* Instanced Parking Dividers, Beams, Ducts, LED Fixtures, Pillars & Hazard Bands */}
+      <instancedMesh ref={dividersRef} args={instAssets.divArgs} frustumCulled={false} />
+      <instancedMesh ref={concreteBoxesRef} args={instAssets.boxArgs} frustumCulled={false} />
+      <instancedMesh ref={hazardBandsRef} args={instAssets.hazArgs} frustumCulled={false} />
+      <instancedMesh ref={ledTubesRef} args={instAssets.ledArgs} frustumCulled={false} />
     </group>
   );
 });
@@ -2508,6 +2583,44 @@ const VenueLightRig = memo(function VenueLightRig({
   );
 });
 
+const TEXTURE_MATERIAL_KEYS = [
+  'map',
+  'emissiveMap',
+  'roughnessMap',
+  'metalnessMap',
+  'bumpMap',
+  'normalMap',
+  'alphaMap',
+  'aoMap',
+] as const;
+
+function collectAndInitSubtreeTextures(
+  gl: THREE.WebGLRenderer,
+  root: THREE.Object3D,
+  uploaded: WeakSet<THREE.Texture>,
+): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    const mat = mesh.material;
+    if (!mat) return;
+    const mats = Array.isArray(mat) ? mat : [mat];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i] as unknown as Record<string, unknown>;
+      for (let k = 0; k < TEXTURE_MATERIAL_KEYS.length; k++) {
+        const tex = m[TEXTURE_MATERIAL_KEYS[k]];
+        if (tex instanceof THREE.Texture && !uploaded.has(tex)) {
+          uploaded.add(tex);
+          try {
+            gl.initTexture(tex);
+          } catch {
+            // ignore in headless test environments
+          }
+        }
+      }
+    }
+  });
+}
+
 export const StudioVenues = memo(function StudioVenues({
   venueId,
   weatherMode,
@@ -2517,7 +2630,11 @@ export const StudioVenues = memo(function StudioVenues({
   isPaintBoothMode = false,
 }: StudioVenuesProps) {
   const { gl, scene, camera } = useThree();
-  // Lazy-mount each venue ONCE on first visit (home_garage & mechanic_shop stay unmounted until tab clicked!), then toggle visible (<1ms)!
+  const venuesRootRef = useRef<THREE.Group>(null);
+  const warmedVenuesRef = useRef<WeakSet<THREE.Object3D>>(new WeakSet());
+  const uploadedTexturesRef = useRef<WeakSet<THREE.Texture>>(new WeakSet());
+
+  // Lazy-mount each venue ONCE on idle or first visit, then switch strictly via `visible` (<1ms)!
   const [mounted, setMounted] = useState<Record<SceneVenueId, boolean>>({
     borusan: venueId === 'borusan',
     parking: venueId === 'parking',
@@ -2534,40 +2651,72 @@ export const StudioVenues = memo(function StudioVenues({
     setMounted((prev) => (prev[venueId] ? prev : { ...prev, [venueId]: true }));
   }, [venueId]);
 
-  // Pre-upload cached procedural venue CanvasTextures & async-compile shaders whenever a new venue mounts!
+  // Pre-upload EVERY texture in newly mounted hidden venues AND force Three.js `gl.compile`
+  // to compile hidden subtrees by temporarily setting `visible = true` strictly around `gl.compile`
+  // (Three.js skips `visible === false` nodes during `compile`/`compileAsync`!).
   useEffect(() => {
-    venueTexCache.forEach((tex) => {
-      if (tex) {
-        try {
-          gl.initTexture(tex);
-        } catch {
-          // ignore in headless test environments
-        }
+    const root = venuesRootRef.current;
+    if (!root) return;
+
+    const toWarm: THREE.Object3D[] = [];
+    for (let i = 0; i < root.children.length; i++) {
+      const child = root.children[i];
+      if (!warmedVenuesRef.current.has(child)) {
+        toWarm.push(child);
       }
-    });
-    if (typeof gl.compileAsync === 'function') {
-      void gl.compileAsync(scene, camera).catch(() => {
-        // ignore if renderer disposed
+    }
+    if (toWarm.length === 0) return;
+
+    // Upload all cached textures belonging to these newly mounted venues to VRAM immediately
+    for (let i = 0; i < toWarm.length; i++) {
+      collectAndInitSubtreeTextures(gl, toWarm[i], uploadedTexturesRef.current);
+    }
+
+    // Temporarily reveal only the hidden newly mounted venue subtrees (and nested hidden traffic groups)
+    // solely during synchronous `gl.compile(scene, camera)` — zero pixels rendered, 100% shaders compiled!
+    const hiddenNodes: THREE.Object3D[] = [];
+    for (let i = 0; i < toWarm.length; i++) {
+      toWarm[i].traverse((node) => {
+        if (!node.visible) {
+          hiddenNodes.push(node);
+          node.visible = true;
+        }
       });
+    }
+
+    try {
+      if (typeof gl.compile === 'function') {
+        gl.compile(scene, camera);
+      }
+    } catch {
+      // ignore in headless test environments
+    } finally {
+      for (let i = 0; i < hiddenNodes.length; i++) {
+        hiddenNodes[i].visible = false;
+      }
+      for (let i = 0; i < toWarm.length; i++) {
+        warmedVenuesRef.current.add(toWarm[i]);
+      }
     }
   }, [mounted, gl, scene, camera]);
 
-  // Quietly pre-warm ALL non-default venues (including Garaj & Modifiye) one-by-one during browser idle slices via startTransition
+  // Quietly pre-warm ALL non-default venues (Garaj & Modifiye FIRST, then driving maps) 1-per-idle-slice
   useEffect(() => {
     let cancelled = false;
     const queue: SceneVenueId[] = [
       'home_garage',
       'mechanic_shop',
-      'studio',
-      'parking',
-      'dyno',
-      'topspeed',
       'mountain',
       'highway',
+      'topspeed',
+      'dyno',
+      'studio',
+      'parking',
     ];
     let idx = 0;
     let timerId = 0;
     let idleId = 0;
+    let rafId = 0;
 
     const scheduleIdle =
       typeof window !== 'undefined' && 'requestIdleCallback' in window
@@ -2576,8 +2725,8 @@ export const StudioVenues = memo(function StudioVenues({
               window as Window & {
                 requestIdleCallback: (fn: () => void, opts?: { timeout: number }) => number;
               }
-            ).requestIdleCallback(cb, { timeout: 2200 })
-        : (cb: () => void) => window.setTimeout(cb, 120);
+            ).requestIdleCallback(cb, { timeout: 900 })
+        : (cb: () => void) => window.setTimeout(cb, 60);
 
     const cancelIdle =
       typeof window !== 'undefined' && 'cancelIdleCallback' in window
@@ -2592,19 +2741,24 @@ export const StudioVenues = memo(function StudioVenues({
       const nextId = queue[idx++];
       idleId = scheduleIdle(() => {
         if (cancelled) return;
-        startTransition(() => {
-          setMounted((prev) => (prev[nextId] ? prev : { ...prev, [nextId]: true }));
+        rafId = window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          startTransition(() => {
+            setMounted((prev) => (prev[nextId] ? prev : { ...prev, [nextId]: true }));
+          });
+          if (idx < queue.length) {
+            timerId = window.setTimeout(pumpNext, 140);
+          }
         });
-        if (idx < queue.length) {
-          timerId = window.setTimeout(pumpNext, 550);
-        }
       });
     };
 
-    timerId = window.setTimeout(pumpNext, 1600);
+    // Begin right after first showroom frame settles so Garaj & Modifiye are warm before the user clicks
+    timerId = window.setTimeout(pumpNext, 260);
     return () => {
       cancelled = true;
       window.clearTimeout(timerId);
+      window.cancelAnimationFrame(rafId);
       cancelIdle(idleId);
     };
   }, []);
@@ -2617,47 +2771,49 @@ export const StudioVenues = memo(function StudioVenues({
         timeOfDay={timeOfDay}
         isPaintBoothMode={isPaintBoothMode}
       />
-      {mounted.home_garage && <HomeGarageVenue active={venueId === 'home_garage'} />}
-      {mounted.mechanic_shop && <MechanicShopVenue active={venueId === 'mechanic_shop'} />}
-      {mounted.borusan && (
-        <BorusanShowroom
-          nightMode={nightMode}
-          qualityMode={qualityMode}
-          wetFloor={weatherMode === 'rain'}
-          active={venueId === 'borusan'}
-        />
-      )}
-      {mounted.parking && (
-        <UndergroundParkingVenue
-          weatherMode={weatherMode}
-          qualityMode={qualityMode}
-          active={venueId === 'parking'}
-        />
-      )}
-      {mounted.highway && (
-        <NightHighwayVenue weatherMode={weatherMode} active={venueId === 'highway'} />
-      )}
-      {mounted.topspeed && (
-        <TopSpeedVenue
-          weatherMode={weatherMode}
-          nightMode={nightMode}
-          timeOfDay={timeOfDay}
-          active={venueId === 'topspeed'}
-        />
-      )}
-      {mounted.mountain && (
-        <>
-          <MountainTrailVenue
+      <group ref={venuesRootRef} name="all_venues_root">
+        {mounted.home_garage && <HomeGarageVenue active={venueId === 'home_garage'} />}
+        {mounted.mechanic_shop && <MechanicShopVenue active={venueId === 'mechanic_shop'} />}
+        {mounted.borusan && (
+          <BorusanShowroom
+            nightMode={nightMode}
+            qualityMode={qualityMode}
+            wetFloor={weatherMode === 'rain'}
+            active={venueId === 'borusan'}
+          />
+        )}
+        {mounted.parking && (
+          <UndergroundParkingVenue
+            weatherMode={weatherMode}
+            qualityMode={qualityMode}
+            active={venueId === 'parking'}
+          />
+        )}
+        {mounted.highway && (
+          <NightHighwayVenue weatherMode={weatherMode} active={venueId === 'highway'} />
+        )}
+        {mounted.topspeed && (
+          <TopSpeedVenue
             weatherMode={weatherMode}
             nightMode={nightMode}
             timeOfDay={timeOfDay}
-            active={venueId === 'mountain'}
+            active={venueId === 'topspeed'}
           />
-          <HighwayTraffic3D active={venueId === 'mountain'} mode="mountain" />
-        </>
-      )}
-      {mounted.dyno && <DynoBayVenue active={venueId === 'dyno'} />}
-      {mounted.studio && <WhitePhotoStudioVenue active={venueId === 'studio'} />}
+        )}
+        {mounted.mountain && (
+          <group name="venue_mountain_bundle">
+            <MountainTrailVenue
+              weatherMode={weatherMode}
+              nightMode={nightMode}
+              timeOfDay={timeOfDay}
+              active={venueId === 'mountain'}
+            />
+            <HighwayTraffic3D active={venueId === 'mountain'} mode="mountain" />
+          </group>
+        )}
+        {mounted.dyno && <DynoBayVenue active={venueId === 'dyno'} />}
+        {mounted.studio && <WhitePhotoStudioVenue active={venueId === 'studio'} />}
+      </group>
     </>
   );
 });

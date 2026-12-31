@@ -631,7 +631,7 @@ export function BmwRoundel3D({
       )}
 
       {/* Brushed Stainless-Steel Cylindrical Emblem Housing */}
-      <mesh position={[0, 0, depth * 0.5]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+      <mesh position={[0, 0, depth * 0.5]} rotation={[Math.PI / 2, 0, 0]}>
         <cylinderGeometry args={[radius * 1.02, radius * 1.04, depth, 48]} />
         <meshStandardMaterial color="#cfd7e2" metalness={0.9} roughness={0.2} />
       </mesh>
@@ -837,7 +837,7 @@ export function BorusanFasciaSign3D({ nightMode }: BorusanFasciaSign3DProps) {
   return (
     <group position={[0, 5.92, 0.14]}>
       {/* Main Continuous Brushed Dark-Anthracite Alucobond Composite Parapet Fascia */}
-      <mesh castShadow receiveShadow>
+      <mesh receiveShadow>
         <boxGeometry args={[28.4, 1.54, 0.58]} />
         <meshStandardMaterial
           map={fasciaMetalTex}
@@ -856,7 +856,7 @@ export function BorusanFasciaSign3D({ nightMode }: BorusanFasciaSign3DProps) {
       ))}
 
       {/* Precision Anodized Silver-Aluminum Top Parapet Coping Trim */}
-      <mesh position={[0, 0.79, 0.02]} castShadow>
+      <mesh position={[0, 0.79, 0.02]}>
         <boxGeometry args={[28.5, 0.075, 0.66]} />
         <meshStandardMaterial
           color={nightMode ? '#9aa6b8' : '#d2dae4'}
@@ -866,7 +866,7 @@ export function BorusanFasciaSign3D({ nightMode }: BorusanFasciaSign3DProps) {
       </mesh>
 
       {/* Precision Lower Metallic Soffit Overhang Trim Lip */}
-      <mesh position={[0, -0.79, 0.05]} castShadow>
+      <mesh position={[0, -0.79, 0.05]}>
         <boxGeometry args={[28.5, 0.07, 0.7]} />
         <meshStandardMaterial
           color={nightMode ? '#7e8a9c' : '#bfc8d4'}
@@ -889,7 +889,7 @@ export function BorusanFasciaSign3D({ nightMode }: BorusanFasciaSign3DProps) {
       {/* ===== BMW CI PROTRUDING ILLUMINATED WHITE BRAND CUBE (Authentic White Protective Space) ===== */}
       <group position={[-7.65, 0, 0.29]}>
         {/* Outer Anodized Brushed Silver-Aluminum Perimeter Casing */}
-        <mesh position={[0, 0, 0.1]} castShadow>
+        <mesh position={[0, 0, 0.1]}>
           <boxGeometry args={[1.56, 1.5, 0.22]} />
           <meshStandardMaterial
             color={nightMode ? '#b6c0ce' : '#dde4ec'}
@@ -998,12 +998,12 @@ export function BmwDealershipPylon3D({
   return (
     <group position={position} rotation={rotation}>
       {/* Chamfered Precast Concrete Foundation Pad */}
-      <mesh position={[0, 0.09, 0]} castShadow receiveShadow>
+      <mesh position={[0, 0.09, 0]} receiveShadow>
         <boxGeometry args={[1.76, 0.18, 0.78]} />
         <meshStandardMaterial color={concreteCurbColor} roughness={0.86} />
       </mesh>
       {/* Recessed Anthracite Steel Anchor Collar */}
-      <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
+      <mesh position={[0, 0.28, 0]} receiveShadow>
         <boxGeometry args={[1.38, 0.2, 0.44]} />
         <meshStandardMaterial color="#181f2a" metalness={0.78} roughness={0.34} />
       </mesh>
@@ -1021,7 +1021,7 @@ export function BmwDealershipPylon3D({
       ))}
 
       {/* ===== MAIN MONOLITH STRUCTURAL CORE (Brushed Anodized Silver-Aluminum) ===== */}
-      <mesh position={[0, shaftBaseY + shaftHeight * 0.5, 0]} castShadow receiveShadow>
+      <mesh position={[0, shaftBaseY + shaftHeight * 0.5, 0]} receiveShadow>
         <boxGeometry args={[pylonWidth, shaftHeight, pylonDepth]} />
         <meshStandardMaterial
           map={silverAluminumTex}
@@ -1034,7 +1034,7 @@ export function BmwDealershipPylon3D({
       {/* Rounded Vertical Brushed-Aluminum Architectural Side Cheeks (Left & Right) */}
       {[-pylonWidth * 0.5, pylonWidth * 0.5].map((sx, idx) => (
         <group key={idx} position={[sx, shaftBaseY + shaftHeight * 0.5, 0]}>
-          <mesh castShadow>
+          <mesh>
             <cylinderGeometry args={[sideCheekRadius, sideCheekRadius, shaftHeight, 20]} />
             <meshStandardMaterial
               color={nightMode ? '#adb7c6' : '#dde4ed'}
@@ -1063,7 +1063,7 @@ export function BmwDealershipPylon3D({
       ))}
 
       {/* Top Brushed-Aluminum Crown Cap */}
-      <mesh position={[0, shaftBaseY + shaftHeight + 0.03, 0]} castShadow>
+      <mesh position={[0, shaftBaseY + shaftHeight + 0.03, 0]}>
         <boxGeometry args={[pylonWidth + pylonDepth * 0.92, 0.06, pylonDepth + 0.02]} />
         <meshStandardMaterial
           color={nightMode ? '#bcc6d4' : '#e2e8f0'}

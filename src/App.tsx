@@ -15,6 +15,24 @@ export function App() {
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const activeCar = getCarById(activeCarId);
 
+  // Silently unlock & pre-warm AudioContext + pooled audio buffers on the very first user gesture
+  useEffect(() => {
+    let done = false;
+    const unlockOnce = () => {
+      if (done) return;
+      done = true;
+      v10Audio.warmUp();
+      window.removeEventListener('pointerdown', unlockOnce, true);
+      window.removeEventListener('keydown', unlockOnce, true);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockOnce, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce, true);
+      window.removeEventListener('keydown', unlockOnce, true);
+    };
+  }, []);
+
   // Sync audio synthesizer profile immediately & gently preload the next neighbor car during idle time
   useEffect(() => {
     const car = getCarById(activeCarId);

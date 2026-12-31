@@ -246,6 +246,8 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
   const tiresRef = useRef<THREE.InstancedMesh>(null);
   const lightsRef = useRef<THREE.InstancedMesh>(null);
   const shelfPlanksRef = useRef<THREE.InstancedMesh>(null);
+  const wallsRef = useRef<THREE.InstancedMesh>(null);
+  const metalBarsRef = useRef<THREE.InstancedMesh>(null);
 
   const assets = useMemo(() => {
     const binGeo = new THREE.BoxGeometry(0.54, 0.34, 0.42);
@@ -268,6 +270,12 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
     const plankGeo = new THREE.BoxGeometry(1.85, 0.04, 0.52);
     const plankMat = new THREE.MeshStandardMaterial({ color: '#8f6b47', roughness: 0.78 });
 
+    const wallGeo = new THREE.PlaneGeometry(1, 1);
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex ?? undefined, roughness: 0.86 });
+
+    const metalBarGeo = new THREE.BoxGeometry(1, 1, 1);
+    const metalBarMat = new THREE.MeshStandardMaterial({ metalness: 0.72, roughness: 0.38 });
+
     return {
       binGeo,
       binMat,
@@ -279,13 +287,19 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
       lightMat,
       plankGeo,
       plankMat,
+      wallGeo,
+      wallMat,
+      metalBarGeo,
+      metalBarMat,
       plankArgs: [plankGeo, plankMat, 8] as [THREE.BufferGeometry, THREE.Material, number],
       binArgs: [binGeo, binMat, 8] as [THREE.BufferGeometry, THREE.Material, number],
       jugArgs: [jugGeo, jugMat, 10] as [THREE.BufferGeometry, THREE.Material, number],
       tireArgs: [tireGeo, tireMat, 3] as [THREE.BufferGeometry, THREE.Material, number],
       lightArgs: [lightGeo, lightMat, 4] as [THREE.BufferGeometry, THREE.Material, number],
+      wallArgs: [wallGeo, wallMat, 4] as [THREE.BufferGeometry, THREE.Material, number],
+      metalBarArgs: [metalBarGeo, metalBarMat, 24] as [THREE.BufferGeometry, THREE.Material, number],
     };
-  }, []);
+  }, [wallTex]);
 
   useEffect(() => {
     return () => {
@@ -299,12 +313,99 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
       assets.lightMat.dispose();
       assets.plankGeo.dispose();
       assets.plankMat.dispose();
+      assets.wallGeo.dispose();
+      assets.wallMat.dispose();
+      assets.metalBarGeo.dispose();
+      assets.metalBarMat.dispose();
     };
   }, [assets]);
 
   // Populate all static InstancedMesh props ONCE on mount -> zero per-frame overhead!
   useEffect(() => {
     const colorScratch = new THREE.Color();
+
+    // 0. Perimeter walls (4 walls -> 1 draw call)
+    if (wallsRef.current) {
+      const walls: [number, number, number, number, number, number][] = [
+        [0, 1.8, -5.5, 0, 13.8, 3.6],
+        [-6.8, 1.8, 0, Math.PI / 2, 11.2, 3.6],
+        [6.8, 1.8, 0, -Math.PI / 2, 11.2, 3.6],
+        [0, 1.8, 5.5, Math.PI, 13.8, 3.6],
+      ];
+      walls.forEach(([x, y, z, ry, sx, sy], idx) => {
+        _dummy.position.set(x, y, z);
+        _dummy.rotation.set(0, ry, 0);
+        _dummy.scale.set(sx, sy, 1);
+        _dummy.updateMatrix();
+        wallsRef.current!.setMatrixAt(idx, _dummy.matrix);
+      });
+      wallsRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // 0b. Consolidated static metal hardware (shelf posts, workbench legs, door tracks, opener bar, ladder & tire bar -> 1 draw call!)
+    if (metalBarsRef.current) {
+      let mIdx = 0;
+      const pushBar = (
+        px: number,
+        py: number,
+        pz: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        hex: string,
+        rx = 0,
+        ry = 0,
+        rz = 0,
+      ) => {
+        _dummy.position.set(px, py, pz);
+        _dummy.rotation.set(rx, ry, rz);
+        _dummy.scale.set(sx, sy, sz);
+        _dummy.updateMatrix();
+        metalBarsRef.current!.setMatrixAt(mIdx, _dummy.matrix);
+        metalBarsRef.current!.setColorAt(mIdx, colorScratch.set(hex));
+        mIdx++;
+      };
+      // 8 Storage Shelf Upright Posts
+      [
+        [-5.25, -5.22],
+        [-3.45, -5.22],
+        [-5.25, -4.74],
+        [-3.45, -4.74],
+        [6.14, -3.15],
+        [6.14, -1.35],
+        [6.62, -3.15],
+        [6.62, -1.35],
+      ].forEach(([px, pz]) => pushBar(px, 1.25, pz, 0.045, 2.5, 0.045, '#4b5563'));
+      // 4 Steel Workbench Legs (group offset [6.28, 0, 1.65])
+      [
+        [-0.34, -1.18],
+        [0.34, -1.18],
+        [-0.34, 1.18],
+        [0.34, 1.18],
+      ].forEach(([lx, lz]) => pushBar(6.28 + lx, 0.45, 1.65 + lz, 0.06, 0.88, 0.06, '#374151'));
+      // 2 Overhead door rails + 1 opener bar + 1 opener motor box
+      pushBar(-2.72, 2.95, 3.3, 0.06, 0.06, 4.3, '#8c96a4');
+      pushBar(2.72, 2.95, 3.3, 0.06, 0.06, 4.3, '#8c96a4');
+      pushBar(0, 3.18, 2.5, 0.08, 0.06, 4.8, '#7a8492');
+      pushBar(0, 3.12, 0.2, 0.42, 0.22, 0.56, '#3c4450');
+      // Wall tire rack bar
+      pushBar(3.38, 1.78, -5.42, 2.3, 0.07, 0.08, '#334155');
+      // Aluminum stepladder (2 rails + 5 rungs, tilted in back-right corner)
+      const ladEuler = new THREE.Euler(0.16, -0.2, 0);
+      const ladBase = new THREE.Vector3(5.6, 1.05, -5.12);
+      const ladLocal = new THREE.Vector3();
+      const pushLadderPart = (lx: number, ly: number, sx: number, sy: number, sz: number, hex: string) => {
+        ladLocal.set(lx, ly, 0).applyEuler(ladEuler).add(ladBase);
+        pushBar(ladLocal.x, ladLocal.y, ladLocal.z, sx, sy, sz, hex, 0.16, -0.2, 0);
+      };
+      pushLadderPart(-0.22, 0, 0.04, 2.15, 0.06, '#cbd5e1');
+      pushLadderPart(0.22, 0, 0.04, 2.15, 0.06, '#cbd5e1');
+      [-0.75, -0.38, 0, 0.38, 0.75].forEach((ry) =>
+        pushLadderPart(0, ry, 0.42, 0.03, 0.05, '#94a3b8'),
+      );
+      metalBarsRef.current.instanceMatrix.needsUpdate = true;
+      if (metalBarsRef.current.instanceColor) metalBarsRef.current.instanceColor.needsUpdate = true;
+    }
 
     // 1. Storage bins on back-left & right-wall shelving units (8 bins)
     if (binsRef.current) {
@@ -407,7 +508,7 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
       });
       shelfPlanksRef.current.instanceMatrix.needsUpdate = true;
     }
-  }, []);
+  }, [assets]);
 
   return (
     <group name="venue_home_garage" visible={active}>
@@ -424,43 +525,10 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
         <meshStandardMaterial color="#d4d0c7" roughness={0.92} />
       </mesh>
 
-      {/* Back Wall (-Z = -5.5), Left Wall (-X = -6.8), Right Wall (+X = +6.8), Front Wall (+Z = +5.5) */}
-      <mesh position={[0, 1.8, -5.5]}>
-        <planeGeometry args={[13.8, 3.6]} />
-        <meshStandardMaterial map={wallTex ?? undefined} roughness={0.86} />
-      </mesh>
-      <mesh position={[-6.8, 1.8, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[11.2, 3.6]} />
-        <meshStandardMaterial map={wallTex ?? undefined} roughness={0.86} />
-      </mesh>
-      <mesh position={[6.8, 1.8, 0]} rotation={[0, -Math.PI / 2, 0]}>
-        <planeGeometry args={[11.2, 3.6]} />
-        <meshStandardMaterial map={wallTex ?? undefined} roughness={0.86} />
-      </mesh>
-      <mesh position={[0, 1.8, 5.5]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[13.8, 3.6]} />
-        <meshStandardMaterial map={wallTex ?? undefined} roughness={0.86} />
-      </mesh>
-
-      {/* Sectional Residential Garage Door on Front Wall (+Z = +5.46) + Overhead Steel Tracks */}
+      {/* Sectional Residential Garage Door on Front Wall (+Z = +5.46) */}
       <mesh position={[0, 1.35, 5.45]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[5.4, 2.7]} />
         <meshStandardMaterial map={doorTex ?? undefined} roughness={0.62} metalness={0.08} />
-      </mesh>
-      {/* Overhead door rails & opener bar */}
-      {[-2.72, 2.72].map((rx, i) => (
-        <mesh key={i} position={[rx, 2.95, 3.3]}>
-          <boxGeometry args={[0.06, 0.06, 4.3]} />
-          <meshStandardMaterial color="#8c96a4" metalness={0.75} roughness={0.35} />
-        </mesh>
-      ))}
-      <mesh position={[0, 3.18, 2.5]}>
-        <boxGeometry args={[0.08, 0.06, 4.8]} />
-        <meshStandardMaterial color="#7a8492" metalness={0.7} roughness={0.4} />
-      </mesh>
-      <mesh position={[0, 3.12, 0.2]}>
-        <boxGeometry args={[0.42, 0.22, 0.56]} />
-        <meshStandardMaterial color="#3c4450" roughness={0.55} metalness={0.35} />
       </mesh>
 
       {/* Wooden Interior Door Leading Into House (Back Wall, center-left) */}
@@ -502,77 +570,23 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
 
       {/* Wooden Workbench + Pegboard Tool Wall (Right Wall, +X = +6.3) */}
       <group position={[6.28, 0, 1.65]}>
-        {/* Solid Butcher-Block Tabletop */}
         <mesh position={[0, 0.9, 0]}>
           <boxGeometry args={[0.82, 0.07, 2.6]} />
           <meshStandardMaterial color="#a67546" roughness={0.68} />
         </mesh>
-        {/* Lower Shelf */}
         <mesh position={[0, 0.28, 0]}>
           <boxGeometry args={[0.74, 0.04, 2.45]} />
           <meshStandardMaterial color="#7d5836" roughness={0.78} />
         </mesh>
-        {/* 4 Steel Workbench Legs */}
-        {[
-          [-0.34, -1.18],
-          [0.34, -1.18],
-          [-0.34, 1.18],
-          [0.34, 1.18],
-        ].map(([lx, lz], i) => (
-          <mesh key={i} position={[lx, 0.45, lz]}>
-            <boxGeometry args={[0.06, 0.88, 0.06]} />
-            <meshStandardMaterial color="#374151" metalness={0.6} roughness={0.45} />
-          </mesh>
-        ))}
-        {/* Pegboard Mounted Above Workbench */}
         <mesh position={[0.46, 1.72, 0]} rotation={[0, -Math.PI / 2, 0]}>
           <planeGeometry args={[2.35, 1.12]} />
           <meshStandardMaterial map={pegTex ?? undefined} roughness={0.78} />
         </mesh>
       </group>
 
-      {/* Storage Shelf Upright Posts (Back-Left & Right-Rear) */}
-      {[
-        [-5.25, -5.22],
-        [-3.45, -5.22],
-        [-5.25, -4.74],
-        [-3.45, -4.74],
-        [6.14, -3.15],
-        [6.14, -1.35],
-        [6.62, -3.15],
-        [6.62, -1.35],
-      ].map(([px, pz], i) => (
-        <mesh key={i} position={[px, 1.25, pz]}>
-          <boxGeometry args={[0.045, 2.5, 0.045]} />
-          <meshStandardMaterial color="#4b5563" metalness={0.65} roughness={0.42} />
-        </mesh>
-      ))}
-
-      {/* Aluminum Stepladder Leaning in Back-Right Corner */}
-      <group position={[5.6, 1.05, -5.12]} rotation={[0.16, -0.2, 0]}>
-        <mesh position={[-0.22, 0, 0]}>
-          <boxGeometry args={[0.04, 2.15, 0.06]} />
-          <meshStandardMaterial color="#cbd5e1" metalness={0.8} roughness={0.3} />
-        </mesh>
-        <mesh position={[0.22, 0, 0]}>
-          <boxGeometry args={[0.04, 2.15, 0.06]} />
-          <meshStandardMaterial color="#cbd5e1" metalness={0.8} roughness={0.3} />
-        </mesh>
-        {[-0.75, -0.38, 0, 0.38, 0.75].map((ry, i) => (
-          <mesh key={i} position={[0, ry, 0]}>
-            <boxGeometry args={[0.42, 0.03, 0.05]} />
-            <meshStandardMaterial color="#94a3b8" metalness={0.78} roughness={0.32} />
-          </mesh>
-        ))}
-      </group>
-
-      {/* Wall Tire Rack Bar */}
-      <mesh position={[3.38, 1.78, -5.42]}>
-        <boxGeometry args={[2.3, 0.07, 0.08]} />
-        <meshStandardMaterial color="#334155" metalness={0.7} roughness={0.38} />
-      </mesh>
-
-      {/* Instanced Repeating Props (Stable memoized args + frustumCulled={false} -> never reset to origin!) */}
+      {/* Instanced Repeating Props & Structures (4 walls + 24 metal bars + planks/bins/jugs/tires/lights!) */}
+      <instancedMesh ref={wallsRef} args={assets.wallArgs} frustumCulled={false} />
+      <instancedMesh ref={metalBarsRef} args={assets.metalBarArgs} frustumCulled={false} />
       <instancedMesh ref={shelfPlanksRef} args={assets.plankArgs} frustumCulled={false} />
       <instancedMesh ref={binsRef} args={assets.binArgs} frustumCulled={false} />
       <instancedMesh ref={jugsRef} args={assets.jugArgs} frustumCulled={false} />

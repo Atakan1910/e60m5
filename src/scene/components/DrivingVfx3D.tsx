@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getCarById } from '../../config/bmwFleet';
 import {
@@ -102,6 +102,7 @@ function getExhaustTipXs(exhaustStyle: string): readonly number[] {
  * Permanently mounted OUTSIDE vehicle Suspense with ZERO extra lights -> ZERO shader recompilation!
  */
 export const DrivingVfx3D = memo(function DrivingVfx3D() {
+  const { gl } = useThree();
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const highwayResetNonce = useConfiguratorStore((s) => s.highwayResetNonce);
   const car = getCarById(activeCarId);
@@ -199,6 +200,18 @@ export const DrivingVfx3D = memo(function DrivingVfx3D() {
       innerFlameMat,
     };
   }, []);
+
+  // Pre-upload tire smoke & skid mark procedural CanvasTextures to GPU on mount (0ms stall on first drift!)
+  useEffect(() => {
+    const smokeTex = assets.smokeMat.map;
+    const skidTex = assets.skidMat.map;
+    try {
+      if (smokeTex) gl.initTexture(smokeTex);
+      if (skidTex) gl.initTexture(skidTex);
+    } catch {
+      // ignore in headless test environments
+    }
+  }, [gl, assets]);
 
   useEffect(() => {
     smokePoolRef.current.clear();

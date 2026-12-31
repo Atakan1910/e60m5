@@ -2336,6 +2336,8 @@ export const StudioOverlay = memo(function StudioOverlay() {
   const [mapPickerClosing, setMapPickerClosing] = useState(false);
   const [showroomExiting, setShowroomExiting] = useState(false);
   const [driveExiting, setDriveExiting] = useState(false);
+  const [driveCurtainOn, setDriveCurtainOn] = useState(false);
+  const curtainTimerRef = useRef<number | null>(null);
   const [preferredDriveVenue, setPreferredDriveVenue] = useState<DrivableMapId>('mountain');
   const transitionTimerRef = useRef<number | null>(null);
   const pauseTimerRef = useRef<number | null>(null);
@@ -2351,6 +2353,7 @@ export const StudioOverlay = memo(function StudioOverlay() {
       if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
       if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
       if (mapPickerTimerRef.current !== null) window.clearTimeout(mapPickerTimerRef.current);
+      if (curtainTimerRef.current !== null) window.clearTimeout(curtainTimerRef.current);
     };
   }, []);
 
@@ -2461,11 +2464,30 @@ export const StudioOverlay = memo(function StudioOverlay() {
     brandStripRef.current?.scrollBy({ left: dir * 260, behavior: 'smooth' });
   }, []);
 
+  /**
+   * 150ms opaque glass curtain: heavy one-time work (map activation, HUD mount, showroom unmount)
+   * runs ONLY while the screen is fully covered, then waits 2 clean frames before revealing.
+   */
+  const runBehindCurtain = useCallback((work: () => void) => {
+    if (curtainTimerRef.current !== null) window.clearTimeout(curtainTimerRef.current);
+    setDriveCurtainOn(true);
+    curtainTimerRef.current = window.setTimeout(() => {
+      curtainTimerRef.current = null;
+      work();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          setDriveCurtainOn(false);
+        });
+      });
+    }, 155);
+  }, []);
+
   const startDriveSession = useCallback(
     (target?: 'mountain' | 'highway' | 'topspeed' | 'dyno', modeOverride?: GameMode) => {
       const dest = target ?? preferredDriveVenue;
       const st = useConfiguratorStore.getState();
       v10Audio.playUiTick('click');
+      v10Audio.warmUp();
       heldKeysRef.current.clear();
       setActiveMenuTab('none');
       setPauseOpen(false);
@@ -2490,16 +2512,10 @@ export const StudioOverlay = memo(function StudioOverlay() {
 
       if (st.drivingMode === 'static') {
         setShowroomExiting(true);
-        if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
-        transitionTimerRef.current = window.setTimeout(() => {
-          transitionTimerRef.current = null;
-          commitDrive();
-        }, 175);
-      } else {
-        commitDrive();
       }
+      runBehindCurtain(commitDrive);
     },
-    [preferredDriveVenue, setActiveMenuTab],
+    [preferredDriveVenue, setActiveMenuTab, runBehindCurtain],
   );
 
   const handleSelectMapAndStart = useCallback(
@@ -2548,15 +2564,13 @@ export const StudioOverlay = memo(function StudioOverlay() {
     setPauseOpen(false);
     setPauseClosing(false);
     setDriveExiting(true);
-    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
-    transitionTimerRef.current = window.setTimeout(() => {
-      transitionTimerRef.current = null;
+    runBehindCurtain(() => {
       setDriveExiting(false);
       startTransition(() => {
         useConfiguratorStore.getState().setDrivingMode('static');
       });
-    }, 175);
-  }, []);
+    });
+  }, [runBehindCurtain]);
 
   const handleResetRoad = useCallback(() => {
     heldKeysRef.current.clear();
@@ -2860,6 +2874,7 @@ export const StudioOverlay = memo(function StudioOverlay() {
   return (
     <>
       <div className="ui-vignette" aria-hidden="true" />
+      <div className={`drive-curtain ${driveCurtainOn ? 'is-on' : ''}`} aria-hidden="true" />
       <div className={`ui-root ${showroomExiting ? 'sr-exiting' : ''} ${driveExiting ? 'drv-exiting' : ''}`}>
         {/* ==================== SHOWROOM / GARAJ MODU ==================== */}
         {!isDriveMode && (

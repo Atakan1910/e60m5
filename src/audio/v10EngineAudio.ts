@@ -1129,6 +1129,21 @@ export class V10EngineAudio {
   }
 
   /**
+   * Silently pre-warms the AudioContext, pooled FX filters, shared white-noise buffer,
+   * and E60 M5 WAV sample decoding on the very first user gesture so `Sürüşe Başla`
+   * starts engine + road audio in <1ms with zero cold-start audio node stall!
+   */
+  public warmUp(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.ensureNoiseBuffer(ctx);
+    this.ensurePooledFxNodes(ctx);
+    if (this.activeCarId === 'e60-m5') {
+      void this.ensureRealE60BankDecoded(ctx);
+    }
+  }
+
+  /**
    * Zero-cost micro mechanical UI tick / tab transition sound (25-38ms).
    * Reuses the existing running AudioContext ONLY — never creates a new AudioContext!
    */

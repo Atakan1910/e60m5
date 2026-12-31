@@ -27,6 +27,8 @@ import { DrivingVfx3D } from './components/DrivingVfx3D';
 import { GhostCarStage } from './components/GhostCarStage';
 import { ShowroomCharacter } from './components/ShowroomCharacter';
 
+const CANVAS_DPR: [number, number] = [1, 1.25];
+
 const CANVAS_CAMERA_CONFIG = {
   position: [5.05, 1.68, 6.25] as [number, number, number],
   fov: 40,
@@ -831,9 +833,13 @@ const FRAME_HIST_CAP = 240;
 /**
  * Lightweight zero-allocation WebGL frame-time & renderer.info sampler for the F4 Hitch Monitor,
  * plus initial idle async shader pre-warm (`gl.compileAsync`).
+ * Uses negative priority (-10) so it NEVER disables R3F's auto-render when Bloom is off,
+ * and disables `gl.info.autoReset` while visible so `drawCalls` captures ALL render passes
+ * (shadow + main scene + post-processing) accurately instead of just the last quad!
  */
 const PerfStatsBridge = memo(function PerfStatsBridge() {
   const { gl, scene, camera } = useThree();
+  const perfMonitorVisible = useConfiguratorStore((s) => s.perfMonitorVisible);
   const lastNowRef = useRef(0);
   const histMsRef = useRef(new Float32Array(FRAME_HIST_CAP));
   const histTimeRef = useRef(new Float64Array(FRAME_HIST_CAP));
@@ -841,7 +847,20 @@ const PerfStatsBridge = memo(function PerfStatsBridge() {
   const histCountRef = useRef(0);
   const smoothFpsRef = useRef(60);
 
-  // Initial idle shader pre-warm so every mounted venue & material compiles once off-critical-path
+  // Toggle manual gl.info reset ONLY while F4 monitor is visible (0 overhead when hidden)
+  useEffect(() => {
+    if (perfMonitorVisible) {
+      gl.info.autoReset = false;
+      gl.info.reset();
+    } else {
+      gl.info.autoReset = true;
+    }
+    return () => {
+      gl.info.autoReset = true;
+    };
+  }, [gl, perfMonitorVisible]);
+
+  // Initial idle shader pre-warm so initial scene & car materials compile once off-critical-path
   useEffect(() => {
     if (typeof gl.compileAsync !== 'function') return;
     let cancelled = false;
@@ -901,13 +920,15 @@ const PerfStatsBridge = memo(function PerfStatsBridge() {
     }
     lastNowRef.current = now;
 
+    // Read complete previous frame's accumulated render stats, then reset for the upcoming frame
     const info = gl.info;
     livePerfStats.drawCalls = info.render.calls;
     livePerfStats.triangles = info.render.triangles;
     livePerfStats.programs = info.programs ? info.programs.length : 0;
     livePerfStats.geometries = info.memory.geometries;
     livePerfStats.textures = info.memory.textures;
-  }, 10);
+    info.reset();
+  }, -10);
 
   return null;
 });
@@ -1033,10 +1054,12 @@ const PhotoCaptureBridge = memo(function PhotoCaptureBridge() {
 const SceneAtmosphere = memo(function SceneAtmosphere({
   bgHex,
   fogDensity,
+  envIntensity,
   isMountain,
 }: {
   bgHex: string;
   fogDensity: number;
+  envIntensity: number;
   isMountain: boolean;
 }) {
   const { scene } = useThree();
@@ -1059,7 +1082,10 @@ const SceneAtmosphere = memo(function SceneAtmosphere({
       fogRef.current.color.set(bgHex);
       fogRef.current.density = fogDensity;
     }
-  }, [scene, bgHex, fogDensity]);
+    if ('environmentIntensity' in scene) {
+      scene.environmentIntensity = envIntensity;
+    }
+  }, [scene, bgHex, fogDensity, envIntensity]);
 
   useFrame((_, delta) => {
     const fog = fogRef.current;
@@ -1171,10 +1197,10 @@ const SunKeyLight = memo(function SunKeyLight({
   );
 });
 
-/** Baked ONCE per qualityMode — completely isolated from car, venue, seat, and menu changes! */
-const StudioEnvironment = memo(function StudioEnvironment({ isUltra }: { isUltra: boolean }) {
+/** Baked ONCE for the entire session — NEVER re-bakes PMREM on venue, timeOfDay, tab, or quality changes! */
+const StudioEnvironment = memo(function StudioEnvironment() {
   return (
-    <Environment resolution={isUltra ? 256 : 128} frames={1}>
+    <Environment resolution={128} frames={1}>
       <Lightformer
         form="rect"
         intensity={1.75}
@@ -1211,7 +1237,7 @@ const StudioEnvironment = memo(function StudioEnvironment({ isUltra }: { isUltra
   );
 });
 
-/** Isolated selective Bloom pass (threshold > 0.9: only lights, Angel Eyes, flames, sparks & glowing rotors!) */
+/** Isolated selective Bloom pass (threshold > 1.08: only lights, Angel Eyes, flames, sparks & glowing rotors!) */
 const StudioPostProcessing = memo(function StudioPostProcessing({
   isUltra,
   nightMode,
@@ -1229,7 +1255,7 @@ const StudioPostProcessing = memo(function StudioPostProcessing({
         luminanceSmoothing={0.22}
         mipmapBlur
         levels={isUltra ? 4 : 3}
-        resolutionScale={0.5}
+        resolutionScale={0.4}
         intensity={nightMode ? 0.68 : 0.34}
         radius={0.52}
       />
@@ -1304,7 +1330,12 @@ const KEY_POS_SUNSET: [number, number, number] = [14.5, 4.4, 10.5];
 const KEY_POS_NIGHT: [number, number, number] = [7, 11, 8];
 const FILL_POS_DEFAULT: [number, number, number] = [-8, 5.8, -7];
 
-export const StudioScene = memo(function StudioScene() {
+/**
+ * Dynamic lighting, atmosphere, weather, venue routing & camera controller inside <Canvas>.
+ * Keeping these subscriptions INSIDE <Canvas> ensures menu/tab/venue changes NEVER re-render
+ * <Canvas>, <StudioEnvironment>, <ActiveCarStage>, <DrivingVfx3D>, or <ShowroomCharacter>!
+ */
+const StudioWorld = memo(function StudioWorld() {
   const timeOfDay = useConfiguratorStore((s) => s.timeOfDay);
   const qualityMode = useConfiguratorStore((s) => s.qualityMode);
   const shadowsEnabled = useConfiguratorStore((s) => s.shadowsEnabled);
@@ -1535,15 +1566,29 @@ export const StudioScene = memo(function StudioScene() {
             ? 0.78
             : 0.82;
 
+  // Modulate static PMREM cube map intensity per venue & time-of-day (ZERO PMREM re-bakes!)
+  const envIntensity = isWhiteStudio
+    ? 0.96
+    : isHomeGarage
+      ? 0.85
+      : isMechanicShop
+        ? isPaintBoothMode
+          ? 1.15
+          : 0.9
+        : effectiveNight
+          ? 0.54
+          : isSunset
+            ? 0.86
+            : 1.02;
+
   return (
-    <Canvas
-      shadows="soft"
-      dpr={isUltra ? [1, 1.5] : [1, 1.25]}
-      camera={CANVAS_CAMERA_CONFIG}
-      gl={CANVAS_GL_CONFIG}
-      style={CANVAS_STYLE}
-    >
-      <SceneAtmosphere bgHex={bgHex} fogDensity={fogDensity} isMountain={isMountain} />
+    <>
+      <SceneAtmosphere
+        bgHex={bgHex}
+        fogDensity={fogDensity}
+        envIntensity={envIntensity}
+        isMountain={isMountain}
+      />
 
       {/* Fixed light rig count (1 hemi + 2 directional + 1 dome + 5 vehicle + 3 venue) -> ZERO shader recompile! */}
       <hemisphereLight
@@ -1565,9 +1610,7 @@ export const StudioScene = memo(function StudioScene() {
       />
 
       <CabinDomeLight nightMode={effectiveNight} />
-      <StudioEnvironment isUltra={isUltra} />
 
-      {/* Venues, Weather, VFX, Ghost & Permanent Vehicle Lights live OUTSIDE car Suspense -> ZERO shader recompile! */}
       <StudioVenues
         venueId={effectiveVenue}
         weatherMode={weatherMode}
@@ -1577,22 +1620,39 @@ export const StudioScene = memo(function StudioScene() {
         isPaintBoothMode={isPaintBoothMode}
       />
       <WeatherEffects3D weatherMode={weatherMode} nightMode={effectiveNight} />
-      <VehicleLightRig />
-      <DrivingVfx3D />
-      <GhostCarStage />
-
-      <ActiveCarStage />
-      <ShowroomCharacter />
-
       <CameraRig effectiveVenue={effectiveVenue} />
-      <PhotoCaptureBridge />
-      <PerfStatsBridge />
-
       <StudioPostProcessing
         isUltra={isUltra}
         nightMode={effectiveNight}
         bloomEnabled={bloomEnabled}
       />
+    </>
+  );
+});
+
+/**
+ * Top-level Canvas host with ZERO Zustand subscriptions:
+ * Menu tab clicks, tuning changes, weather/time-of-day toggles & driving transitions
+ * NEVER re-render <Canvas>, <StudioEnvironment>, or <ActiveCarStage>!
+ */
+export const StudioScene = memo(function StudioScene() {
+  return (
+    <Canvas
+      shadows="soft"
+      dpr={CANVAS_DPR}
+      camera={CANVAS_CAMERA_CONFIG}
+      gl={CANVAS_GL_CONFIG}
+      style={CANVAS_STYLE}
+    >
+      <StudioEnvironment />
+      <StudioWorld />
+      <VehicleLightRig />
+      <DrivingVfx3D />
+      <GhostCarStage />
+      <ActiveCarStage />
+      <ShowroomCharacter />
+      <PhotoCaptureBridge />
+      <PerfStatsBridge />
     </Canvas>
   );
 });

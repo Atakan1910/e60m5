@@ -63,11 +63,11 @@ export const PerfMonitorHud = memo(function PerfMonitorHud() {
           <span className="perf-v" ref={fpsRef}>60 FPS (16.6 ms)</span>
         </div>
         <div className="perf-row">
-          <span className="perf-k">MAX 3s</span>
+          <span className="perf-k">MAX FRAME</span>
           <span className="perf-v perf-max-ms" ref={maxMsRef}>16.6 ms</span>
         </div>
         <div className="perf-row">
-          <span className="perf-k">CALLS</span>
+          <span className="perf-k">DRAW CALLS</span>
           <span className="perf-v" ref={callsRef}>0</span>
         </div>
         <div className="perf-row">
@@ -75,7 +75,7 @@ export const PerfMonitorHud = memo(function PerfMonitorHud() {
           <span className="perf-v" ref={programsRef}>0</span>
         </div>
         <div className="perf-row">
-          <span className="perf-k">VRAM OBJ</span>
+          <span className="perf-k">GEO / TEX</span>
           <span className="perf-v" ref={memRef}>0G · 0T</span>
         </div>
       </div>
