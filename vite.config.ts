@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     watch: {
-      ignored: ['**/*.glb'],
+      ignored: ['**/*.glb', '**/*.hdr', '**/*.exr', '**/public/assets/**', '**/public/models/**', '**/graphify-out/**'],
     },
   },
   build: {

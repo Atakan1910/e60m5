@@ -1,0 +1,734 @@
+{
+  ".github/workflows/deploy.yml": {
+    "mtime": 1796253540.407549,
+    "seen": 1798678106.186237,
+    "ast_hash": "b29fe28a87393fc322041f2a4f5cb534",
+    "semantic_hash": ""
+  },
+  "eslint.config.js": {
+    "mtime": 1796249903.3661363,
+    "seen": 1798678106.186237,
+    "ast_hash": "4bf167d20f0d6b94b7803fffb72a37e2",
+    "semantic_hash": ""
+  },
+  "package.json": {
+    "mtime": 1796249898.3683546,
+    "seen": 1798678106.186237,
+    "ast_hash": "b7ff59ca766f6897196660248c8ad69a",
+    "semantic_hash": ""
+  },
+  "src/App.tsx": {
+    "mtime": 1798710411.8614397,
+    "seen": 1798710590.1625266,
+    "ast_hash": "5252a9ba3d97e53dd0137e75d6cba913",
+    "semantic_hash": ""
+  },
+  "src/audio/v10EngineAudio.test.ts": {
+    "mtime": 1798711157.6603167,
+    "seen": 1798711258.2423215,
+    "ast_hash": "2ccdd91ec9b88e56e5347d62d515cc10",
+    "semantic_hash": ""
+  },
+  "src/audio/v10EngineAudio.ts": {
+    "mtime": 1798711202.134493,
+    "seen": 1798711258.2423215,
+    "ast_hash": "472fdf5896c8774e1d6506bab7720413",
+    "semantic_hash": ""
+  },
+  "src/components/BrandEmblems.test.ts": {
+    "mtime": 1797357319.7929327,
+    "seen": 1798678106.186237,
+    "ast_hash": "3d212ef3a2a1c8451590a8ba86e83b62",
+    "semantic_hash": ""
+  },
+  "src/components/BrandEmblems.tsx": {
+    "mtime": 1797367956.2578976,
+    "seen": 1798678106.186237,
+    "ast_hash": "9443511a90dda753e442826d795c9cec",
+    "semantic_hash": ""
+  },
+  "src/components/BrandGaugeCluster.tsx": {
+    "mtime": 1798677713.3212588,
+    "seen": 1798678106.186237,
+    "ast_hash": "af09433e429495ccf599044fa67852fc",
+    "semantic_hash": ""
+  },
+  "src/components/DragyHud.tsx": {
+    "mtime": 1798677713.3221319,
+    "seen": 1798678106.186237,
+    "ast_hash": "c256136eb542fad1fb69ca17fd2f56bc",
+    "semantic_hash": ""
+  },
+  "src/components/MenuIcons.tsx": {
+    "mtime": 1798677713.3221319,
+    "seen": 1798678106.186237,
+    "ast_hash": "bbaddf2e3532dc0ae4db124ea3407e87",
+    "semantic_hash": ""
+  },
+  "src/components/PerfMonitorHud.tsx": {
+    "mtime": 1798710679.333946,
+    "seen": 1798710818.9446793,
+    "ast_hash": "0ee790631d99b54492847fe59530b49f",
+    "semantic_hash": ""
+  },
+  "src/components/PhysicsDebugHud.tsx": {
+    "mtime": 1798677713.327394,
+    "seen": 1798678106.186237,
+    "ast_hash": "f30e85658186564fea945046467b8045",
+    "semantic_hash": ""
+  },
+  "src/components/ShowroomTelemetryCard.test.ts": {
+    "mtime": 1797331785.7171795,
+    "seen": 1798678106.186237,
+    "ast_hash": "02e6698524fad6b1fc108413ea75b36e",
+    "semantic_hash": ""
+  },
+  "src/components/ShowroomTelemetryCard.tsx": {
+    "mtime": 1797357319.5294836,
+    "seen": 1798678106.186237,
+    "ast_hash": "51260835460f9f726f0aba4928d7f993",
+    "semantic_hash": ""
+  },
+  "src/components/StudioOverlay.tsx": {
+    "mtime": 1798711077.932077,
+    "seen": 1798711258.2423215,
+    "ast_hash": "7a2d9f5339aa7f57f213410dc0aaab3c",
+    "semantic_hash": ""
+  },
+  "src/components/TelemetryHud.tsx": {
+    "mtime": 1798711077.8628247,
+    "seen": 1798711258.2423215,
+    "ast_hash": "9397969aeb5167f8f10417e07fa1194a",
+    "semantic_hash": ""
+  },
+  "src/components/VenuePreviewSvg.tsx": {
+    "mtime": 1798677713.3328998,
+    "seen": 1798678106.186237,
+    "ast_hash": "5a6c5ea31a98eb4cf32c761c5f08357b",
+    "semantic_hash": ""
+  },
+  "src/components/WebGLErrorBoundary.tsx": {
+    "mtime": 1796250261.7264063,
+    "seen": 1798678106.186237,
+    "ast_hash": "96e5473b88ccea8feb5651ddfc8b1ca6",
+    "semantic_hash": ""
+  },
+  "src/config/bmwFleet.test.ts": {
+    "mtime": 1797368191.4463875,
+    "seen": 1798678106.186237,
+    "ast_hash": "1bcce1409bf765add7b564ebcc71a54d",
+    "semantic_hash": ""
+  },
+  "src/config/bmwFleet.ts": {
+    "mtime": 1798677713.3341627,
+    "seen": 1798678106.186237,
+    "ast_hash": "2b19a1fcf33ce7100da6631f94039c36",
+    "semantic_hash": ""
+  },
+  "src/config/carDrivetrains.test.ts": {
+    "mtime": 1798677713.3361695,
+    "seen": 1798678106.186237,
+    "ast_hash": "9ae0eeb1f50fd8296b7983acd4bb43af",
+    "semantic_hash": ""
+  },
+  "src/config/carDrivetrains.ts": {
+    "mtime": 1798677713.340979,
+    "seen": 1798678106.186237,
+    "ast_hash": "cfc4a2a51d952f4d99c935992eef4e69",
+    "semantic_hash": ""
+  },
+  "src/config/e60Config.ts": {
+    "mtime": 1798677713.3429868,
+    "seen": 1798678106.186237,
+    "ast_hash": "59fcc80bffa4f012898e426b93046f3c",
+    "semantic_hash": ""
+  },
+  "src/config/tuningConfig.test.ts": {
+    "mtime": 1796634077.4845488,
+    "seen": 1798678106.186237,
+    "ast_hash": "6cb633f24018bcd9989bf4cdec5a4ec9",
+    "semantic_hash": ""
+  },
+  "src/config/tuningConfig.ts": {
+    "mtime": 1798710418.0773852,
+    "seen": 1798710590.1625266,
+    "ast_hash": "bae8e90f6c9a614a913690ebd4940b4e",
+    "semantic_hash": ""
+  },
+  "src/main.tsx": {
+    "mtime": 1796250263.676044,
+    "seen": 1798678106.186237,
+    "ast_hash": "a63f87ebd5545bf1e5f15275f488e9ae",
+    "semantic_hash": ""
+  },
+  "src/scene/E60Model.tsx": {
+    "mtime": 1798677713.3473911,
+    "seen": 1798678106.186237,
+    "ast_hash": "deb0c6458da04ff068599a7b22503db8",
+    "semantic_hash": ""
+  },
+  "src/scene/GlbE60Model.test.ts": {
+    "mtime": 1797367983.9561193,
+    "seen": 1798678106.186237,
+    "ast_hash": "c607435124adc0e375c6b7705ae67f7b",
+    "semantic_hash": ""
+  },
+  "src/scene/GlbE60Model.tsx": {
+    "mtime": 1798713426.094137,
+    "seen": 1798713550.9493234,
+    "ast_hash": "1eade144274e998efa32d71e335a8eef",
+    "semantic_hash": ""
+  },
+  "src/scene/ProceduralBmwModel.tsx": {
+    "mtime": 1798711077.8006566,
+    "seen": 1798711258.2423215,
+    "ast_hash": "a1341b1b9edf01a84d8e27df72afc1a2",
+    "semantic_hash": ""
+  },
+  "src/scene/StudioScene.tsx": {
+    "mtime": 1798713425.1294243,
+    "seen": 1798713550.9493234,
+    "ast_hash": "662b97b6bc3f9d7970ffb0c42dde5434",
+    "semantic_hash": ""
+  },
+  "src/scene/angelEyesEffects.test.ts": {
+    "mtime": 1796516104.1115348,
+    "seen": 1798678106.186237,
+    "ast_hash": "306385f78a49a7f9de782de262235bc8",
+    "semantic_hash": ""
+  },
+  "src/scene/angelEyesEffects.ts": {
+    "mtime": 1796516103.9649851,
+    "seen": 1798678106.186237,
+    "ast_hash": "440fb36a27f9b2f6800ed31aac3f1749",
+    "semantic_hash": ""
+  },
+  "src/scene/bmwCadProfiles.test.ts": {
+    "mtime": 1796516404.5169692,
+    "seen": 1798678106.186237,
+    "ast_hash": "7c6b51fe498a469993bdd1d74e199ba2",
+    "semantic_hash": ""
+  },
+  "src/scene/bmwCadProfiles.ts": {
+    "mtime": 1798677713.3590603,
+    "seen": 1798678106.186237,
+    "ast_hash": "ab0ca47636146c0e8a6b28193ec9ad78",
+    "semantic_hash": ""
+  },
+  "src/scene/carResourceCache.test.ts": {
+    "mtime": 1796602162.724536,
+    "seen": 1798678106.186237,
+    "ast_hash": "4f852a1a28453ab8ef49e19faacc8fe0",
+    "semantic_hash": ""
+  },
+  "src/scene/carResourceCache.ts": {
+    "mtime": 1798710411.7319953,
+    "seen": 1798710590.1625266,
+    "ast_hash": "812944c9e62241451887c07a47211e86",
+    "semantic_hash": ""
+  },
+  "src/scene/components/BmwEngineBay.tsx": {
+    "mtime": 1798712735.4214587,
+    "seen": 1798712852.5113401,
+    "ast_hash": "713aaf6ffedae31511837bbe6e61a317",
+    "semantic_hash": ""
+  },
+  "src/scene/components/BorusanShowroom.tsx": {
+    "mtime": 1798713426.7408566,
+    "seen": 1798713550.9493234,
+    "ast_hash": "07ac1f4567c6471a8694f5455f3cca1a",
+    "semantic_hash": ""
+  },
+  "src/scene/components/BorusanSignage3D.test.ts": {
+    "mtime": 1796507572.0770097,
+    "seen": 1798678106.186237,
+    "ast_hash": "cefd799e7a2e11b66bffd93d36d9bfad",
+    "semantic_hash": ""
+  },
+  "src/scene/components/BorusanSignage3D.tsx": {
+    "mtime": 1798712655.2318158,
+    "seen": 1798712852.5113401,
+    "ast_hash": "a35cd747a107e8701b09bc0c29c4a022",
+    "semantic_hash": ""
+  },
+  "src/scene/components/CockpitClusterCanvas.test.ts": {
+    "mtime": 1797357749.4732754,
+    "seen": 1798678106.186237,
+    "ast_hash": "5208bdb6431e96c95492c2722c25626f",
+    "semantic_hash": ""
+  },
+  "src/scene/components/CockpitClusterCanvas.ts": {
+    "mtime": 1798710634.3217678,
+    "seen": 1798710818.9446793,
+    "ast_hash": "d86fe8bfa2db15ad2552b5fd0237836a",
+    "semantic_hash": ""
+  },
+  "src/scene/components/DrivingVfx3D.tsx": {
+    "mtime": 1798712735.3159997,
+    "seen": 1798712852.5113401,
+    "ast_hash": "6b5ce27f2c2898b82acc908f358a8314",
+    "semantic_hash": ""
+  },
+  "src/scene/components/GhostCarStage.tsx": {
+    "mtime": 1798677713.3691988,
+    "seen": 1798678106.186237,
+    "ast_hash": "fb0277d626764307c030dcfd2ae39fe8",
+    "semantic_hash": ""
+  },
+  "src/scene/components/GroundContactShadow.tsx": {
+    "mtime": 1798710418.0291178,
+    "seen": 1798710590.1625266,
+    "ast_hash": "ef4a0d4f7bcb7ec733d95623dcb5d613",
+    "semantic_hash": ""
+  },
+  "src/scene/components/HighwayTraffic3D.tsx": {
+    "mtime": 1798712735.2065523,
+    "seen": 1798712852.5113401,
+    "ast_hash": "b0f00982d0a2489e11eb806719234cc0",
+    "semantic_hash": ""
+  },
+  "src/scene/components/HomeGarageVenue.tsx": {
+    "mtime": 1798712572.5247014,
+    "seen": 1798712852.5113401,
+    "ast_hash": "4d6e3650ee4cb9586fa26798f8bd40f4",
+    "semantic_hash": ""
+  },
+  "src/scene/components/InteriorCabin.tsx": {
+    "mtime": 1798712735.1067774,
+    "seen": 1798712852.5113401,
+    "ast_hash": "fc5e852478d486045ac963de6aa1aac6",
+    "semantic_hash": ""
+  },
+  "src/scene/components/MechanicShopVenue.tsx": {
+    "mtime": 1798712572.6251743,
+    "seen": 1798712852.5113401,
+    "ast_hash": "04d6895aeba2cd23c46eac242bf93120",
+    "semantic_hash": ""
+  },
+  "src/scene/components/MountainTrailVenue.test.ts": {
+    "mtime": 1798677713.374206,
+    "seen": 1798678106.186237,
+    "ast_hash": "72a9143c2ff55ff399ec2cc61ec4ff2e",
+    "semantic_hash": ""
+  },
+  "src/scene/components/MountainTrailVenue.tsx": {
+    "mtime": 1798712572.7304785,
+    "seen": 1798712852.5113401,
+    "ast_hash": "8123443e5ae4b14613201e336d002f4c",
+    "semantic_hash": ""
+  },
+  "src/scene/components/ShowroomCharacter.tsx": {
+    "mtime": 1798710402.3132238,
+    "seen": 1798710590.1625266,
+    "ast_hash": "07c4e5fb40c9634c71bba1d5b4bc9357",
+    "semantic_hash": ""
+  },
+  "src/scene/components/StudioVenues.tsx": {
+    "mtime": 1798712655.1236894,
+    "seen": 1798712852.5113401,
+    "ast_hash": "8f92ddc56e513495abf55516650fccf7",
+    "semantic_hash": ""
+  },
+  "src/scene/components/TopSpeedVenue.tsx": {
+    "mtime": 1798712572.4402425,
+    "seen": 1798712852.5113401,
+    "ast_hash": "109d30bed222a618290d0252482b8013",
+    "semantic_hash": ""
+  },
+  "src/scene/components/V10EngineBay.tsx": {
+    "mtime": 1798711051.6286047,
+    "seen": 1798711258.2423215,
+    "ast_hash": "be0489d909eab12cdc9cb8f8031ee1f3",
+    "semantic_hash": ""
+  },
+  "src/scene/components/WeatherEffects3D.tsx": {
+    "mtime": 1798677713.384658,
+    "seen": 1798678106.186237,
+    "ast_hash": "0f36080ca3fdbe319c47014c2021d0aa",
+    "semantic_hash": ""
+  },
+  "src/scene/components/WheelAssembly.tsx": {
+    "mtime": 1798712735.0081239,
+    "seen": 1798712852.5113401,
+    "ast_hash": "52aa9e7760b4fd1fc797aeef6bbf385c",
+    "semantic_hash": ""
+  },
+  "src/scene/components/drivingVfxMath.test.ts": {
+    "mtime": 1798677713.3866653,
+    "seen": 1798678106.186237,
+    "ast_hash": "18e752002e6ed82c532b4481ab11ff2c",
+    "semantic_hash": ""
+  },
+  "src/scene/components/drivingVfxMath.ts": {
+    "mtime": 1798677713.3876655,
+    "seen": 1798678106.186237,
+    "ast_hash": "b6a81579bae768c76ed2d15659b239e8",
+    "semantic_hash": ""
+  },
+  "src/scene/components/gameModeMath.test.ts": {
+    "mtime": 1798677713.3876655,
+    "seen": 1798678106.186237,
+    "ast_hash": "018edeea580d36d58c5c1f0ad877dc9a",
+    "semantic_hash": ""
+  },
+  "src/scene/components/gameModeMath.ts": {
+    "mtime": 1798677713.3886657,
+    "seen": 1798678106.186237,
+    "ast_hash": "26a30d62d54c2dcae8aa1ffc91f56872",
+    "semantic_hash": ""
+  },
+  "src/scene/components/gamepadInput.ts": {
+    "mtime": 1798677713.3886657,
+    "seen": 1798678106.186237,
+    "ast_hash": "08267b686739c3ce76aa7f1469906090",
+    "semantic_hash": ""
+  },
+  "src/scene/components/ghostRecorderMath.test.ts": {
+    "mtime": 1798677713.3904881,
+    "seen": 1798678106.186237,
+    "ast_hash": "c45f1797f875230d881ba82d3ee7f5ba",
+    "semantic_hash": ""
+  },
+  "src/scene/components/ghostRecorderMath.ts": {
+    "mtime": 1798677713.3917224,
+    "seen": 1798678106.186237,
+    "ast_hash": "6d647f8c62fb354ca770eca25fa81b0b",
+    "semantic_hash": ""
+  },
+  "src/scene/components/highwayCurveMath.test.ts": {
+    "mtime": 1798677713.3961277,
+    "seen": 1798678106.186237,
+    "ast_hash": "bfb743f3d3f19d9c75908012048050a7",
+    "semantic_hash": ""
+  },
+  "src/scene/components/highwayCurveMath.ts": {
+    "mtime": 1798677713.404523,
+    "seen": 1798678106.186237,
+    "ast_hash": "59d0a9e26ee3a35009e8e94c701adcec",
+    "semantic_hash": ""
+  },
+  "src/scene/components/highwayHandlingMath.test.ts": {
+    "mtime": 1798677713.4055226,
+    "seen": 1798678106.186237,
+    "ast_hash": "11efe11e232eb58b00e3e87ff5daaa36",
+    "semantic_hash": ""
+  },
+  "src/scene/components/highwayHandlingMath.ts": {
+    "mtime": 1798677713.4105225,
+    "seen": 1798678106.186237,
+    "ast_hash": "5da74c55a1004c70ba7a41c97c4c73d5",
+    "semantic_hash": ""
+  },
+  "src/scene/components/highwayTrafficMath.test.ts": {
+    "mtime": 1798677713.4115212,
+    "seen": 1798678106.186237,
+    "ast_hash": "f8923d653bbc586337eac4d4b1b44d08",
+    "semantic_hash": ""
+  },
+  "src/scene/components/highwayTrafficMath.ts": {
+    "mtime": 1798677713.413522,
+    "seen": 1798678106.186237,
+    "ast_hash": "e1e642cad09a467b37ba286c3cc1c8ed",
+    "semantic_hash": ""
+  },
+  "src/scene/components/mountainRouteMath.test.ts": {
+    "mtime": 1798677713.414523,
+    "seen": 1798678106.186237,
+    "ast_hash": "c2ea0d6ae1505d5529ed6b43762d0ecc",
+    "semantic_hash": ""
+  },
+  "src/scene/components/mountainRouteMath.ts": {
+    "mtime": 1798677713.4155226,
+    "seen": 1798678106.186237,
+    "ast_hash": "6cfcb094e3b93dae4d4d475be7015648",
+    "semantic_hash": ""
+  },
+  "src/scene/components/mountainTerrainMath.ts": {
+    "mtime": 1798677713.4165232,
+    "seen": 1798678106.186237,
+    "ast_hash": "68997c6dee6df72ccbef9c0bfe63cc53",
+    "semantic_hash": ""
+  },
+  "src/scene/components/s85Textures.ts": {
+    "mtime": 1798710634.2247689,
+    "seen": 1798710818.9446793,
+    "ast_hash": "85a07bbe68f27381cbd7e97a80418899",
+    "semantic_hash": ""
+  },
+  "src/scene/components/topSpeedTrackMath.test.ts": {
+    "mtime": 1798677713.417065,
+    "seen": 1798678106.186237,
+    "ast_hash": "f78ae91c312b45a6abb0f57944bc2bf9",
+    "semantic_hash": ""
+  },
+  "src/scene/components/topSpeedTrackMath.ts": {
+    "mtime": 1798677713.4175708,
+    "seen": 1798678106.186237,
+    "ast_hash": "5030d67cfc4d086b658af6692128a7d0",
+    "semantic_hash": ""
+  },
+  "src/scene/components/vehiclePhysicsMath.test.ts": {
+    "mtime": 1798711157.7893312,
+    "seen": 1798711258.2423215,
+    "ast_hash": "c756aa24cc4c39b1097452bd833cd9bc",
+    "semantic_hash": ""
+  },
+  "src/scene/components/vehiclePhysicsMath.ts": {
+    "mtime": 1798710678.818794,
+    "seen": 1798710818.9446793,
+    "ast_hash": "b8aaa7b33afede2d7c4fa866ac5569b0",
+    "semantic_hash": ""
+  },
+  "src/scene/e60LciOptics.test.ts": {
+    "mtime": 1796508325.5580819,
+    "seen": 1798678106.186237,
+    "ast_hash": "bcc7428e94f060fbb4cbc6849e579389",
+    "semantic_hash": ""
+  },
+  "src/scene/e60LciOptics.ts": {
+    "mtime": 1796512460.9953005,
+    "seen": 1798678106.186237,
+    "ast_hash": "3624d56ce8519cf100ba27e1f1912226",
+    "semantic_hash": ""
+  },
+  "src/scene/meshBatcher.test.ts": {
+    "mtime": 1796602162.5794501,
+    "seen": 1798678106.186237,
+    "ast_hash": "241086b38deb8f585ea585a728e7707d",
+    "semantic_hash": ""
+  },
+  "src/scene/meshBatcher.ts": {
+    "mtime": 1796602162.5199447,
+    "seen": 1798678106.186237,
+    "ast_hash": "38f65083323270546071ed9313d87445",
+    "semantic_hash": ""
+  },
+  "src/scene/signatureFrontOptics.ts": {
+    "mtime": 1797367956.4044452,
+    "seen": 1798678106.186237,
+    "ast_hash": "82a1e9e241949e8d8d4d0e58631270a5",
+    "semantic_hash": ""
+  },
+  "src/scene/spoilerRigMath.test.ts": {
+    "mtime": 1798677713.419671,
+    "seen": 1798678106.186237,
+    "ast_hash": "dc63cbc60a2e0d68b6284b705854fbf5",
+    "semantic_hash": ""
+  },
+  "src/scene/spoilerRigMath.ts": {
+    "mtime": 1798710634.6614556,
+    "seen": 1798710818.9446793,
+    "ast_hash": "dad848451af5327999ddf9044574cab0",
+    "semantic_hash": ""
+  },
+  "src/store/useConfiguratorStore.test.ts": {
+    "mtime": 1798711208.1654131,
+    "seen": 1798711258.2423215,
+    "ast_hash": "55de4667d4ba0bcdc60e2d58be7c1711",
+    "semantic_hash": ""
+  },
+  "src/store/useConfiguratorStore.ts": {
+    "mtime": 1798710384.7553647,
+    "seen": 1798710590.1625266,
+    "ast_hash": "7aceaa53879e6cc11d85009d175f461d",
+    "semantic_hash": ""
+  },
+  "src/styles/studio.css": {
+    "mtime": 1798710679.46149,
+    "seen": 1798710818.9446793,
+    "ast_hash": "cf23a0815097138ee982acf65749db24",
+    "semantic_hash": ""
+  },
+  "src/styles/tokens.css": {
+    "mtime": 1798678974.6901093,
+    "seen": 1798710590.1625266,
+    "ast_hash": "6904e1ed4f0a36fc223a8e5c6d7a00fe",
+    "semantic_hash": ""
+  },
+  "src/styles/ui-v2.css": {
+    "mtime": 1798678982.6279345,
+    "seen": 1798710590.1625266,
+    "ast_hash": "8e605f4f270c1997bf02575449c4fac9",
+    "semantic_hash": ""
+  },
+  "src/vite-env.d.ts": {
+    "mtime": 1796250320.1923726,
+    "seen": 1798678106.186237,
+    "ast_hash": "0352474ba2918efe13895edbc3780d94",
+    "semantic_hash": ""
+  },
+  "tsconfig.app.json": {
+    "mtime": 1796249900.3059404,
+    "seen": 1798678106.186237,
+    "ast_hash": "b80e641fbe59fac92a3f4e6747d05f8a",
+    "semantic_hash": ""
+  },
+  "tsconfig.json": {
+    "mtime": 1796249899.2707436,
+    "seen": 1798678106.186237,
+    "ast_hash": "a3d39fa780ebff65444de257f291ce6c",
+    "semantic_hash": ""
+  },
+  "tsconfig.node.json": {
+    "mtime": 1796249901.286716,
+    "seen": 1798678106.186237,
+    "ast_hash": "3780350c7679cd78cd1a75ef5779f449",
+    "semantic_hash": ""
+  },
+  "vercel.json": {
+    "mtime": 1796249905.5638654,
+    "seen": 1798678106.186237,
+    "ast_hash": "61bd31a2b0ac08f10f13c932b32d6ca1",
+    "semantic_hash": ""
+  },
+  "vite.config.ts": {
+    "mtime": 1798677713.437819,
+    "seen": 1798678106.186237,
+    "ast_hash": "5a639a09efa2f8b5378e4a348ee28468",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1798677712.1452208,
+    "seen": 1798678106.186237,
+    "ast_hash": "c655ffe9988977ff64293dc236667e69",
+    "semantic_hash": ""
+  },
+  "index.html": {
+    "mtime": 1797331448.1215608,
+    "seen": 1798678106.186237,
+    "ast_hash": "60cced85811831df8094d23a6fb7c96a",
+    "semantic_hash": ""
+  },
+  "public/models/NASIL_EKLENIR.txt": {
+    "mtime": 1797368969.6599925,
+    "seen": 1798678106.186237,
+    "ast_hash": "9266159e8c90e3d227b45ae1687114d8",
+    "semantic_hash": ""
+  },
+  "Gemini_Generated_Image_7gqz257gqz257gqz.jpeg": {
+    "mtime": 1798677712.2963972,
+    "seen": 1798678106.186237,
+    "ast_hash": "b7272aa04024c82efdbc39af9139abb0",
+    "semantic_hash": ""
+  },
+  "Gemini_Generated_Image_f20wt2f20wt2f20w.jpeg": {
+    "mtime": 1798677712.306739,
+    "seen": 1798678106.186237,
+    "ast_hash": "f89897206750caf343ef8b789061d4b1",
+    "semantic_hash": ""
+  },
+  "Gemini_Generated_Image_j0lo8vj0lo8vj0lo.jpeg": {
+    "mtime": 1798677712.3315053,
+    "seen": 1798678106.186237,
+    "ast_hash": "7744aa5eba74c6461df1ce4b79bf96d6",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/e60_real_idle.wav": {
+    "mtime": 1797356857.3077006,
+    "seen": 1798678106.186237,
+    "ast_hash": "f293ed9c17967894bf9ae3f191257036",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_1200.wav": {
+    "mtime": 1797356858.2044344,
+    "seen": 1798678106.186237,
+    "ast_hash": "d598546dd4349f025440669fe85e8f19",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_1600.wav": {
+    "mtime": 1797356858.4728565,
+    "seen": 1798678106.186237,
+    "ast_hash": "44ee07d8c49c2184d5716a0dd1c16283",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_2000.wav": {
+    "mtime": 1797356858.7396238,
+    "seen": 1798678106.186237,
+    "ast_hash": "ddd7813674069171bf438e072caa3454",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_2400.wav": {
+    "mtime": 1797356859.0114226,
+    "seen": 1798678106.186237,
+    "ast_hash": "f6f262ef6f5f79be835ba5571ceadfc0",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_2800.wav": {
+    "mtime": 1797356859.2729635,
+    "seen": 1798678106.186237,
+    "ast_hash": "2be21ef575e84785551643c86988878e",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_3400.wav": {
+    "mtime": 1797356859.5345528,
+    "seen": 1798678106.186237,
+    "ast_hash": "25f47759333e7cf8c081db2f2e42e427",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_4000.wav": {
+    "mtime": 1797356859.8247926,
+    "seen": 1798678106.186237,
+    "ast_hash": "8beeebb1afb9314449a7521cebb8cd08",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_4800.wav": {
+    "mtime": 1797356860.181108,
+    "seen": 1798678106.1872368,
+    "ast_hash": "a227d2cb2c5ecfb8252d9711a48eb72e",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_5600.wav": {
+    "mtime": 1797356860.4357812,
+    "seen": 1798678106.1872368,
+    "ast_hash": "2416ff8bead13583583c203d9cc0448d",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_6800.wav": {
+    "mtime": 1797356860.6856792,
+    "seen": 1798678106.1872368,
+    "ast_hash": "f8ba0baee9ae49be14642d87526aabc4",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_800.wav": {
+    "mtime": 1797356857.920101,
+    "seen": 1798678106.1872368,
+    "ast_hash": "e88f77be5317e5976ab5c34bd41f37f2",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_8400.wav": {
+    "mtime": 1797356860.9319038,
+    "seen": 1798678106.1872368,
+    "ast_hash": "957243590d5f8d2d312efdcc7135ec2d",
+    "semantic_hash": ""
+  },
+  "public/audio/e60/s85_start.wav": {
+    "mtime": 1797356860.9443483,
+    "seen": 1798678106.1872368,
+    "ast_hash": "0869cdb2c50ae6c254c0858ffc37a498",
+    "semantic_hash": ""
+  },
+  ".agents/rules/auto-git-push.md": {
+    "mtime": 1798710001.2618055,
+    "seen": 1798710590.1625266,
+    "ast_hash": "5eaab90289fd26e7769ba81ac58f6345",
+    "semantic_hash": ""
+  },
+  "src/scene/pbrTextures.ts": {
+    "mtime": 1798713425.7814512,
+    "seen": 1798713550.9493234,
+    "ast_hash": "88aa19c5688d23941ea33afdeb68bd93",
+    "semantic_hash": ""
+  },
+  "src/scene/pbrTextures.test.ts": {
+    "mtime": 1798712785.7627566,
+    "seen": 1798712852.5113401,
+    "ast_hash": "8ff0cda22d1bd0ba992e082404edb6b3",
+    "semantic_hash": ""
+  },
+  "package-lock.json": {
+    "mtime": 1796250020.1771674,
+    "seen": 1798678106.1872368,
+    "ast_hash": "038f7fcba71070b388ea5feff12cfb9c",
+    "semantic_hash": ""
+  }
+}
