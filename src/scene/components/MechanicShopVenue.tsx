@@ -29,9 +29,10 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
 
 /** Worn oil-stained industrial workshop concrete floor with painted bay boundary & yellow/black hazard frame */
 function buildShopFloorTexture(): THREE.CanvasTexture | null {
-  const pair = makeCanvas(1024, 1024);
+  const pair = makeCanvas(512, 512);
   if (!pair) return null;
   const [canvas, ctx] = pair;
+  ctx.scale(0.5, 0.5);
 
   ctx.fillStyle = '#343942';
   ctx.fillRect(0, 0, 1024, 1024);
@@ -90,7 +91,7 @@ function buildShopFloorTexture(): THREE.CanvasTexture | null {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 

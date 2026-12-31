@@ -16,10 +16,11 @@ interface BmwEngineBayProps {
 function buildValveCoverTexture(title: string, subtitle: string, darkCarbon: boolean): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 1024;
+  c.width = 256;
+  c.height = 512;
   const ctx = c.getContext('2d');
   if (!ctx) return null;
+  ctx.scale(0.5, 0.5);
 
   ctx.fillStyle = darkCarbon ? '#151920' : '#1b2028';
   ctx.fillRect(0, 0, 512, 1024);

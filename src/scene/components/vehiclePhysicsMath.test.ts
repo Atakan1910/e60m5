@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getCarDrivetrain } from '../../config/carDrivetrains';
+import { getCarDrivetrain, type CarDrivetrainSpec } from '../../config/carDrivetrains';
 import {
   activeHighwayCourse,
   type RoadCurveSample,
@@ -477,6 +477,7 @@ describe('120 Hz Realistic 4-Wheel Rigid-Body Vehicle Physics Engine (Normal & D
 
   it('1600 HP straight-line full-throttle launch (normal): zero spin, zero yaw drift from 0 km/h for 4 seconds', () => {
     const HYPER_1600_SPEC: CarDrivetrainSpec = {
+      transmissionLabel: '7-İleri DSG',
       driveLayout: 'AWD',
       topSpeedKmh: 440,
       gearTopSpeeds: [95, 150, 210, 275, 340, 400, 440],
@@ -502,6 +503,7 @@ describe('120 Hz Realistic 4-Wheel Rigid-Body Vehicle Physics Engine (Normal & D
 
   it('1600 HP full-throttle cornering at 100 km/h (normal): never spins (|driftAngle| < 15°, |yawRate| < 1.5) and straightens within 1s', () => {
     const HYPER_1600_SPEC: CarDrivetrainSpec = {
+      transmissionLabel: '7-İleri DSG',
       driveLayout: 'RWD',
       topSpeedKmh: 440,
       gearTopSpeeds: [95, 150, 210, 275, 340, 400, 440],

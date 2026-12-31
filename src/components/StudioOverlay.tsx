@@ -704,7 +704,7 @@ const GarageDrawerContent = memo(function GarageDrawerContent({
   }, [activeCarId, brandFilter]);
 
   const preload = useCallback((url: string | undefined) => {
-    if (url) requestGlbPreload(url, (u) => useGLTF.preload(u));
+    if (url) requestGlbPreload(url, (u) => useGLTF.preload(u), (u) => useGLTF.clear(u));
   }, []);
 
   const handleSelect = useCallback(

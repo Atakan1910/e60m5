@@ -15,7 +15,7 @@ export function InteriorCabin({ nightMode, engineRunning }: InteriorCabinProps) 
       </mesh>
 
       {/* Center Transmission Tunnel & Console */}
-      <mesh position={[0, 0.14, 0.15]} castShadow>
+      <mesh position={[0, 0.14, 0.15]}>
         <boxGeometry args={[0.28, 0.3, 1.55]} />
         <meshStandardMaterial color="#191c22" roughness={0.62} metalness={0.18} />
       </mesh>
@@ -31,7 +31,7 @@ export function InteriorCabin({ nightMode, engineRunning }: InteriorCabinProps) 
       </mesh>
 
       {/* E60 Double-Binnacle Dashboard */}
-      <mesh position={[0, 0.42, 0.78]} castShadow>
+      <mesh position={[0, 0.42, 0.78]}>
         <boxGeometry args={[1.52, 0.28, 0.46]} />
         <meshStandardMaterial color="#15181e" roughness={0.7} metalness={0.1} />
       </mesh>
@@ -84,17 +84,17 @@ export function InteriorCabin({ nightMode, engineRunning }: InteriorCabinProps) 
       {[-0.42, 0.42].map((x, idx) => (
         <group key={idx} position={[x, 0.14, 0.08]}>
           {/* Cushion */}
-          <mesh castShadow>
+          <mesh>
             <boxGeometry args={[0.48, 0.13, 0.52]} />
             <meshStandardMaterial color="#1c2026" roughness={0.64} />
           </mesh>
           {/* Backrest */}
-          <mesh position={[0, 0.34, -0.22]} rotation={[-0.18, 0, 0]} castShadow>
+          <mesh position={[0, 0.34, -0.22]} rotation={[-0.18, 0, 0]}>
             <boxGeometry args={[0.46, 0.58, 0.12]} />
             <meshStandardMaterial color="#1c2026" roughness={0.64} />
           </mesh>
           {/* Headrest */}
-          <mesh position={[0, 0.68, -0.29]} rotation={[-0.12, 0, 0]} castShadow>
+          <mesh position={[0, 0.68, -0.29]} rotation={[-0.12, 0, 0]}>
             <boxGeometry args={[0.24, 0.16, 0.1]} />
             <meshStandardMaterial color="#222730" roughness={0.6} />
           </mesh>
@@ -103,11 +103,11 @@ export function InteriorCabin({ nightMode, engineRunning }: InteriorCabinProps) 
 
       {/* Rear Bench Seat */}
       <group position={[0, 0.15, -0.72]}>
-        <mesh castShadow>
+        <mesh>
           <boxGeometry args={[1.4, 0.15, 0.48]} />
           <meshStandardMaterial color="#1b1f26" roughness={0.68} />
         </mesh>
-        <mesh position={[0, 0.32, -0.22]} rotation={[-0.16, 0, 0]} castShadow>
+        <mesh position={[0, 0.32, -0.22]} rotation={[-0.16, 0, 0]}>
           <boxGeometry args={[1.4, 0.54, 0.13]} />
           <meshStandardMaterial color="#1b1f26" roughness={0.68} />
         </mesh>

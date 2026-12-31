@@ -879,28 +879,7 @@ export function ProceduralBmwModel() {
 
         {/* Cabin Interior (4 Seats, Dashboard, Gauges & Console) */}
         <InteriorCabin nightMode={nightMode} engineRunning={engineRunning} />
-
-        {/* Real Xenon Headlight Spotlights When Low Beams Are ON */}
-        {headlightsOn && (
-          <>
-            <spotLight
-              position={[0.64, 0.72, 2.28]}
-              angle={0.48}
-              penumbra={0.5}
-              intensity={13}
-              distance={16}
-              color="#e8f3ff"
-            />
-            <spotLight
-              position={[-0.64, 0.72, 2.28]}
-              angle={0.48}
-              penumbra={0.5}
-              intensity={13}
-              distance={16}
-              color="#e8f3ff"
-            />
-          </>
-        )}
+        {/* Xenon headlight beams are provided by persistent VehicleLightRig (zero dynamic light count changes!) */}
       </group>
     </group>
   );

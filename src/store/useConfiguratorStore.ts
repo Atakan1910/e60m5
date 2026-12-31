@@ -282,6 +282,7 @@ export const liveDriveMotion = {
 export const livePerfStats = {
   fps: 60,
   frameMs: 16.6,
+  avgFrameMs: 16.6,
   maxFrameMs3s: 16.6,
   drawCalls: 0,
   triangles: 0,
@@ -640,8 +641,8 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
   spoiler: 'none',
   varexOpen: false,
   shadowsEnabled: true,
-  bloomEnabled: true,
-  vfxDensity: 'high',
+  bloomEnabled: false,
+  vfxDensity: 'medium',
   audioMix: { engine: 1.0, exhaust: 1.0, effects: 1.0 },
   cameraSensitivity: 1.0,
   ghostEnabled: true,
@@ -780,7 +781,11 @@ export const useConfiguratorStore = create<ConfiguratorState>((set) => ({
       nightMode: timeOfDay === 'night',
       headlightsOn: timeOfDay === 'night' ? true : timeOfDay === 'sunset',
     }),
-  setQualityMode: (qualityMode) => set({ qualityMode }),
+  setQualityMode: (qualityMode) =>
+    set({
+      qualityMode,
+      bloomEnabled: qualityMode === 'ultra',
+    }),
   setRideHeightMm: (mm) => set({ rideHeightMm: clampRideHeightMm(mm) }),
   setAngelEyesOn: (angelEyesOn) =>
     set((s) => ({

@@ -314,7 +314,8 @@ export const TelemetryHud = memo(function TelemetryHud() {
         }
         if (brakeValRef.current) brakeValRef.current.textContent = `${brPct}%`;
         if (steerDotRef.current) {
-          steerDotRef.current.style.left = `${50 + liveDriveMotion.steerAngleNorm * 44}%`;
+          // Pure GPU-composited transform (zero layout reflow vs style.left!)
+          steerDotRef.current.style.transform = `translate3d(${(liveDriveMotion.steerAngleNorm * 44).toFixed(2)}px, -50%, 0)`;
         }
         if (steerValRef.current) {
           steerValRef.current.textContent = `${steerDeg > 0 ? `+${steerDeg}°` : `${steerDeg}°`}`;
@@ -324,8 +325,12 @@ export const TelemetryHud = memo(function TelemetryHud() {
           slipBarRef.current.dataset.high = slipPct >= 55 ? 'true' : 'false';
         }
         if (slipValRef.current) slipValRef.current.textContent = `${slipPct}%`;
-        if (gripFrontRef.current) gripFrontRef.current.style.width = `${fLoad}%`;
-        if (gripRearRef.current) gripRearRef.current.style.width = `${rLoad}%`;
+        if (gripFrontRef.current) {
+          gripFrontRef.current.style.transform = `scaleX(${(fLoad / 100).toFixed(3)})`;
+        }
+        if (gripRearRef.current) {
+          gripRearRef.current.style.transform = `scaleX(${(rLoad / 100).toFixed(3)})`;
+        }
         if (gripLabelRef.current) gripLabelRef.current.textContent = `ÖN ${fLoad}% · ARKA ${rLoad}%`;
 
         if (teleGhostDeltaRef.current && teleGhostSpeedRef.current) {
@@ -533,9 +538,17 @@ export const TelemetryHud = memo(function TelemetryHud() {
                 <span>TUTUŞ YÜKÜ</span>
                 <strong ref={gripLabelRef}>ÖN 50% · ARKA 50%</strong>
               </div>
-              <div className="tele-grip-bar">
-                <span ref={gripFrontRef} className="grip-front" style={{ width: '50%' }} />
-                <span ref={gripRearRef} className="grip-rear" style={{ width: '50%' }} />
+              <div className="tele-grip-bar" style={{ position: 'relative' }}>
+                <span
+                  ref={gripFrontRef}
+                  className="grip-front"
+                  style={{ position: 'absolute', inset: 0, width: '100%', transformOrigin: 'left center', transform: 'scaleX(0.5)' }}
+                />
+                <span
+                  ref={gripRearRef}
+                  className="grip-rear"
+                  style={{ position: 'absolute', inset: 0, width: '100%', transformOrigin: 'right center', transform: 'scaleX(0.5)' }}
+                />
               </div>
             </div>
           </div>

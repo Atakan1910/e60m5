@@ -242,7 +242,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
       {/* Twin Painted E60 Strut Towers + Forged Aluminum Top Reinforcement Rings & 3 Studs */}
       {[-0.55, 0.55].map((x, idx) => (
         <group key={idx} position={[x, 0.03, -0.04]}>
-          <mesh castShadow receiveShadow>
+          <mesh receiveShadow>
             <cylinderGeometry args={[0.105, 0.125, 0.21, 24]} />
             <meshPhysicalMaterial
               color={paint.hex}
@@ -270,17 +270,17 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
 
       {/* AUTHENTIC E60 M5 V-SHAPED TWIN FLAT-FORGED ALUMINUM STRUT TOWER BRACES */}
       {/* Left Diagonal Flat Strut Brace (Center Cowl -> Left Strut Tower) */}
-      <mesh position={[0.275, 0.165, -0.22]} rotation={[0.08, -0.56, -0.05]} castShadow>
+      <mesh position={[0.275, 0.165, -0.22]} rotation={[0.08, -0.56, -0.05]}>
         <boxGeometry args={[0.65, 0.016, 0.038]} />
         <meshStandardMaterial color="#adb6c4" metalness={0.78} roughness={0.38} />
       </mesh>
       {/* Right Diagonal Flat Strut Brace (Center Cowl -> Right Strut Tower) */}
-      <mesh position={[-0.275, 0.165, -0.22]} rotation={[0.08, 0.56, 0.05]} castShadow>
+      <mesh position={[-0.275, 0.165, -0.22]} rotation={[0.08, 0.56, 0.05]}>
         <boxGeometry args={[0.65, 0.016, 0.038]} />
         <meshStandardMaterial color="#adb6c4" metalness={0.78} roughness={0.38} />
       </mesh>
       {/* Center Firewall Cast-Aluminum Strut Brace Junction Block */}
-      <mesh position={[0, 0.188, -0.39]} castShadow>
+      <mesh position={[0, 0.188, -0.39]}>
         <boxGeometry args={[0.15, 0.03, 0.075]} />
         <meshStandardMaterial color="#8f98a6" metalness={0.76} roughness={0.42} />
       </mesh>
@@ -288,7 +288,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
       {/* Left & Right E60 Cabin Microfilter Housings + Silver Quarter-Turn Latches */}
       {[-0.43, 0.43].map((x, idx) => (
         <group key={idx} position={[x, 0.155, -0.44]} rotation={[0.08, x < 0 ? 0.12 : -0.12, 0]}>
-          <mesh castShadow>
+          <mesh>
             <boxGeometry args={[0.34, 0.095, 0.16]} />
             <meshStandardMaterial
               color="#15181e"
@@ -308,7 +308,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
       ))}
 
       {/* Front Radiator Core Support Slam Panel with Authentic Yellow Warning & Firing Order Decals */}
-      <mesh position={[0, 0.025, 0.51]} castShadow>
+      <mesh position={[0, 0.025, 0.51]}>
         <boxGeometry args={[0.92, 0.05, 0.098]} />
         <meshStandardMaterial color="#14171d" roughness={0.68} metalness={0.2} />
       </mesh>
@@ -341,7 +341,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
       {/* ==================== BMW S85B50 5.0L V10 ENGINE ASSEMBLY ==================== */}
       <group ref={engineBlockRef} position={[0, 0, -0.03]}>
         {/* 90° Cast-Aluminum V10 Engine Block Core */}
-        <mesh position={[0, -0.1, -0.02]} castShadow>
+        <mesh position={[0, -0.1, -0.02]}>
           <boxGeometry args={[0.5, 0.22, 0.7]} />
           <meshStandardMaterial
             color="#6b7482"
@@ -367,7 +367,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
             position={[side * 0.285, -0.01, -0.02]}
             rotation={[0, 0, side * -0.58]}
           >
-            <mesh castShadow>
+            <mesh>
               <boxGeometry args={[0.19, 0.125, 0.66]} />
               <meshStandardMaterial
                 color="#7d8694"
@@ -377,7 +377,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
                 bumpScale={0.004}
               />
             </mesh>
-            <mesh position={[0, 0.07, 0]} castShadow>
+            <mesh position={[0, 0.07, 0]}>
               <boxGeometry args={[0.175, 0.042, 0.63]} />
               <meshStandardMaterial
                 color="#232831"
@@ -415,7 +415,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
             rotation={[0, 0, side * -0.12]}
           >
             {/* Sculpted Rounded Composite Plenum Body with Real OEM Crinkle Bump Map */}
-            <mesh geometry={geometries.plenum} castShadow receiveShadow>
+            <mesh geometry={geometries.plenum} receiveShadow>
               <meshStandardMaterial
                 color="#191d23"
                 roughness={0.62}
@@ -443,7 +443,6 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
                 <mesh
                   position={[-side * 0.13, -0.022, z]}
                   rotation={[0, 0, side * 0.52]}
-                  castShadow
                 >
                   <cylinderGeometry args={[0.025, 0.027, 0.145, 14]} />
                   <meshStandardMaterial color="#232933" roughness={0.52} metalness={0.35} />
@@ -458,7 +457,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
         ))}
 
         {/* Central V-Valley Dual-Bank Throttle Actuator Bridge + Sculpted Crossover Rib */}
-        <mesh position={[0, 0.088, -0.02]} castShadow>
+        <mesh position={[0, 0.088, -0.02]}>
           <boxGeometry args={[0.108, 0.052, 0.6]} />
           <meshStandardMaterial color="#242a34" metalness={0.62} roughness={0.44} />
         </mesh>
@@ -469,7 +468,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
 
         {/* ICONIC FRONT-CENTER RIBBED S85 OIL FILTER HOUSING CANISTER ("10W-60 / 25 Nm") */}
         <group position={[0.05, 0.035, 0.34]}>
-          <mesh castShadow>
+          <mesh>
             <cylinderGeometry args={[0.044, 0.046, 0.115, 16]} />
             <meshStandardMaterial color="#181b21" roughness={0.52} metalness={0.22} />
           </mesh>
@@ -482,7 +481,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
         {/* Dual Front VANOS High-Pressure Camshaft Units + Braided Stainless Oil Lines */}
         {[-0.21, 0.21].map((x, idx) => (
           <group key={idx} position={[x, 0.01, 0.32]}>
-            <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <mesh rotation={[Math.PI / 2, 0, 0]}>
               <cylinderGeometry args={[0.058, 0.064, 0.085, 20]} />
               <meshStandardMaterial
                 color="#808a99"
@@ -516,7 +515,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
         </mesh>
 
         {/* Twin Curved Cold-Air Intake Snorkels + Double Worm Clamps + MAF Sensor Blocks + Twin Airboxes */}
-        <mesh geometry={geometries.leftSnorkel} castShadow>
+        <mesh geometry={geometries.leftSnorkel}>
           <meshStandardMaterial
             color="#181b21"
             roughness={0.58}
@@ -525,7 +524,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
             bumpScale={0.004}
           />
         </mesh>
-        <mesh geometry={geometries.rightSnorkel} castShadow>
+        <mesh geometry={geometries.rightSnorkel}>
           <meshStandardMaterial
             color="#181b21"
             roughness={0.58}
@@ -550,7 +549,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
         ))}
         {/* Twin Trapezoidal M5 Front Airboxes */}
         {[-0.33, 0.33].map((x, idx) => (
-          <mesh key={idx} position={[x, -0.015, 0.44]} rotation={[0, x < 0 ? -0.2 : 0.2, 0]} castShadow>
+          <mesh key={idx} position={[x, -0.015, 0.44]} rotation={[0, x < 0 ? -0.2 : 0.2, 0]}>
             <boxGeometry args={[0.21, 0.115, 0.16]} />
             <meshStandardMaterial
               color="#171a20"
@@ -564,7 +563,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
 
         {/* Oil Filler Cap (Rear-Right Passenger Valve Cover — Authentic S85B50 Position!) */}
         <group position={[-0.35, 0.095, -0.22]}>
-          <mesh castShadow>
+          <mesh>
             <cylinderGeometry args={[0.031, 0.033, 0.025, 16]} />
             <meshStandardMaterial color="#13161b" roughness={0.46} metalness={0.22} />
           </mesh>
@@ -578,7 +577,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
       {/* ==================== AUTHENTIC E60 M5 ENGINE BAY PERIPHERALS ==================== */}
       {/* Driver/Left Side (+X): Coolant Expansion Tank & Hose (Authentic E60 Position!) */}
       <group position={[0.47, 0.02, -0.2]}>
-        <mesh castShadow>
+        <mesh>
           <cylinderGeometry args={[0.076, 0.07, 0.165, 20]} />
           <meshStandardMaterial color="#181b21" roughness={0.6} metalness={0.15} />
         </mesh>
@@ -592,12 +591,12 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
       </mesh>
 
       {/* Passenger/Right Side (-X): Red (+) Jump-Start Terminal + CHF 11S Power Steering + Blue Washer Cap */}
-      <mesh position={[-0.49, 0.115, -0.22]} castShadow>
+      <mesh position={[-0.49, 0.115, -0.22]}>
         <boxGeometry args={[0.052, 0.032, 0.072]} />
         <meshStandardMaterial color="#cf1d2a" roughness={0.42} metalness={0.12} />
       </mesh>
       <group position={[-0.46, 0.01, 0.21]}>
-        <mesh castShadow>
+        <mesh>
           <cylinderGeometry args={[0.054, 0.054, 0.145, 18]} />
           <meshStandardMaterial color="#1b1f26" roughness={0.58} />
         </mesh>
@@ -618,23 +617,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
         </mesh>
       </group>
 
-      {/* Balanced Soft Studio Engine Bay Lighting */}
-      {hoodOpen && (
-        <>
-          <pointLight
-            position={[0, 0.56, 0.14]}
-            intensity={engineRunning ? 1.55 : 1.3}
-            distance={2.8}
-            color="#eef4ff"
-          />
-          <pointLight
-            position={[0.32, 0.44, -0.22]}
-            intensity={0.62}
-            distance={2.2}
-            color="#ffe8cc"
-          />
-        </>
-      )}
+      {/* Engine bay illumination is handled by the persistent global VehicleLightRig (zero dynamic light count changes!) */}
     </group>
   );
 }

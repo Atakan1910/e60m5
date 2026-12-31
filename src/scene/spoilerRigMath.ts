@@ -1069,7 +1069,7 @@ export function getSharedCarbonFiberTextures(): {
   map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(6, 2);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = 4;
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;

@@ -66,12 +66,22 @@ const preloadedUrls = new Set<string>();
  * Deduplicated GLB preloader invoked on hover/focus or idle neighbor lookahead.
  * Limits background preloads so we never saturate browser bandwidth or VRAM.
  */
-export function requestGlbPreload(url: string, preloadFn: (u: string) => void): void {
+export function requestGlbPreload(
+  url: string,
+  preloadFn: (u: string) => void,
+  clearFn?: (u: string) => void,
+): void {
   if (!url || url.startsWith('blob:') || preloadedUrls.has(url)) return;
-  // Cap preloaded history so hovered + idle-prefetched cars across brands stay warm without unbounded VRAM
-  if (preloadedUrls.size > 24) {
-    const first = preloadedUrls.values().next().value;
-    if (first) preloadedUrls.delete(first);
+  // Strictly cap preloaded GLBs to at most 2 entries so huge 15-130MB models never bloat VRAM!
+  while (preloadedUrls.size >= 2) {
+    const first = preloadedUrls.values().next().value as string | undefined;
+    if (!first) break;
+    preloadedUrls.delete(first);
+    try {
+      clearFn?.(first);
+    } catch {
+      // Ignore cleanup errors
+    }
   }
   preloadedUrls.add(url);
   try {

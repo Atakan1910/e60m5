@@ -164,12 +164,12 @@ export function createCockpitClusterController(
 ): CockpitClusterController | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  // 768x288 physical backing scaled to 1024x384 logical space cuts GPU texture upload bytes by 44% while staying razor sharp on 24cm 3D dials
-  canvas.width = 768;
-  canvas.height = 288;
+  // 512x192 physical backing scaled to 1024x384 logical space keeps <=512px VRAM cap & ultra-fast GPU uploads!
+  canvas.width = 512;
+  canvas.height = 192;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  ctx.scale(0.75, 0.75);
+  ctx.scale(0.5, 0.5);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

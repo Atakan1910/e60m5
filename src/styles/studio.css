@@ -2199,11 +2199,11 @@
   font-weight: 700;
   color: #ffffff;
   box-shadow: 0 10px 26px rgba(227, 27, 43, 0.45);
-  transition: transform 0.12s ease, filter 0.16s ease;
+  transition: transform 0.12s ease, opacity 0.16s ease;
 }
 
 .crash-restart-btn:hover {
-  filter: brightness(1.08);
+  opacity: 0.94;
   transform: translateY(-1px);
 }
 

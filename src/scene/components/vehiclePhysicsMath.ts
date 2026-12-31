@@ -1290,7 +1290,9 @@ export function stepVehiclePhysicsSubstep(
 /**
  * Fixed 120 Hz substepping driver called once per render frame (`useFrame`).
  * Zero GC allocations, exact `prevState -> currState` render interpolation.
+ * Spiral-of-Death guard: clamps frame dt <= 0.05s and substeps <= MAX_PHYSICS_SUBSTEPS (4).
  */
+export const MAX_PHYSICS_SUBSTEPS = 4;
 const _fixedStepOut = { substepsRun: 0 };
 
 export function stepVehiclePhysicsFixed(
@@ -1308,7 +1310,7 @@ export function stepVehiclePhysicsFixed(
   let peakWallShake = 0;
   let pendingShift: -1 | 0 | 1 = input.manualShiftCommand;
 
-  while (s.substepAccumulator >= FIXED_PHYSICS_DT && substepsRun < 8) {
+  while (s.substepAccumulator >= FIXED_PHYSICS_DT && substepsRun < MAX_PHYSICS_SUBSTEPS) {
     s.prevX = s.x;
     s.prevY = s.y;
     s.prevZ = s.z;

@@ -130,7 +130,7 @@ function buildTrailRoadTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -147,7 +147,7 @@ function buildCenterDashTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -190,7 +190,7 @@ function buildTrailRoadRoughnessTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -227,7 +227,7 @@ function buildTrailRoadBumpTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -469,9 +469,10 @@ function buildGateBannerTexture(
   bgHex: string,
   checkeredBorder = false,
 ): THREE.CanvasTexture | null {
-  const pair = makeCanvas(1024, 256);
+  const pair = makeCanvas(512, 128);
   if (!pair) return null;
   const [canvas, ctx] = pair;
+  ctx.scale(0.5, 0.5);
   ctx.fillStyle = '#1b2028';
   ctx.fillRect(0, 0, 1024, 256);
   ctx.fillStyle = bgHex;

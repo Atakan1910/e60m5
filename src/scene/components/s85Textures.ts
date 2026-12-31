@@ -44,9 +44,10 @@ function buildCrinkleBumpTexture(): THREE.CanvasTexture | null {
 }
 
 function buildPlenumCrownTexture(variant: 'mpower' | 'v10'): THREE.CanvasTexture | null {
-  const pair = makeCanvas(512, 1024);
+  const pair = makeCanvas(256, 512);
   if (!pair) return null;
   const [canvas, ctx] = pair;
+  ctx.scale(0.5, 0.5);
 
   // Deep OEM graphite-black thermoplastic composite base
   const baseGrad = ctx.createLinearGradient(0, 0, 512, 0);
@@ -131,14 +132,15 @@ function buildPlenumCrownTexture(variant: 'mpower' | 'v10'): THREE.CanvasTexture
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
 function buildSlamPanelDecalTexture(): THREE.CanvasTexture | null {
-  const pair = makeCanvas(1024, 160);
+  const pair = makeCanvas(512, 80);
   if (!pair) return null;
   const [canvas, ctx] = pair;
+  ctx.scale(0.5, 0.5);
 
   ctx.fillStyle = '#14171d';
   ctx.fillRect(0, 0, 1024, 160);
@@ -191,7 +193,7 @@ function buildSlamPanelDecalTexture(): THREE.CanvasTexture | null {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 

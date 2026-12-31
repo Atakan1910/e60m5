@@ -1,12 +1,10 @@
 import { useEffect, useState, type DragEvent } from 'react';
-import { useGLTF } from '@react-three/drei';
 import { StudioScene } from './scene/StudioScene';
 import { StudioOverlay } from './components/StudioOverlay';
 import { WebGLErrorBoundary } from './components/WebGLErrorBoundary';
-import { BMW_FLEET, getCarById } from './config/bmwFleet';
+import { getCarById } from './config/bmwFleet';
 import { useConfiguratorStore } from './store/useConfiguratorStore';
 import { v10Audio } from './audio/v10EngineAudio';
-import { requestGlbPreload } from './scene/carResourceCache';
 import './styles/tokens.css';
 import './styles/studio.css';
 
@@ -33,21 +31,10 @@ export function App() {
     };
   }, []);
 
-  // Sync audio synthesizer profile immediately & gently preload the next neighbor car during idle time
+  // Sync audio synthesizer profile immediately (no eager neighbor GLB preload -> keeps VRAM strictly bounded!)
   useEffect(() => {
     const car = getCarById(activeCarId);
     v10Audio.setEngineProfile(car.engineLayout, car.redlineRpm, car.id);
-
-    // Idle lookahead preload of the next car in the same series so Next/Prev & rapid browsing feel instant
-    const seriesCars = BMW_FLEET.filter((c) => c.seriesGroup === car.seriesGroup);
-    const sIdx = seriesCars.findIndex((c) => c.id === car.id);
-    const nextCar = seriesCars.length > 1 ? seriesCars[(sIdx + 1) % seriesCars.length] : null;
-    if (!nextCar?.modelCandidates[0]?.url) return;
-
-    const timer = window.setTimeout(() => {
-      requestGlbPreload(nextCar.modelCandidates[0].url, (u) => useGLTF.preload(u));
-    }, 900);
-    return () => window.clearTimeout(timer);
   }, [activeCarId]);
 
   const handleDragOver = (e: DragEvent<HTMLElement>) => {

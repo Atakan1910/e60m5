@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { QualityMode } from '../../store/useConfiguratorStore';
 import {
@@ -6,6 +6,8 @@ import {
   BorusanFasciaSign3D,
   buildBmwRoundelFaceTexture,
 } from './BorusanSignage3D';
+
+const _borusanDummy = new THREE.Object3D();
 
 interface BorusanShowroomProps {
   nightMode: boolean;
@@ -76,7 +78,7 @@ function buildAsphaltTexture(nightMode: boolean): THREE.CanvasTexture | null {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(16, 16);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   borusanAsphaltCache.set(key, tex);
   return tex;
 }
@@ -158,9 +160,10 @@ function getBannerTexture(): THREE.CanvasTexture | null {
 }
 
 function buildBannerTexture(roundelCanvas: HTMLCanvasElement | null): THREE.CanvasTexture | null {
-  const pair = makeCanvas(256, 768);
+  const pair = makeCanvas(256, 512);
   if (!pair) return null;
   const [canvas, ctx] = pair;
+  ctx.scale(1, 512 / 768);
 
   // Sleek white-and-anthracite BMW CI vertical forecourt flag
   ctx.fillStyle = '#f2f5f9';
@@ -218,6 +221,255 @@ export const BorusanShowroom = memo(function BorusanShowroom({
   const floorMetalness = wetFloor ? 0.42 : nightMode ? 0.2 : 0.04;
   const floorEnvIntensity = wetFloor ? 1.65 : nightMode ? 1.15 : 0.65;
 
+  // InstancedMesh refs collapsing ~85 static architectural/landscaping meshes into 6 GPU draw calls!
+  const matteBoxesRef = useRef<THREE.InstancedMesh>(null);
+  const metalBoxesRef = useRef<THREE.InstancedMesh>(null);
+  const cylsRef = useRef<THREE.InstancedMesh>(null);
+  const glowBoxesRef = useRef<THREE.InstancedMesh>(null);
+  const cypressRef = useRef<THREE.InstancedMesh>(null);
+  const ornamentRef = useRef<THREE.InstancedMesh>(null);
+
+  const instAssets = useMemo(() => {
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 12);
+    const unitCone = new THREE.ConeGeometry(1, 1, 8);
+    const unitDodec = new THREE.DodecahedronGeometry(1, 1);
+
+    const matteMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.05 });
+    const metalMat = new THREE.MeshStandardMaterial({ roughness: 0.34, metalness: 0.72 });
+    const cylMat = new THREE.MeshStandardMaterial({ roughness: 0.38, metalness: 0.65 });
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: '#fff6e8',
+      emissive: '#ffe2ba',
+      emissiveIntensity: 1.8,
+      toneMapped: false,
+    });
+    const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.93, metalness: 0.02 });
+
+    return {
+      unitBox,
+      unitCyl,
+      unitCone,
+      unitDodec,
+      matteMat,
+      metalMat,
+      cylMat,
+      glowMat,
+      foliageMat,
+      matteArgs: [unitBox, matteMat, 28] as [THREE.BufferGeometry, THREE.Material, number],
+      metalArgs: [unitBox, metalMat, 24] as [THREE.BufferGeometry, THREE.Material, number],
+      cylArgs: [unitCyl, cylMat, 20] as [THREE.BufferGeometry, THREE.Material, number],
+      glowArgs: [unitBox, glowMat, 19] as [THREE.BufferGeometry, THREE.Material, number],
+      cypressArgs: [unitCone, foliageMat, 10] as [THREE.BufferGeometry, THREE.Material, number],
+      ornamentArgs: [unitDodec, foliageMat, 4] as [THREE.BufferGeometry, THREE.Material, number],
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      instAssets.unitBox.dispose();
+      instAssets.unitCyl.dispose();
+      instAssets.unitCone.dispose();
+      instAssets.unitDodec.dispose();
+      instAssets.matteMat.dispose();
+      instAssets.metalMat.dispose();
+      instAssets.cylMat.dispose();
+      instAssets.glowMat.dispose();
+      instAssets.foliageMat.dispose();
+    };
+  }, [instAssets]);
+
+  useEffect(() => {
+    const col = new THREE.Color();
+    instAssets.glowMat.emissiveIntensity = nightMode ? 2.2 : 0.45;
+
+    // 1. Matte architectural boxes (28 instances)
+    if (matteBoxesRef.current) {
+      let i = 0;
+      const pushMatte = (x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: string) => {
+        _borusanDummy.position.set(x, y, z);
+        _borusanDummy.rotation.set(0, 0, 0);
+        _borusanDummy.scale.set(sx, sy, sz);
+        _borusanDummy.updateMatrix();
+        matteBoxesRef.current!.setMatrixAt(i, _borusanDummy.matrix);
+        matteBoxesRef.current!.setColorAt(i, col.set(hex));
+        i++;
+      };
+      [-7.2, -4.4, -1.65, 1.65, 4.4, 7.2].forEach((x) =>
+        pushMatte(x, 0.004, -0.15, 0.11, 0.006, 5.4, parkingLineColor),
+      );
+      pushMatte(0, 0.004, 2.55, 14.5, 0.006, 0.11, parkingLineColor);
+      [-5.8, -3.02, 0, 3.02, 5.8].forEach((x) =>
+        pushMatte(x, 0.055, -2.72, 1.65, 0.11, 0.18, concreteCurbColor),
+      );
+      pushMatte(0, 0.08, -7.8, 36, 0.16, 6.2, nightMode ? '#2b323e' : '#cfd6e0');
+      pushMatte(0, 0.085, -4.68, 36, 0.17, 0.18, concreteCurbColor);
+      pushMatte(0, 2.96, -13.4, 28, 5.6, 4.6, nightMode ? '#141a24' : '#c6cdd6');
+      pushMatte(0, 2.76, -11.12, 18.6, 0.22, 1.2, nightMode ? '#1c2330' : '#cfd7e2');
+      const planterCol = nightMode ? '#222936' : '#586270';
+      const hedgeCol = nightMode ? '#192b1f' : '#2d4b37';
+      [
+        [-10.5, -5.9],
+        [-4.5, -6.1],
+        [5.2, -6.1],
+        [12.2, -5.9],
+      ].forEach(([px, pz]) => {
+        pushMatte(px, 0.44, pz, 1.45, 0.56, 0.85, planterCol);
+        pushMatte(px, 0.88, pz, 1.32, 0.42, 0.72, hedgeCol);
+      });
+      pushMatte(-15.2, 0.42, -2.5, 0.42, 0.84, 24, nightMode ? '#222936' : '#96a0ac');
+      pushMatte(-15.2, 0.96, -2.5, 0.48, 0.12, 24, nightMode ? '#394352' : '#b8c1cc');
+      pushMatte(-14.65, 0.52, -2.5, 0.68, 1.04, 23.2, nightMode ? '#142419' : '#2a4834');
+      pushMatte(-24, 3.6, -24, 16, 7.2, 6, nightMode ? '#0f1624' : '#aeb8c4');
+      matteBoxesRef.current.instanceMatrix.needsUpdate = true;
+      if (matteBoxesRef.current.instanceColor) matteBoxesRef.current.instanceColor.needsUpdate = true;
+    }
+
+    // 2. Metallic architectural boxes (24 instances)
+    if (metalBoxesRef.current) {
+      let i = 0;
+      const pushMetal = (x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: string) => {
+        _borusanDummy.position.set(x, y, z);
+        _borusanDummy.rotation.set(0, 0, 0);
+        _borusanDummy.scale.set(sx, sy, sz);
+        _borusanDummy.updateMatrix();
+        metalBoxesRef.current!.setMatrixAt(i, _borusanDummy.matrix);
+        metalBoxesRef.current!.setColorAt(i, col.set(hex));
+        i++;
+      };
+      [-9.6, -7.2, -4.8, -2.4, 0, 2.4, 4.8, 7.2, 9.6].forEach((mx) =>
+        pushMetal(mx, 2.76, -10.74, 0.13, 5.2, 0.18, mullionColor),
+      );
+      [0.26, 2.78, 5.31].forEach((my) =>
+        pushMetal(0, my, -10.74, 19.4, 0.14, 0.2, mullionColor),
+      );
+      const wingCol = nightMode ? '#9aa6b6' : '#e6ebf2';
+      [-11.8, 11.8].forEach((wx) => {
+        pushMetal(wx, 2.86, -10.85, 4.4, 5.4, 0.5, wingCol);
+        [-1.35, 0, 1.35].forEach((sy) =>
+          pushMetal(wx, 2.86 + sy, -10.595, 4.38, 0.025, 0.01, '#161c26'),
+        );
+      });
+      pushMetal(0, 2.71, -9.55, 6.2, 0.2, 2.5, '#1c2432');
+      [-10.4, 5.2, 10.6].forEach((lx) =>
+        pushMetal(lx, 5.42, -4.73, 0.24, 0.08, 0.92, '#1a202c'),
+      );
+      metalBoxesRef.current.instanceMatrix.needsUpdate = true;
+      if (metalBoxesRef.current.instanceColor) metalBoxesRef.current.instanceColor.needsUpdate = true;
+    }
+
+    // 3. Cylinders (20 instances)
+    if (cylsRef.current) {
+      let i = 0;
+      const pushCyl = (x: number, y: number, z: number, r: number, h: number, hex: string) => {
+        _borusanDummy.position.set(x, y, z);
+        _borusanDummy.rotation.set(0, 0, 0);
+        _borusanDummy.scale.set(r, h, r);
+        _borusanDummy.updateMatrix();
+        cylsRef.current!.setMatrixAt(i, _borusanDummy.matrix);
+        cylsRef.current!.setColorAt(i, col.set(hex));
+        i++;
+      };
+      const colHex = nightMode ? '#273040' : '#d6dde6';
+      [-6.2, -2.1, 2.1, 6.2].forEach((cx) => pushCyl(cx, 2.76, -11.2, 0.16, 5.0, colHex));
+      [-10.4, 5.2, 10.6].forEach((lx) => pushCyl(lx, 2.81, -5.15, 0.068, 5.3, '#1f2633'));
+      [-8.4, -3.5, 2.8, 8.0].forEach((bx) => {
+        pushCyl(bx, 0.58, -4.95, 0.07, 0.84, '#1e2532');
+        pushCyl(bx, 1.0, -4.95, 0.072, 0.06, '#181e28');
+      });
+      [7.6, 9.2, 10.8].forEach((fx) => pushCyl(fx, 3.36, -5.4, 0.044, 6.4, '#c4cdd9'));
+      [
+        [-10.5, -5.9],
+        [12.2, -5.9],
+      ].forEach(([px, pz]) => pushCyl(px, 1.51, pz, 0.05, 0.9, '#3b2f26'));
+      cylsRef.current.instanceMatrix.needsUpdate = true;
+      if (cylsRef.current.instanceColor) cylsRef.current.instanceColor.needsUpdate = true;
+    }
+
+    // 4. Emissive architectural lights (19 instances)
+    if (glowBoxesRef.current) {
+      let i = 0;
+      const pushGlow = (x: number, y: number, z: number, sx: number, sy: number, sz: number, hex: string) => {
+        _borusanDummy.position.set(x, y, z);
+        _borusanDummy.rotation.set(0, 0, 0);
+        _borusanDummy.scale.set(sx, sy, sz);
+        _borusanDummy.updateMatrix();
+        glowBoxesRef.current!.setMatrixAt(i, _borusanDummy.matrix);
+        glowBoxesRef.current!.setColorAt(i, col.set(hex));
+        i++;
+      };
+      [-6, -2, 2, 6].forEach((lx) => {
+        pushGlow(lx, 2.44, -11.15, 2.6, 0.055, 0.16, '#fff6e8');
+        pushGlow(lx, 4.98, -11.15, 2.6, 0.055, 0.16, '#f4f8ff');
+      });
+      pushGlow(0, 2.71, -8.29, 6.15, 0.045, 0.03, '#eef6ff');
+      [-2.0, 0, 2.0].forEach((dx) => pushGlow(dx, 2.605, -9.35, 0.22, 0.015, 0.22, '#fff4e0'));
+      [-10.4, 5.2, 10.6].forEach((lx) => pushGlow(lx, 5.37, -4.59, 0.18, 0.02, 0.54, '#fff6e8'));
+      [-8.4, -3.5, 2.8, 8.0].forEach((bx) => pushGlow(bx, 0.92, -4.95, 0.142, 0.08, 0.142, '#fff4e2'));
+      glowBoxesRef.current.instanceMatrix.needsUpdate = true;
+      if (glowBoxesRef.current.instanceColor) glowBoxesRef.current.instanceColor.needsUpdate = true;
+    }
+
+    // 5. Distant cypress treeline cones (10 instances)
+    if (cypressRef.current) {
+      let i = 0;
+      const c1 = nightMode ? '#0e1d15' : '#244130';
+      const c2 = nightMode ? '#112419' : '#2b4c38';
+      [
+        [-16.4, -12.5, 1.35],
+        [-16.8, -8.8, 1.15],
+        [-16.6, -5.2, 1.25],
+        [-16.5, -1.6, 1.1],
+        [-16.7, 2.2, 1.3],
+      ].forEach(([tx, tz, sc]) => {
+        _borusanDummy.position.set(tx, 1.85 * sc, tz);
+        _borusanDummy.rotation.set(0, 0, 0);
+        _borusanDummy.scale.set(0.72 * sc, 3.4 * sc, 0.72 * sc);
+        _borusanDummy.updateMatrix();
+        cypressRef.current!.setMatrixAt(i, _borusanDummy.matrix);
+        cypressRef.current!.setColorAt(i, col.set(c1));
+        i++;
+
+        _borusanDummy.position.set(tx + 0.22 * sc, 1.4 * sc, tz + 0.45 * sc);
+        _borusanDummy.scale.set(0.58 * sc, 2.6 * sc, 0.58 * sc);
+        _borusanDummy.updateMatrix();
+        cypressRef.current!.setMatrixAt(i, _borusanDummy.matrix);
+        cypressRef.current!.setColorAt(i, col.set(c2));
+        i++;
+      });
+      cypressRef.current.instanceMatrix.needsUpdate = true;
+      if (cypressRef.current.instanceColor) cypressRef.current.instanceColor.needsUpdate = true;
+    }
+
+    // 6. Ornamental tree crowns (4 instances)
+    if (ornamentRef.current) {
+      let i = 0;
+      const o1 = nightMode ? '#16281c' : '#294834';
+      const o2 = nightMode ? '#1c3323' : '#31543d';
+      [
+        [-10.5, -5.9],
+        [12.2, -5.9],
+      ].forEach(([px, pz]) => {
+        _borusanDummy.position.set(px, 2.11, pz);
+        _borusanDummy.rotation.set(0, 0, 0);
+        _borusanDummy.scale.setScalar(0.48);
+        _borusanDummy.updateMatrix();
+        ornamentRef.current!.setMatrixAt(i, _borusanDummy.matrix);
+        ornamentRef.current!.setColorAt(i, col.set(o1));
+        i++;
+
+        _borusanDummy.position.set(px + 0.24, 2.38, pz + 0.12);
+        _borusanDummy.scale.setScalar(0.32);
+        _borusanDummy.updateMatrix();
+        ornamentRef.current!.setMatrixAt(i, _borusanDummy.matrix);
+        ornamentRef.current!.setColorAt(i, col.set(o2));
+        i++;
+      });
+      ornamentRef.current.instanceMatrix.needsUpdate = true;
+      if (ornamentRef.current.instanceColor) ornamentRef.current.instanceColor.needsUpdate = true;
+    }
+  }, [instAssets, nightMode, mullionColor, concreteCurbColor, parkingLineColor]);
+
   return (
     <group visible={active}>
       {/* ==================== 1. OPEN DEALERSHIP PARKING LOT ASPHALT ==================== */}
@@ -236,50 +488,16 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         />
       </mesh>
 
-      {/* ==================== 3. PAINTED PARKING BAY LINES & CONCRETE WHEEL STOPS ==================== */}
-      {/* Crisp white parking bay dividers (Car sits squarely inside center VIP bay!) */}
-      {[-7.2, -4.4, -1.65, 1.65, 4.4, 7.2].map((x, idx) => (
-        <mesh key={idx} position={[x, 0.004, -0.15]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-          <planeGeometry args={[0.11, 5.4]} />
-          <meshStandardMaterial color={parkingLineColor} roughness={0.72} />
-        </mesh>
-      ))}
-      {/* Front horizontal parking bay boundary line */}
-      <mesh position={[0, 0.004, 2.55]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[14.5, 0.11]} />
-        <meshStandardMaterial color={parkingLineColor} roughness={0.72} />
-      </mesh>
-      {/* Concrete Wheel-Stop Parking Curbs in each bay (no castShadow — only player car casts crisp shadows!) */}
-      {[-5.8, -3.02, 0, 3.02, 5.8].map((x, idx) => (
-        <mesh key={idx} position={[x, 0.055, -2.72]} receiveShadow>
-          <boxGeometry args={[1.65, 0.11, 0.18]} />
-          <meshStandardMaterial color={concreteCurbColor} roughness={0.85} />
-        </mesh>
-      ))}
+      {/* ==================== 2. INSTANCED ARCHITECTURAL SHELL, PARKING BAY, LAMPS & TREES (6 DRAW CALLS!) ==================== */}
+      <instancedMesh ref={matteBoxesRef} args={instAssets.matteArgs} frustumCulled={false} />
+      <instancedMesh ref={metalBoxesRef} args={instAssets.metalArgs} frustumCulled={false} />
+      <instancedMesh ref={cylsRef} args={instAssets.cylArgs} frustumCulled={false} />
+      <instancedMesh ref={glowBoxesRef} args={instAssets.glowArgs} frustumCulled={false} />
+      <instancedMesh ref={cypressRef} args={instAssets.cypressArgs} frustumCulled={false} />
+      <instancedMesh ref={ornamentRef} args={instAssets.ornamentArgs} frustumCulled={false} />
 
-      {/* ==================== 4. RAISED GRANITE SIDEWALK PROMENADE ALONG DEALERSHIP ==================== */}
-      <mesh position={[0, 0.08, -7.8]} receiveShadow>
-        <boxGeometry args={[36, 0.16, 6.2]} />
-        <meshStandardMaterial
-          color={nightMode ? '#2b323e' : '#cfd6e0'}
-          roughness={0.78}
-          metalness={0.06}
-        />
-      </mesh>
-      {/* Concrete Sidewalk Curb Edge */}
-      <mesh position={[0, 0.085, -4.68]} receiveShadow>
-        <boxGeometry args={[36, 0.17, 0.18]} />
-        <meshStandardMaterial color={concreteCurbColor} roughness={0.82} />
-      </mesh>
-
-      {/* ==================== 5. 2-STORY BORUSAN OTOMOTİV FLAGSHIP DEALERSHIP BUILDING ==================== */}
+      {/* ==================== 3. DEALERSHIP INTERIOR GALLERY, GLASS FACADE & SIGNAGE ==================== */}
       <group position={[0, 0.16, -10.8]}>
-        {/* Main Structural Concrete & Composite Building Core */}
-        <mesh position={[0, 2.8, -2.6]} receiveShadow>
-          <boxGeometry args={[28, 5.6, 4.6]} />
-          <meshStandardMaterial color={nightMode ? '#141a24' : '#c6cdd6'} roughness={0.86} />
-        </mesh>
-
         {/* Warm Illuminated Interior Showroom Gallery Behind the Glass Facade */}
         <mesh position={[0, 2.65, -0.5]}>
           <planeGeometry args={[18.8, 5.0]} />
@@ -290,43 +508,8 @@ export const BorusanShowroom = memo(function BorusanShowroom({
             roughness={0.7}
           />
         </mesh>
-        {/* Minimalist Interior Showroom Structural Columns & Display Turntable Rings */}
-        {[-6.2, -2.1, 2.1, 6.2].map((cx, idx) => (
-          <mesh key={idx} position={[cx, 2.6, -0.4]}>
-            <cylinderGeometry args={[0.16, 0.16, 5.0, 16]} />
-            <meshStandardMaterial color={nightMode ? '#273040' : '#d6dde6'} roughness={0.5} />
-          </mesh>
-        ))}
-        {/* Interior Second-Floor Mezzanine Slab Visible Through the Glass */}
-        <mesh position={[0, 2.6, -0.32]}>
-          <boxGeometry args={[18.6, 0.22, 1.2]} />
-          <meshStandardMaterial color={nightMode ? '#1c2330' : '#cfd7e2'} roughness={0.6} />
-        </mesh>
-        {/* Glowing Interior Ceiling Light Strips Visible Inside the Dealership */}
-        {[-6, -2, 2, 6].map((lx, idx) => (
-          <group key={idx}>
-            <mesh position={[lx, 2.28, -0.35]}>
-              <boxGeometry args={[2.6, 0.055, 0.16]} />
-              <meshStandardMaterial
-                color="#fff6e8"
-                emissive="#ffe2ba"
-                emissiveIntensity={nightMode ? 2.1 : 0.65}
-                toneMapped={false}
-              />
-            </mesh>
-            <mesh position={[lx, 4.82, -0.35]}>
-              <boxGeometry args={[2.6, 0.055, 0.16]} />
-              <meshStandardMaterial
-                color="#f4f8ff"
-                emissive="#dcecff"
-                emissiveIntensity={nightMode ? 2.0 : 0.65}
-                toneMapped={false}
-              />
-            </mesh>
-          </group>
-        ))}
 
-        {/* 2-Story Floor-to-Ceiling Structural Glass Curtain Wall (Fast Glossy Standard Shader) */}
+        {/* 2-Story Floor-to-Ceiling Structural Glass Curtain Wall */}
         <mesh position={[0, 2.6, 0]}>
           <planeGeometry args={[19.2, 5.2]} />
           <meshStandardMaterial
@@ -338,74 +521,11 @@ export const BorusanShowroom = memo(function BorusanShowroom({
           />
         </mesh>
 
-        {/* Vertical Aluminum Curtain-Wall Mullions */}
-        {[-9.6, -7.2, -4.8, -2.4, 0, 2.4, 4.8, 7.2, 9.6].map((mx, idx) => (
-          <mesh key={idx} position={[mx, 2.6, 0.06]}>
-            <boxGeometry args={[0.13, 5.2, 0.18]} />
-            <meshStandardMaterial color={mullionColor} metalness={0.74} roughness={0.32} />
-          </mesh>
-        ))}
-        {/* Horizontal Curtain-Wall Transoms */}
-        {[0.1, 2.62, 5.15].map((my, idx) => (
-          <mesh key={idx} position={[0, my, 0.06]}>
-            <boxGeometry args={[19.4, 0.14, 0.2]} />
-            <meshStandardMaterial color={mullionColor} metalness={0.74} roughness={0.32} />
-          </mesh>
-        ))}
-
-        {/* Left & Right Architectural Silver-White Alucobond Composite Cladding Wings with Horizontal Seams */}
-        {[-11.8, 11.8].map((wx, idx) => (
-          <group key={idx} position={[wx, 2.7, -0.05]}>
-            <mesh receiveShadow>
-              <boxGeometry args={[4.4, 5.4, 0.5]} />
-              <meshStandardMaterial
-                color={nightMode ? '#9aa6b6' : '#e6ebf2'}
-                roughness={0.38}
-                metalness={0.42}
-              />
-            </mesh>
-            {[-1.35, 0, 1.35].map((sy, sIdx) => (
-              <mesh key={sIdx} position={[0, sy, 0.255]}>
-                <boxGeometry args={[4.38, 0.025, 0.01]} />
-                <meshStandardMaterial color="#161c26" roughness={0.85} />
-              </mesh>
-            ))}
-          </group>
-        ))}
-
-        {/* Iconic Cantilevered Glass Dealership Entrance Canopy + Recessed Warm Downlights */}
-        <group position={[0, 2.55, 1.25]}>
-          <mesh receiveShadow>
-            <boxGeometry args={[6.2, 0.2, 2.5]} />
-            <meshStandardMaterial color="#1c2432" metalness={0.72} roughness={0.32} />
-          </mesh>
-          <mesh position={[0, 0, 1.26]}>
-            <boxGeometry args={[6.15, 0.045, 0.03]} />
-            <meshStandardMaterial
-              color="#eef6ff"
-              emissive="#cce4ff"
-              emissiveIntensity={nightMode ? 1.85 : 0.4}
-              toneMapped={false}
-            />
-          </mesh>
-          {[-2.0, 0, 2.0].map((dx, dIdx) => (
-            <mesh key={dIdx} position={[dx, -0.105, 0.2]} rotation={[Math.PI / 2, 0, 0]}>
-              <circleGeometry args={[0.13, 16]} />
-              <meshStandardMaterial
-                color="#fff4e0"
-                emissive="#ffdca8"
-                emissiveIntensity={nightMode ? 2.6 : 0.3}
-                toneMapped={false}
-              />
-            </mesh>
-          ))}
-        </group>
-
         {/* Authentic 3D BMW CI Rooftop Fascia + Protruding White Brand Cube + 3D BORUSAN OTOMOTİV Kutu Harf */}
         <BorusanFasciaSign3D nightMode={nightMode} />
       </group>
 
-      {/* ==================== 6. REALISTIC BMW CI ANODIZED SILVER EXTERIOR PYLON (TOTEM) ==================== */}
+      {/* ==================== 4. REALISTIC BMW CI ANODIZED SILVER EXTERIOR PYLON (TOTEM) ==================== */}
       <BmwDealershipPylon3D
         nightMode={nightMode}
         concreteCurbColor={concreteCurbColor}
@@ -413,168 +533,30 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         rotation={[0, 0.36, 0]}
       />
 
-      {/* ==================== 7. ARCHITECTURAL PARKING LOT LED STREET LAMPS & SIDEWALK BOLLARDS ==================== */}
-      {/* Tall lamps positioned cleanly on outer perimeter so no pole blocks the dealership signage */}
-      {[-10.4, 5.2, 10.6].map((lx, idx) => (
-        <group key={idx} position={[lx, 0.16, -5.15]}>
-          {/* Dark Anthracite Tapered Steel Lamp Post */}
-          <mesh position={[0, 2.65, 0]}>
-            <cylinderGeometry args={[0.052, 0.082, 5.3, 14]} />
-            <meshStandardMaterial color="#1f2633" metalness={0.72} roughness={0.36} />
-          </mesh>
-          {/* Cantilevered Modern LED Luminaire Arm Pointing Over Parking Lot */}
-          <mesh position={[0, 5.26, 0.42]}>
-            <boxGeometry args={[0.24, 0.08, 0.92]} />
-            <meshStandardMaterial color="#1a202c" metalness={0.75} roughness={0.34} />
-          </mesh>
-          {/* Glowing LED Lamp Head */}
-          <mesh position={[0, 5.21, 0.56]} rotation={[Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[0.18, 0.54]} />
-            <meshStandardMaterial
-              color="#fff6e8"
-              emissive="#ffe3bd"
-              emissiveIntensity={nightMode ? 3.2 : 0.2}
-              toneMapped={false}
-            />
-          </mesh>
-        </group>
-      ))}
-
-      {/* Sleek Low Architectural Dealership Sidewalk LED Bollards (No visual clutter in front of glass!) */}
-      {[-8.4, -3.5, 2.8, 8.0].map((bx, idx) => (
-        <group key={idx} position={[bx, 0.16, -4.95]}>
-          <mesh position={[0, 0.42, 0]}>
-            <cylinderGeometry args={[0.068, 0.072, 0.84, 16]} />
-            <meshStandardMaterial color="#1e2532" metalness={0.76} roughness={0.32} />
-          </mesh>
-          <mesh position={[0, 0.76, 0]}>
-            <cylinderGeometry args={[0.071, 0.071, 0.08, 16]} />
-            <meshStandardMaterial
-              color="#fff4e2"
-              emissive="#ffdca8"
-              emissiveIntensity={nightMode ? 2.4 : 0.1}
-              toneMapped={false}
-            />
-          </mesh>
-          <mesh position={[0, 0.84, 0]}>
-            <cylinderGeometry args={[0.072, 0.072, 0.06, 16]} />
-            <meshStandardMaterial color="#181e28" metalness={0.8} roughness={0.3} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* ==================== 8. DEALERSHIP FORECOURT FLAGPOLES & LANDSCAPING ==================== */}
+      {/* ==================== 5. FORECOURT FLAG BANNERS (3 TEXTURED BANNERS) ==================== */}
       {[7.6, 9.2, 10.8].map((fx, idx) => (
-        <group key={idx} position={[fx, 0.16, -5.4]}>
-          <mesh position={[0, 3.2, 0]}>
-            <cylinderGeometry args={[0.032, 0.055, 6.4, 12]} />
-            <meshStandardMaterial color="#c4cdd9" metalness={0.88} roughness={0.22} />
-          </mesh>
-          <mesh position={[0.42, 4.95, 0]} rotation={[0, -0.18, 0]}>
-            <boxGeometry args={[0.78, 2.25, 0.025]} />
-            <meshStandardMaterial
-              map={textures.banner}
-              roughness={0.75}
-              emissive={nightMode ? '#1b263b' : '#000000'}
-              emissiveIntensity={nightMode ? 0.3 : 0}
-            />
-          </mesh>
-        </group>
+        <mesh key={idx} position={[fx + 0.42, 5.11, -5.4]} rotation={[0, -0.18, 0]}>
+          <boxGeometry args={[0.78, 2.25, 0.025]} />
+          <meshStandardMaterial
+            map={textures.banner}
+            roughness={0.75}
+            emissive={nightMode ? '#1b263b' : '#000000'}
+            emissiveIntensity={nightMode ? 0.3 : 0}
+          />
+        </mesh>
       ))}
 
-      {/* Manicured Architectural Hedge Planters & Ornamental Trees Flanking the Entrance */}
-      {[
-        [-10.5, -5.9],
-        [-4.5, -6.1],
-        [5.2, -6.1],
-        [12.2, -5.9],
-      ].map(([px, pz], idx) => (
-        <group key={idx} position={[px, 0.16, pz]}>
-          <mesh position={[0, 0.28, 0]} receiveShadow>
-            <boxGeometry args={[1.45, 0.56, 0.85]} />
-            <meshStandardMaterial color={nightMode ? '#222936' : '#586270'} roughness={0.86} />
-          </mesh>
-          <mesh position={[0, 0.72, 0]}>
-            <boxGeometry args={[1.32, 0.42, 0.72]} />
-            <meshStandardMaterial color={nightMode ? '#192b1f' : '#2d4b37'} roughness={0.92} />
-          </mesh>
-          {(idx === 0 || idx === 3) && (
-            <group position={[0, 0.9, 0]}>
-              <mesh position={[0, 0.45, 0]}>
-                <cylinderGeometry args={[0.04, 0.06, 0.9, 8]} />
-                <meshStandardMaterial color="#3b2f26" roughness={0.94} />
-              </mesh>
-              <mesh position={[0, 1.05, 0]}>
-                <dodecahedronGeometry args={[0.48, 1]} />
-                <meshStandardMaterial color={nightMode ? '#16281c' : '#294834'} roughness={0.92} />
-              </mesh>
-              <mesh position={[0.24, 1.32, 0.12]}>
-                <dodecahedronGeometry args={[0.32, 1]} />
-                <meshStandardMaterial color={nightMode ? '#1c3323' : '#31543d'} roughness={0.92} />
-              </mesh>
-            </group>
-          )}
-        </group>
-      ))}
-
-      {/* ==================== 9. FORECOURT ARCHITECTURAL PERIMETER WALL & DISTANT HORIZON SILHOUETTE ==================== */}
-      {/* Low Precast Concrete & Manicured Boxwood Hedge Framing the Left & Far Dealership Boundary */}
-      <group position={[-15.2, 0, -2.5]}>
-        <mesh position={[0, 0.42, 0]} receiveShadow>
-          <boxGeometry args={[0.42, 0.84, 24]} />
-          <meshStandardMaterial color={nightMode ? '#222936' : '#96a0ac'} roughness={0.88} />
-        </mesh>
-        <mesh position={[0, 0.96, 0]}>
-          <boxGeometry args={[0.48, 0.12, 24]} />
-          <meshStandardMaterial color={nightMode ? '#394352' : '#b8c1cc'} roughness={0.86} />
-        </mesh>
-        <mesh position={[0.55, 0.52, 0]}>
-          <boxGeometry args={[0.68, 1.04, 23.2]} />
-          <meshStandardMaterial color={nightMode ? '#142419' : '#2a4834'} roughness={0.94} />
-        </mesh>
-      </group>
-
-      {/* Distant Architectural Glass Office & Cypress Treeline Horizon (Realistic Depth Day & Night) */}
-      <group position={[-24, 0, -24]}>
-        {/* Neighboring Modern Glass Plaza Wing with Recessed Ribbon Windows */}
-        <mesh position={[0, 3.6, 0]}>
-          <boxGeometry args={[16, 7.2, 6]} />
-          <meshStandardMaterial color={nightMode ? '#0f1624' : '#aeb8c4'} roughness={0.88} />
-        </mesh>
-        {[1.8, 3.8, 5.6].map((wy, wIdx) => (
-          <mesh key={wIdx} position={[0, wy, 3.04]}>
-            <planeGeometry args={[14.8, 1.05]} />
-            <meshStandardMaterial
-              color={nightMode ? '#14233a' : '#6b849e'}
-              metalness={0.32}
-              roughness={0.28}
-              emissive={nightMode ? '#1a2e4d' : '#000000'}
-              emissiveIntensity={nightMode ? 0.35 : 0}
-            />
-          </mesh>
-        ))}
-      </group>
-      {/* Distant Architectural Cypress / Pine Treeline Behind Left Perimeter Wall */}
-      {[
-        [-16.4, -12.5, 1.35],
-        [-16.8, -8.8, 1.15],
-        [-16.6, -5.2, 1.25],
-        [-16.5, -1.6, 1.1],
-        [-16.7, 2.2, 1.3],
-      ].map(([tx, tz, sc], tIdx) => (
-        <group key={tIdx} position={[tx, 0, tz]} scale={sc}>
-          <mesh position={[0, 1.85, 0]}>
-            <coneGeometry args={[0.72, 3.4, 8]} />
-            <meshStandardMaterial color={nightMode ? '#0e1d15' : '#244130'} roughness={0.94} />
-          </mesh>
-          <mesh position={[0.22, 1.4, 0.45]}>
-            <coneGeometry args={[0.58, 2.6, 8]} />
-            <meshStandardMaterial color={nightMode ? '#112419' : '#2b4c38'} roughness={0.94} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* Architectural night point lights live in persistent VenueLightRig (StudioVenues.tsx) so venue switches never recompile WebGL shaders */}
+      {/* Distant Neighboring Glass Plaza Ribbon Windows */}
+      <mesh position={[-24, 3.7, -20.96]}>
+        <planeGeometry args={[14.8, 4.6]} />
+        <meshStandardMaterial
+          color={nightMode ? '#14233a' : '#6b849e'}
+          metalness={0.32}
+          roughness={0.28}
+          emissive={nightMode ? '#1a2e4d' : '#000000'}
+          emissiveIntensity={nightMode ? 0.35 : 0}
+        />
+      </mesh>
     </group>
   );
 });

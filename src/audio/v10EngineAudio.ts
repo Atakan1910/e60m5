@@ -56,14 +56,26 @@ export const E60_START_SAMPLE_URL = './audio/e60/s85_start.wav';
 export function computeSampleBandMix(
   rpm: number,
   bands: readonly RpmSampleBand[] = E60_SAMPLE_BANDS,
+  scratchOut?: SampleBandMixEntry[],
 ): SampleBandMixEntry[] {
   const safeRpm = Math.max(450, rpm);
   const lastIdx = bands.length - 1;
-  const out: SampleBandMixEntry[] = bands.map((b) => ({
-    id: b.id,
-    gain: 0,
-    playbackRate: Math.max(b.minRate, Math.min(b.maxRate, safeRpm / b.nativeRpm)),
-  }));
+  let out: SampleBandMixEntry[];
+  if (scratchOut && scratchOut.length === bands.length) {
+    out = scratchOut;
+    for (let i = 0; i < bands.length; i++) {
+      const b = bands[i];
+      out[i].id = b.id;
+      out[i].gain = 0;
+      out[i].playbackRate = Math.max(b.minRate, Math.min(b.maxRate, safeRpm / b.nativeRpm));
+    }
+  } else {
+    out = bands.map((b) => ({
+      id: b.id,
+      gain: 0,
+      playbackRate: Math.max(b.minRate, Math.min(b.maxRate, safeRpm / b.nativeRpm)),
+    }));
+  }
 
   if (safeRpm <= bands[0].nativeRpm) {
     out[0].gain = 1;
@@ -847,6 +859,11 @@ export class V10EngineAudio {
     source: AudioBufferSourceNode;
     gain: GainNode;
   }> | null = null;
+  private readonly e60MixScratch: SampleBandMixEntry[] = E60_SAMPLE_BANDS.map((b) => ({
+    id: b.id,
+    gain: 0,
+    playbackRate: 1,
+  }));
   private e60IdleSource: AudioBufferSourceNode | null = null;
   private e60MainBusGain: GainNode | null = null;
   private e60IdleBusGain: GainNode | null = null;
@@ -1988,8 +2005,8 @@ export class V10EngineAudio {
     ) {
       const now = this.ctx.currentTime;
 
-      // 1. Update octave-symmetric equal-power 12-band S85B50 bank (zero distortion, zero stutter!)
-      const mix = computeSampleBandMix(rpm, E60_SAMPLE_BANDS);
+      // 1. Update octave-symmetric equal-power 12-band S85B50 bank (zero GC allocations per frame!)
+      const mix = computeSampleBandMix(rpm, E60_SAMPLE_BANDS, this.e60MixScratch);
       for (let i = 0; i < this.e60BankNodes.length; i++) {
         const entry = this.e60BankNodes[i];
         const m = mix[i];

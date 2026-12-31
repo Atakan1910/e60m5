@@ -1,5 +1,8 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+
+const brushedMetalTexCache = new Map<string, THREE.CanvasTexture | null>();
+const _signDummy = new THREE.Object3D();
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
   if (typeof document === 'undefined') return null;
@@ -17,9 +20,10 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
  * gloss black ring remains pure obsidian enamel without "BMW" text.
  */
 export function buildBmwRoundelFaceTexture(includeLetters: boolean): THREE.CanvasTexture | null {
-  const pair = makeCanvas(1024, 1024);
+  const pair = makeCanvas(512, 512);
   if (!pair) return null;
   const [canvas, ctx] = pair;
+  ctx.scale(0.5, 0.5);
 
   const cx = 512;
   const cy = 512;
@@ -130,30 +134,33 @@ export function buildBmwRoundelFaceTexture(includeLetters: boolean): THREE.Canva
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
 /**
  * Generates subtle brushed anodized-aluminum architectural composite panel texture
- * with realistic horizontal Alucobond cassette joints & micro-grain.
+ * with realistic horizontal Alucobond cassette joints & micro-grain (cached at module level!).
  */
 function buildBrushedMetalTexture(baseHex: string, grainContrast: number): THREE.CanvasTexture | null {
-  const pair = makeCanvas(512, 512);
+  const key = `${baseHex}|${grainContrast}`;
+  if (brushedMetalTexCache.has(key)) return brushedMetalTexCache.get(key) ?? null;
+
+  const pair = makeCanvas(256, 256);
   if (!pair) return null;
   const [canvas, ctx] = pair;
 
   ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillRect(0, 0, 256, 256);
 
   // Fine horizontal architectural brushed-aluminum hairlines
-  for (let y = 0; y < 512; y += 2) {
+  for (let y = 0; y < 256; y += 2) {
     const delta = (Math.random() - 0.5) * grainContrast;
     ctx.fillStyle =
       delta > 0
         ? `rgba(255,255,255,${delta.toFixed(3)})`
         : `rgba(0,0,0,${Math.abs(delta).toFixed(3)})`;
-    ctx.fillRect(0, y, 512, 1.5);
+    ctx.fillRect(0, y, 256, 1.5);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -161,7 +168,8 @@ function buildBrushedMetalTexture(baseHex: string, grainContrast: number): THREE
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 2);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
+  brushedMetalTexCache.set(key, tex);
   return tex;
 }
 
@@ -824,15 +832,33 @@ export function BorusanFasciaSign3D({ nightMode }: BorusanFasciaSign3DProps) {
     () => buildBrushedMetalTexture(nightMode ? '#1b222e' : '#2a3342', 0.04),
     [nightMode],
   );
+  const seamsRef = useRef<THREE.InstancedMesh>(null);
+  const seamAssets = useMemo(() => {
+    const geo = new THREE.BoxGeometry(0.025, 1.52, 0.015);
+    const mat = new THREE.MeshStandardMaterial({ color: '#0b0e14', roughness: 0.85 });
+    return { geo, mat, args: [geo, mat, 13] as [THREE.BufferGeometry, THREE.Material, number] };
+  }, []);
 
   useEffect(() => {
     return () => {
-      fasciaMetalTex?.dispose();
+      seamAssets.geo.dispose();
+      seamAssets.mat.dispose();
     };
-  }, [fasciaMetalTex]);
+  }, [seamAssets]);
 
-  // Modular architectural Alucobond vertical panel seam X positions across 28.4m roofline
-  const panelSeams = [-12, -10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10, 12];
+  useEffect(() => {
+    const mesh = seamsRef.current;
+    if (!mesh) return;
+    const panelSeams = [-12, -10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10, 12];
+    for (let i = 0; i < panelSeams.length; i++) {
+      _signDummy.position.set(panelSeams[i], 0, 0.295);
+      _signDummy.rotation.set(0, 0, 0);
+      _signDummy.scale.set(1, 1, 1);
+      _signDummy.updateMatrix();
+      mesh.setMatrixAt(i, _signDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [seamAssets]);
 
   return (
     <group position={[0, 5.92, 0.14]}>
@@ -847,13 +873,8 @@ export function BorusanFasciaSign3D({ nightMode }: BorusanFasciaSign3DProps) {
         />
       </mesh>
 
-      {/* Recessed Vertical Alucobond Composite Panel Joint Grooves */}
-      {panelSeams.map((sx, idx) => (
-        <mesh key={idx} position={[sx, 0, 0.295]}>
-          <boxGeometry args={[0.025, 1.52, 0.015]} />
-          <meshStandardMaterial color="#0b0e14" roughness={0.85} />
-        </mesh>
-      ))}
+      {/* Recessed Vertical Alucobond Composite Panel Joint Grooves (13 seams -> 1 draw call!) */}
+      <instancedMesh ref={seamsRef} args={seamAssets.args} frustumCulled={false} />
 
       {/* Precision Anodized Silver-Aluminum Top Parapet Coping Trim */}
       <mesh position={[0, 0.79, 0.02]}>
@@ -980,20 +1001,67 @@ export function BmwDealershipPylon3D({
     [nightMode],
   );
 
-  useEffect(() => {
-    return () => {
-      silverAluminumTex?.dispose();
-    };
-  }, [silverAluminumTex]);
-
   const pylonWidth = 1.24;
   const pylonDepth = 0.34;
   const sideCheekRadius = pylonDepth * 0.5;
   const shaftHeight = 5.25;
   const shaftBaseY = 0.38;
 
-  // Horizontal cassette reveal joint Y heights along the silver modular shaft
-  const cassetteJointYs = [1.45, 2.55, 3.5, 4.38];
+  const boltsRef = useRef<THREE.InstancedMesh>(null);
+  const jointsRef = useRef<THREE.InstancedMesh>(null);
+  const pylonInstAssets = useMemo(() => {
+    const boltGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.03, 8);
+    const boltMat = new THREE.MeshStandardMaterial({ color: '#cfd7e2', metalness: 0.9, roughness: 0.22 });
+    const jointGeo = new THREE.BoxGeometry(pylonWidth - 0.02, 0.026, 0.014);
+    const jointMat = new THREE.MeshStandardMaterial({ color: '#0d121a', roughness: 0.85 });
+    return {
+      boltGeo,
+      boltMat,
+      jointGeo,
+      jointMat,
+      boltArgs: [boltGeo, boltMat, 4] as [THREE.BufferGeometry, THREE.Material, number],
+      jointArgs: [jointGeo, jointMat, 4] as [THREE.BufferGeometry, THREE.Material, number],
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      pylonInstAssets.boltGeo.dispose();
+      pylonInstAssets.boltMat.dispose();
+      pylonInstAssets.jointGeo.dispose();
+      pylonInstAssets.jointMat.dispose();
+    };
+  }, [pylonInstAssets]);
+
+  useEffect(() => {
+    if (boltsRef.current) {
+      const boltPos: [number, number, number][] = [
+        [-0.76, 0.19, 0.26],
+        [0.76, 0.19, 0.26],
+        [-0.76, 0.19, -0.26],
+        [0.76, 0.19, -0.26],
+      ];
+      for (let i = 0; i < boltPos.length; i++) {
+        _signDummy.position.set(boltPos[i][0], boltPos[i][1], boltPos[i][2]);
+        _signDummy.rotation.set(0, 0, 0);
+        _signDummy.scale.set(1, 1, 1);
+        _signDummy.updateMatrix();
+        boltsRef.current.setMatrixAt(i, _signDummy.matrix);
+      }
+      boltsRef.current.instanceMatrix.needsUpdate = true;
+    }
+    if (jointsRef.current) {
+      const cassetteJointYs = [1.45, 2.55, 3.5, 4.38];
+      for (let i = 0; i < cassetteJointYs.length; i++) {
+        _signDummy.position.set(0, cassetteJointYs[i], pylonDepth * 0.5 + 0.004);
+        _signDummy.rotation.set(0, 0, 0);
+        _signDummy.scale.set(1, 1, 1);
+        _signDummy.updateMatrix();
+        jointsRef.current.setMatrixAt(i, _signDummy.matrix);
+      }
+      jointsRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [pylonInstAssets]);
 
   return (
     <group position={position} rotation={rotation}>
@@ -1007,18 +1075,8 @@ export function BmwDealershipPylon3D({
         <boxGeometry args={[1.38, 0.2, 0.44]} />
         <meshStandardMaterial color="#181f2a" metalness={0.78} roughness={0.34} />
       </mesh>
-      {/* Stainless Anchor Flange Bolts on Plinth Corners */}
-      {[
-        [-0.76, 0.19, 0.26],
-        [0.76, 0.19, 0.26],
-        [-0.76, 0.19, -0.26],
-        [0.76, 0.19, -0.26],
-      ].map(([bx, by, bz], idx) => (
-        <mesh key={idx} position={[bx, by, bz]}>
-          <cylinderGeometry args={[0.022, 0.022, 0.03, 8]} />
-          <meshStandardMaterial color="#cfd7e2" metalness={0.9} roughness={0.22} />
-        </mesh>
-      ))}
+      {/* Stainless Anchor Flange Bolts (4 bolts -> 1 draw call!) */}
+      <instancedMesh ref={boltsRef} args={pylonInstAssets.boltArgs} frustumCulled={false} />
 
       {/* ===== MAIN MONOLITH STRUCTURAL CORE (Brushed Anodized Silver-Aluminum) ===== */}
       <mesh position={[0, shaftBaseY + shaftHeight * 0.5, 0]} receiveShadow>
@@ -1072,13 +1130,8 @@ export function BmwDealershipPylon3D({
         />
       </mesh>
 
-      {/* Dark Recessed Horizontal Modular Cassette Shadow-Reveal Seams */}
-      {cassetteJointYs.map((jy, idx) => (
-        <mesh key={idx} position={[0, jy, pylonDepth * 0.5 + 0.004]}>
-          <boxGeometry args={[pylonWidth - 0.02, 0.026, 0.014]} />
-          <meshStandardMaterial color="#0d121a" roughness={0.85} />
-        </mesh>
-      ))}
+      {/* Dark Recessed Horizontal Modular Cassette Shadow-Reveal Seams (4 joints -> 1 draw call!) */}
+      <instancedMesh ref={jointsRef} args={pylonInstAssets.jointArgs} frustumCulled={false} />
 
       {/* ===== TOP BMW CI ILLUMINATED WHITE BRAND CUBE (y = 4.40 .. 5.60) ===== */}
       {/* Flush edge-to-edge pure white satin acrylic lightbox module (zero black sticker margin!) */}

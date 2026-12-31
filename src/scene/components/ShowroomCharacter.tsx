@@ -4,6 +4,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getSeatPreset } from '../../config/e60Config';
 import { liveDriveMotion, useConfiguratorStore } from '../../store/useConfiguratorStore';
+import { batchRigidGroupByMaterial } from '../meshBatcher';
 
 const DRIVER_URL = './models/redhairgirl.glb';
 const STANDING_HEIGHT_M = 1.52;
@@ -88,8 +89,9 @@ function DriverModelMesh() {
         const trimmed = trimGeometryBelowY(obj.geometry, cutLocalY);
         obj.geometry = trimmed;
         trimmedGeos.push(trimmed);
-        obj.castShadow = true;
-        obj.receiveShadow = true;
+        // Driver sits inside the roofed cabin: disabling shadow casting on this 23MB GLB saves huge shadow-pass GPU cost!
+        obj.castShadow = false;
+        obj.receiveShadow = false;
       }
     });
 
@@ -100,6 +102,11 @@ function DriverModelMesh() {
       -box.max.y * scale,
       -center.z * scale,
     );
+    clone.updateMatrixWorld(true);
+
+    // Collapse multi-mesh character sub-parts by shared material to cut GPU draw calls
+    const batched = batchRigidGroupByMaterial(clone);
+    trimmedGeos.push(...batched.mergedGeometries);
 
     return { root: clone, ownedGeometries: trimmedGeos };
   }, [scene]);
@@ -124,34 +131,66 @@ export const ShowroomCharacter = memo(function ShowroomCharacter() {
   const rootRef = useRef<THREE.Group>(null);
   const sprungRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
+  const lastPoseRef = useRef<[number, number, number, number, number, number, number, number, number]>([
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+  ]);
 
   const driverSeat = getSeatPreset('driver');
   const visible = seatedSeat !== 'driver' && driveCameraMode !== 'cockpit';
 
   useFrame((_, delta) => {
     if (!visible) return;
-    if (rootRef.current) {
+    const lp = lastPoseRef.current;
+    const x = liveDriveMotion.x;
+    const y = liveDriveMotion.y;
+    const z = liveDriveMotion.z;
+    const rx = liveDriveMotion.rootRotX;
+    const ry = liveDriveMotion.heading;
+    const rz = liveDriveMotion.rootRotZ;
+    const sy = liveDriveMotion.sprungY;
+    const pr = liveDriveMotion.pitchRad;
+    const rr = liveDriveMotion.rollRad;
+
+    if (
+      rootRef.current &&
+      (lp[0] !== x || lp[1] !== y || lp[2] !== z || lp[3] !== rx || lp[4] !== ry || lp[5] !== rz)
+    ) {
+      lp[0] = x;
+      lp[1] = y;
+      lp[2] = z;
+      lp[3] = rx;
+      lp[4] = ry;
+      lp[5] = rz;
       rootRef.current.rotation.order = 'YXZ';
-      rootRef.current.position.set(liveDriveMotion.x, liveDriveMotion.y, liveDriveMotion.z);
-      rootRef.current.rotation.set(
-        liveDriveMotion.rootRotX,
-        liveDriveMotion.heading,
-        liveDriveMotion.rootRotZ,
-      );
+      rootRef.current.position.set(x, y, z);
+      rootRef.current.rotation.set(rx, ry, rz);
     }
-    if (sprungRef.current) {
+    if (sprungRef.current && (lp[6] !== sy || lp[7] !== pr || lp[8] !== rr)) {
+      lp[6] = sy;
+      lp[7] = pr;
+      lp[8] = rr;
       sprungRef.current.rotation.order = 'XYZ';
-      sprungRef.current.position.y = liveDriveMotion.sprungY;
-      sprungRef.current.rotation.set(liveDriveMotion.pitchRad, 0, liveDriveMotion.rollRad);
+      sprungRef.current.position.y = sy;
+      sprungRef.current.rotation.set(pr, 0, rr);
     }
     if (bodyRef.current) {
       // Subtle organic driver body lean against lateral cornering G-force
       const targetLeanZ = THREE.MathUtils.clamp(-liveDriveMotion.lateralG * 0.045, -0.075, 0.075);
-      bodyRef.current.rotation.z = THREE.MathUtils.lerp(
-        bodyRef.current.rotation.z,
-        targetLeanZ,
-        1 - Math.exp(-8 * Math.min(delta, 0.05)),
-      );
+      if (Math.abs(bodyRef.current.rotation.z - targetLeanZ) > 1e-4) {
+        bodyRef.current.rotation.z = THREE.MathUtils.lerp(
+          bodyRef.current.rotation.z,
+          targetLeanZ,
+          1 - Math.exp(-8 * Math.min(delta, 0.05)),
+        );
+      }
     }
   }, -2);
 
