@@ -462,8 +462,8 @@ function warmRiggedCarOnGpu(
   }
 }
 
-// Keep 18 most recently visited rigged cars GPU-ready for <5ms revisits while bounding VRAM across the 48-car fleet!
-const riggedCarCache = new LruCarCache<RiggedCarAsset>(18, (_key, evicted) => {
+// Keep at most 2 rigged GLB cars in VRAM (active + 1 previous) so huge 15-130MB models never bloat GPU memory!
+const riggedCarCache = new LruCarCache<RiggedCarAsset>(2, (_key, evicted) => {
   disposeRiggedCarAsset(evicted, true);
 });
 
@@ -1103,7 +1103,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
           roughness: 0.16,
           clearcoat: 1.0,
           clearcoatRoughness: 0.06,
-          envMapIntensity: 1.55,
+          envMapIntensity: 1.65,
           side: forceDoubleSide ? THREE.DoubleSide : origMat.side,
         });
         clonedMaterials.add(physMat);
@@ -1112,7 +1112,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         return physMat;
       }
 
-      // Upgrade cabin window glass to physical dielectric (ior 1.5, crisp HDRI Fresnel reflections)
+      // Upgrade cabin window glass to dark smoked high-reflection automotive glass (no expensive transmission)
       if (
         role === 'glass' &&
         !isHeadlightLensGlass &&
@@ -1121,17 +1121,17 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         !/light_glass/i.test(origMat.name || '')
       ) {
         const glassPhys = new THREE.MeshPhysicalMaterial({
-          color: origMat.map ? origMat.color : new THREE.Color('#0c131d'),
+          color: origMat.map ? origMat.color : new THREE.Color('#0a1018'),
           map: origMat.map,
           transparent: true,
-          opacity: origMat.transparent ? Math.max(0.28, origMat.opacity) : 0.44,
-          roughness: 0.05,
-          metalness: 0.12,
+          opacity: origMat.transparent ? Math.max(0.32, origMat.opacity) : 0.48,
+          roughness: 0.04,
+          metalness: 0.15,
           ior: 1.5,
-          reflectivity: 0.92,
-          clearcoat: 0.9,
-          clearcoatRoughness: 0.04,
-          envMapIntensity: 1.45,
+          reflectivity: 0.96,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.03,
+          envMapIntensity: 2.0,
           depthWrite: false,
           side:
             forceDoubleSide || /Window_Material/i.test(origMat.name || '')
@@ -1271,18 +1271,18 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         }
         if (!mat.map && mat.color.r > 0.7 && mat.color.g > 0.7 && mat.color.b > 0.7) {
           mat.color.set('#b8c0cc');
-          mat.metalness = 0.86;
-          mat.roughness = 0.22;
+          mat.metalness = 0.92;
+          mat.roughness = 0.2;
         }
-        mat.envMapIntensity = 1.25;
+        mat.envMapIntensity = 1.6;
         wheelMats.push(mat);
       } else if (role === 'tire') {
-        // Enforce realistic matte rubber across ALL textured & untextured tires (fixes shiny metallic tires!)
+        // Enforce realistic matte vulcanized rubber across ALL textured & untextured tires (zero plastic sheen!)
         if (!mat.map) {
-          mat.color.set('#14161a');
+          mat.color.set('#1b1d21');
         }
-        mat.metalness = Math.min(mat.metalness, 0.03);
-        mat.roughness = Math.max(mat.roughness, 0.88);
+        mat.metalness = 0.02;
+        mat.roughness = 0.86;
         mat.envMapIntensity = 0.35;
       } else if (role === 'glass') {
         const isHeadlightLens =
@@ -1295,6 +1295,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
           mat.transparent = true;
           mat.opacity = 0.16;
           mat.roughness = 0.04;
+          mat.envMapIntensity = 2.0;
           mat.depthWrite = false;
         } else if (!mat.map && !mat.transparent) {
           if (isHeadlightLens) {
@@ -1302,20 +1303,23 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
             mat.transparent = true;
             mat.opacity = 0.18;
             mat.roughness = 0.04;
-            mat.metalness = 0.12;
+            mat.metalness = 0.15;
+            mat.envMapIntensity = 2.0;
             mat.depthWrite = false;
           } else {
-            mat.color.set('#0e1520');
+            mat.color.set('#0a1018');
             mat.transparent = true;
-            mat.opacity = 0.44;
-            mat.roughness = 0.05;
-            mat.metalness = 0.22;
+            mat.opacity = 0.48;
+            mat.roughness = 0.04;
+            mat.metalness = 0.15;
+            mat.envMapIntensity = 2.0;
             mat.depthWrite = false;
           }
         }
         if (!isHeadlightLens && !/light_glass/i.test(origMat.name || '')) {
           mat.transparent = true;
           mat.depthWrite = false;
+          mat.envMapIntensity = 2.0;
           glassMats.push(mat);
         }
       } else if (role === 'gauge') {
@@ -1323,16 +1327,16 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         gaugeMats.push(mat);
       } else if (isBrakeRotor) {
         if (!mat.map) {
-          mat.color.set('#7c8594');
+          mat.color.set('#868f9e');
         }
-        mat.metalness = Math.max(mat.metalness, 0.84);
-        mat.roughness = Math.min(mat.roughness, 0.32);
-        mat.envMapIntensity = 1.15;
+        mat.metalness = Math.max(mat.metalness, 0.9);
+        mat.roughness = Math.min(mat.roughness, 0.24);
+        mat.envMapIntensity = 1.6;
         rotorMats.push(mat);
       } else if (!mat.map && CHROME_TRIM_MAT_RE.test(origMat.name || '')) {
-        mat.metalness = Math.max(mat.metalness, 0.94);
-        mat.roughness = Math.min(mat.roughness, 0.14);
-        mat.envMapIntensity = 1.38;
+        mat.metalness = Math.max(mat.metalness, 0.95);
+        mat.roughness = Math.min(mat.roughness, 0.18);
+        mat.envMapIntensity = 1.65;
       } else if (!mat.map && DARK_TRIM_MAT_RE.test(origMat.name || '')) {
         // Restore dark satin automotive grilles, rubber trims, & interior plastics on untextured GLBs (W124, W212, RS6 C7/C8)
         const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b;
@@ -4257,7 +4261,13 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       const paint = getCarPaintById(car, st.paintId);
       const resolved = resolvePaintMaterialParams(paint, st.paintFinish, st.customPaintHex);
       // Enforce clearcoat >= 0.01 so Three.js NEVER toggles #define USE_CLEARCOAT & recompiles shaders!
-      const safeClearcoat = Math.max(0.01, resolved.clearcoat);
+      const safeClearcoat = Math.max(0.02, resolved.clearcoat);
+      const paintEnvInt =
+        st.paintFinish === 'matte'
+          ? 1.45
+          : st.paintFinish === 'chrome'
+            ? 1.75
+            : 1.65;
       for (let i = 0; i < rigged.paintMats.length; i++) {
         const mat = rigged.paintMats[i];
         mat.color.set(resolved.hex);
@@ -4265,13 +4275,15 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         mat.roughness = resolved.roughness;
         mat.clearcoat = safeClearcoat;
         mat.clearcoatRoughness = resolved.clearcoatRoughness;
+        mat.envMapIntensity = paintEnvInt;
       }
       // Keep shared ducktail spoiler paint in lockstep with car body paint (zero material recreation!)
       sharedSpoiler.ducktail.color.set(resolved.hex);
       sharedSpoiler.ducktail.metalness = resolved.metalness;
       sharedSpoiler.ducktail.roughness = resolved.roughness;
-      sharedSpoiler.ducktail.clearcoat = Math.max(0.01, resolved.clearcoat);
+      sharedSpoiler.ducktail.clearcoat = safeClearcoat;
       sharedSpoiler.ducktail.clearcoatRoughness = resolved.clearcoatRoughness;
+      sharedSpoiler.ducktail.envMapIntensity = paintEnvInt;
     };
 
     const applyWindowTint = (st: ConfiguratorState) => {
@@ -4291,13 +4303,13 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         const isCombinedWheelTireTex =
           Boolean(mat.map) && /(3DWheel|Wheel[12]A)/i.test(mat.name || '');
         if (isCombinedWheelTireTex) {
-          mat.metalness = mat.metalnessMap ? Math.min(wheel.metalness, 0.78) : 0.16;
+          mat.metalness = mat.metalnessMap ? Math.min(wheel.metalness, 0.88) : 0.16;
           mat.roughness = mat.roughnessMap ? 1.0 : 0.64;
         } else {
-          mat.metalness = wheel.metalness;
-          mat.roughness = wheel.roughness;
+          mat.metalness = THREE.MathUtils.clamp(wheel.metalness, 0.88, 0.95);
+          mat.roughness = THREE.MathUtils.clamp(wheel.roughness, 0.18, 0.28);
         }
-        mat.envMapIntensity = 1.25;
+        mat.envMapIntensity = 1.6;
       }
     };
 
@@ -4321,7 +4333,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       opticMaterials.whiteEyebrow.color.set(browOn ? '#eef6ff' : '#2a303a');
       opticMaterials.whiteEyebrow.emissiveIntensity = browOn ? (st.nightMode ? 3.2 : 1.8) : 0;
 
-      const xenonInt = st.headlightsOn ? (st.nightMode ? 5.0 : 2.5) : 0;
+      const xenonInt = st.headlightsOn ? (st.nightMode ? 3.5 : 2.4) : 0;
       for (let i = 0; i < rigged.xenonMats.length; i++) {
         const mat = rigged.xenonMats[i];
         mat.emissive.set('#e2f0ff');
@@ -4329,7 +4341,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       }
 
       prevBrakingRef.current = st.braking;
-      const tailInt = st.braking ? 7.4 : browOn ? (st.nightMode ? 2.8 : 1.3) : 0.1;
+      const tailInt = st.braking ? 3.5 : browOn ? (st.nightMode ? 2.6 : 2.2) : 0.12;
       for (let i = 0; i < rigged.tailMats.length; i++) {
         const mat = rigged.tailMats[i];
         mat.emissive.set(st.braking ? '#ff0816' : '#ff1224');
@@ -5394,10 +5406,8 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
 
   return (
     <group ref={vehicleRootRef}>
-      {/* Grounded AO Contact Shadow attached to vehicle frame on Highway & Mountain slopes (zero floating!) */}
-      {isRoadDrivingMode(drivingMode) && (
-        <GroundContactShadow carKey={car.id} opacity={0.76} y={0.012} />
-      )}
+      {/* Grounded Baked AO Contact Shadow attached to vehicle frame across all venues & roads (0 FPS cost, zero floating!) */}
+      <GroundContactShadow carKey={car.id} opacity={0.82} y={0.015} />
 
       {/* UNSPRUNG: All 4 Wheels, Tires, Rotors & Calipers Stay Grounded at Y=0 */}
       <primitive object={rigged.unsprungWrapper} />

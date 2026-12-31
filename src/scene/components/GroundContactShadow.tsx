@@ -22,46 +22,47 @@ function getSoftVehicleShadowTexture(): THREE.CanvasTexture | null {
   // 1. Wide soft ambient occlusion penumbra around entire vehicle footprint
   ctx.save();
   ctx.translate(w * 0.5, h * 0.5);
-  ctx.scale(0.86, 0.94);
-  const outer = ctx.createRadialGradient(0, 0, 24, 0, 0, 128);
-  outer.addColorStop(0.0, 'rgba(0, 0, 0, 0.72)');
-  outer.addColorStop(0.46, 'rgba(0, 0, 0, 0.48)');
-  outer.addColorStop(0.76, 'rgba(0, 0, 0, 0.16)');
+  ctx.scale(0.88, 0.95);
+  const outer = ctx.createRadialGradient(0, 0, 20, 0, 0, 128);
+  outer.addColorStop(0.0, 'rgba(0, 0, 0, 0.82)');
+  outer.addColorStop(0.42, 'rgba(0, 0, 0, 0.56)');
+  outer.addColorStop(0.74, 'rgba(0, 0, 0, 0.18)');
   outer.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
   ctx.fillStyle = outer;
   ctx.fillRect(-140, -260, 280, 520);
   ctx.restore();
 
-  // 2. Deeper crisp underbody chassis core shadow
+  // 2. Deeper crisp underbody chassis core shadow (anchors car firmly to asphalt)
   ctx.save();
   ctx.translate(w * 0.5, h * 0.5);
-  ctx.scale(0.68, 0.84);
-  const core = ctx.createRadialGradient(0, 0, 10, 0, 0, 118);
-  core.addColorStop(0.0, 'rgba(0, 0, 0, 0.76)');
-  core.addColorStop(0.58, 'rgba(0, 0, 0, 0.46)');
+  ctx.scale(0.66, 0.84);
+  const core = ctx.createRadialGradient(0, 0, 8, 0, 0, 118);
+  core.addColorStop(0.0, 'rgba(0, 0, 0, 0.92)');
+  core.addColorStop(0.55, 'rgba(0, 0, 0, 0.62)');
+  core.addColorStop(0.85, 'rgba(0, 0, 0, 0.16)');
   core.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
   ctx.fillStyle = core;
   ctx.fillRect(-130, -240, 260, 480);
   ctx.restore();
 
-  // 3. Four subtle tire contact-patch dark pools (front & rear axle contact grounding)
+  // 3. Four deep tire contact-patch AO pools (front & rear wheel contact grounding)
   const wheels: [number, number][] = [
-    [w * 0.27, h * 0.25],
-    [w * 0.73, h * 0.25],
-    [w * 0.27, h * 0.75],
-    [w * 0.73, h * 0.75],
+    [w * 0.25, h * 0.24],
+    [w * 0.75, h * 0.24],
+    [w * 0.25, h * 0.76],
+    [w * 0.75, h * 0.76],
   ];
   for (const [wx, wy] of wheels) {
     ctx.save();
     ctx.translate(wx, wy);
-    ctx.scale(0.72, 1.35);
-    const wg = ctx.createRadialGradient(0, 0, 2, 0, 0, 34);
-    wg.addColorStop(0.0, 'rgba(0, 0, 0, 0.75)');
-    wg.addColorStop(0.55, 'rgba(0, 0, 0, 0.3)');
+    ctx.scale(0.76, 1.38);
+    const wg = ctx.createRadialGradient(0, 0, 2, 0, 0, 36);
+    wg.addColorStop(0.0, 'rgba(0, 0, 0, 0.94)');
+    wg.addColorStop(0.45, 'rgba(0, 0, 0, 0.52)');
     wg.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
     ctx.fillStyle = wg;
     ctx.beginPath();
-    ctx.arc(0, 0, 34, 0, Math.PI * 2);
+    ctx.arc(0, 0, 36, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }

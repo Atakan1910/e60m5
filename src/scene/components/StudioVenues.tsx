@@ -1,5 +1,5 @@
-import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { memo, useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getCarById } from '../../config/bmwFleet';
 import { getCarDrivetrain } from '../../config/carDrivetrains';
@@ -15,7 +15,6 @@ import {
 } from '../../store/useConfiguratorStore';
 import { v10Audio } from '../../audio/v10EngineAudio';
 import { BorusanShowroom } from './BorusanShowroom';
-import { GroundContactShadow } from './GroundContactShadow';
 import { HighwayTraffic3D } from './HighwayTraffic3D';
 import { HomeGarageVenue } from './HomeGarageVenue';
 import { MechanicShopVenue } from './MechanicShopVenue';
@@ -111,7 +110,65 @@ function buildConcreteTexture(): THREE.CanvasTexture | null {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(10, 10);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function buildConcreteRoughnessTexture(): THREE.CanvasTexture | null {
+  const size = 256;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 51341;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const grain = ((seed >>> 24) & 31) - 15;
+      const wear = Math.sin(x * 0.042 + y * 0.03) * 20 + Math.cos(x * 0.024 - y * 0.048) * 14;
+      const v = Math.max(84, Math.min(240, Math.round(156 + wear + grain)));
+      const i = (y * size + x) * 4;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(10, 10);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function buildConcreteBumpTexture(): THREE.CanvasTexture | null {
+  const size = 256;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 67429;
+  for (let i = 0; i < data.length; i += 4) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const g = ((seed >>> 24) & 51) - 26;
+    const v = Math.max(0, Math.min(255, 128 + g));
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+    data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(10, 10);
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -151,6 +208,8 @@ const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
   const textures = useMemo(() => {
     return {
       concrete: cachedTex('parking_concrete', buildConcreteTexture),
+      concreteRough: cachedTex('parking_concrete_rough', buildConcreteRoughnessTexture),
+      concreteBump: cachedTex('parking_concrete_bump', buildConcreteBumpTexture),
       hazard: cachedTex('hazard', buildHazardStripeTexture),
       signA: cachedTex('parking_sign_p06', () => buildParkingSignTexture('P-06')),
       signB: cachedTex('parking_sign_vip', () => buildParkingSignTexture('VIP')),
@@ -290,18 +349,20 @@ const UndergroundParkingVenue = memo(function UndergroundParkingVenue({
 
   return (
     <group name="venue_underground_parking" visible={active}>
-      {/* Single permanently mounted Epoxy-Sealed Concrete Floor + zero-FBO shadow decal */}
+      {/* Single permanently mounted Epoxy-Sealed Concrete Floor (Albedo + Roughness + Bump) */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow={isUltra}>
         <planeGeometry args={[52, 52]} />
         <meshStandardMaterial
           map={textures.concrete}
+          roughnessMap={textures.concreteRough ?? undefined}
+          bumpMap={textures.concreteBump ?? undefined}
+          bumpScale={0.015}
           color={isWet ? '#181e28' : '#262c36'}
-          roughness={isWet ? 0.14 : 0.3}
-          metalness={isWet ? 0.45 : 0.24}
+          roughness={isWet ? 0.16 : 0.38}
+          metalness={isWet ? 0.44 : 0.22}
           envMapIntensity={isWet ? 1.65 : 1.15}
         />
       </mesh>
-      <GroundContactShadow opacity={0.86} />
 
       <mesh position={[0, 0.055, -2.85]}>
         <boxGeometry args={[1.8, 0.11, 0.18]} />
@@ -536,9 +597,10 @@ const GANTRY_SPECS: readonly GantrySpec[] = [
 ];
 
 function buildHighwayGantryTexture(spec: GantrySpec): THREE.CanvasTexture | null {
-  const pair = makeCanvas(1024, 256);
+  const pair = makeCanvas(512, 128);
   if (!pair) return null;
   const [canvas, ctx] = pair;
+  ctx.scale(0.5, 0.5);
 
   // Official Turkish KGM Motorway Green Retroreflective Sign
   ctx.fillStyle = '#006837';
@@ -596,7 +658,7 @@ function buildHighwayGantryTexture(spec: GantrySpec): THREE.CanvasTexture | null
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -1620,7 +1682,7 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
           map={roadTex}
           roughnessMap={roadRoughTex ?? undefined}
           bumpMap={roadBumpTex ?? undefined}
-          bumpScale={0.028}
+          bumpScale={0.015}
           color={isWet ? '#18202c' : '#262b35'}
           roughness={isWet ? 0.16 : 0.78}
           metalness={isWet ? 0.42 : 0.08}
@@ -2229,11 +2291,12 @@ const DynoBayVenue = memo(function DynoBayVenue({ active }: { active: boolean })
   const rollerTex = useMemo(() => cachedTex('dyno_roller', buildKnurledRollerTexture), []);
   const hazardTex = useMemo(() => cachedTex('hazard', buildHazardStripeTexture), []);
 
-  // Reuse ONE persistent 1024x512 canvas + CanvasTexture; redraw ONLY when Dyno is active!
+  // Reuse ONE persistent 512x256 canvas (scaled from 1024x512 logical space -> 4x less VRAM!); redraw ONLY when Dyno is active!
   const screenBundle = useMemo(() => {
-    const pair = makeCanvas(1024, 512);
+    const pair = makeCanvas(512, 256);
     if (!pair) return null;
     const [canvas, ctx] = pair;
+    ctx.scale(0.5, 0.5);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     return { ctx, tex };
@@ -2447,7 +2510,6 @@ const WhitePhotoStudioVenue = memo(function WhitePhotoStudioVenue({ active }: { 
         <planeGeometry args={[90, 90]} />
         <meshStandardMaterial color="#edf1f6" roughness={0.62} metalness={0.02} />
       </mesh>
-      <GroundContactShadow opacity={0.58} />
       {/* Seamless Infinity Cyclorama Backdrop Dome */}
       <mesh>
         <sphereGeometry args={[42, 32, 24]} />
@@ -2564,62 +2626,31 @@ const VenueLightRig = memo(function VenueLightRig({
 
   const groupRef = useRef<THREE.Group>(null);
   const isRoadVenue = venueId === 'highway' || venueId === 'topspeed' || venueId === 'mountain';
+  const lastPosRef = useRef<[number, number, number]>([Number.NaN, Number.NaN, Number.NaN]);
 
   useFrame(() => {
     if (!groupRef.current) return;
-    if (isRoadVenue) {
-      groupRef.current.position.set(liveDriveMotion.x, liveDriveMotion.y, liveDriveMotion.z);
-    } else {
-      groupRef.current.position.set(0, 0, 0);
+    const tx = isRoadVenue ? liveDriveMotion.x : 0;
+    const ty = isRoadVenue ? liveDriveMotion.y : 0;
+    const tz = isRoadVenue ? liveDriveMotion.z : 0;
+    const lp = lastPosRef.current;
+    if (lp[0] !== tx || lp[1] !== ty || lp[2] !== tz) {
+      lp[0] = tx;
+      lp[1] = ty;
+      lp[2] = tz;
+      groupRef.current.position.set(tx, ty, tz);
     }
   }, -3);
 
+  // Single focused venue accent pointLight (cuts 2 extra per-pixel pointLight shader loops across the entire scene!)
+  const combinedInt = l1.int + l2.int * 0.25 + l3.int * 0.15;
+
   return (
     <group ref={groupRef} name="persistent_venue_light_rig">
-      <pointLight position={l1.pos} intensity={l1.int} distance={l1.dist} color={l1.col} />
-      <pointLight position={l2.pos} intensity={l2.int} distance={l2.dist} color={l2.col} />
-      <pointLight position={l3.pos} intensity={l3.int} distance={l3.dist} color={l3.col} />
+      <pointLight position={l1.pos} intensity={combinedInt} distance={l1.dist} color={l1.col} />
     </group>
   );
 });
-
-const TEXTURE_MATERIAL_KEYS = [
-  'map',
-  'emissiveMap',
-  'roughnessMap',
-  'metalnessMap',
-  'bumpMap',
-  'normalMap',
-  'alphaMap',
-  'aoMap',
-] as const;
-
-function collectAndInitSubtreeTextures(
-  gl: THREE.WebGLRenderer,
-  root: THREE.Object3D,
-  uploaded: WeakSet<THREE.Texture>,
-): void {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    const mat = mesh.material;
-    if (!mat) return;
-    const mats = Array.isArray(mat) ? mat : [mat];
-    for (let i = 0; i < mats.length; i++) {
-      const m = mats[i] as unknown as Record<string, unknown>;
-      for (let k = 0; k < TEXTURE_MATERIAL_KEYS.length; k++) {
-        const tex = m[TEXTURE_MATERIAL_KEYS[k]];
-        if (tex instanceof THREE.Texture && !uploaded.has(tex)) {
-          uploaded.add(tex);
-          try {
-            gl.initTexture(tex);
-          } catch {
-            // ignore in headless test environments
-          }
-        }
-      }
-    }
-  });
-}
 
 export const StudioVenues = memo(function StudioVenues({
   venueId,
@@ -2629,140 +2660,6 @@ export const StudioVenues = memo(function StudioVenues({
   qualityMode,
   isPaintBoothMode = false,
 }: StudioVenuesProps) {
-  const { gl, scene, camera } = useThree();
-  const venuesRootRef = useRef<THREE.Group>(null);
-  const warmedVenuesRef = useRef<WeakSet<THREE.Object3D>>(new WeakSet());
-  const uploadedTexturesRef = useRef<WeakSet<THREE.Texture>>(new WeakSet());
-
-  // Lazy-mount each venue ONCE on idle or first visit, then switch strictly via `visible` (<1ms)!
-  const [mounted, setMounted] = useState<Record<SceneVenueId, boolean>>({
-    borusan: venueId === 'borusan',
-    parking: venueId === 'parking',
-    highway: venueId === 'highway',
-    topspeed: venueId === 'topspeed',
-    mountain: venueId === 'mountain',
-    dyno: venueId === 'dyno',
-    studio: venueId === 'studio',
-    home_garage: venueId === 'home_garage',
-    mechanic_shop: venueId === 'mechanic_shop',
-  });
-
-  useEffect(() => {
-    setMounted((prev) => (prev[venueId] ? prev : { ...prev, [venueId]: true }));
-  }, [venueId]);
-
-  // Pre-upload EVERY texture in newly mounted hidden venues AND force Three.js `gl.compile`
-  // to compile hidden subtrees by temporarily setting `visible = true` strictly around `gl.compile`
-  // (Three.js skips `visible === false` nodes during `compile`/`compileAsync`!).
-  useEffect(() => {
-    const root = venuesRootRef.current;
-    if (!root) return;
-
-    const toWarm: THREE.Object3D[] = [];
-    for (let i = 0; i < root.children.length; i++) {
-      const child = root.children[i];
-      if (!warmedVenuesRef.current.has(child)) {
-        toWarm.push(child);
-      }
-    }
-    if (toWarm.length === 0) return;
-
-    // Upload all cached textures belonging to these newly mounted venues to VRAM immediately
-    for (let i = 0; i < toWarm.length; i++) {
-      collectAndInitSubtreeTextures(gl, toWarm[i], uploadedTexturesRef.current);
-    }
-
-    // Temporarily reveal only the hidden newly mounted venue subtrees (and nested hidden traffic groups)
-    // solely during synchronous `gl.compile(scene, camera)` — zero pixels rendered, 100% shaders compiled!
-    const hiddenNodes: THREE.Object3D[] = [];
-    for (let i = 0; i < toWarm.length; i++) {
-      toWarm[i].traverse((node) => {
-        if (!node.visible) {
-          hiddenNodes.push(node);
-          node.visible = true;
-        }
-      });
-    }
-
-    try {
-      if (typeof gl.compile === 'function') {
-        gl.compile(scene, camera);
-      }
-    } catch {
-      // ignore in headless test environments
-    } finally {
-      for (let i = 0; i < hiddenNodes.length; i++) {
-        hiddenNodes[i].visible = false;
-      }
-      for (let i = 0; i < toWarm.length; i++) {
-        warmedVenuesRef.current.add(toWarm[i]);
-      }
-    }
-  }, [mounted, gl, scene, camera]);
-
-  // Quietly pre-warm ALL non-default venues (Garaj & Modifiye FIRST, then driving maps) 1-per-idle-slice
-  useEffect(() => {
-    let cancelled = false;
-    const queue: SceneVenueId[] = [
-      'home_garage',
-      'mechanic_shop',
-      'mountain',
-      'highway',
-      'topspeed',
-      'dyno',
-      'studio',
-      'parking',
-    ];
-    let idx = 0;
-    let timerId = 0;
-    let idleId = 0;
-    let rafId = 0;
-
-    const scheduleIdle =
-      typeof window !== 'undefined' && 'requestIdleCallback' in window
-        ? (cb: () => void) =>
-            (
-              window as Window & {
-                requestIdleCallback: (fn: () => void, opts?: { timeout: number }) => number;
-              }
-            ).requestIdleCallback(cb, { timeout: 900 })
-        : (cb: () => void) => window.setTimeout(cb, 60);
-
-    const cancelIdle =
-      typeof window !== 'undefined' && 'cancelIdleCallback' in window
-        ? (id: number) =>
-            (window as Window & { cancelIdleCallback: (handle: number) => void }).cancelIdleCallback(
-              id,
-            )
-        : (id: number) => window.clearTimeout(id);
-
-    const pumpNext = () => {
-      if (cancelled || idx >= queue.length) return;
-      const nextId = queue[idx++];
-      idleId = scheduleIdle(() => {
-        if (cancelled) return;
-        rafId = window.requestAnimationFrame(() => {
-          if (cancelled) return;
-          startTransition(() => {
-            setMounted((prev) => (prev[nextId] ? prev : { ...prev, [nextId]: true }));
-          });
-          if (idx < queue.length) {
-            timerId = window.setTimeout(pumpNext, 140);
-          }
-        });
-      });
-    };
-
-    // Begin right after first showroom frame settles so Garaj & Modifiye are warm before the user clicks
-    timerId = window.setTimeout(pumpNext, 260);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timerId);
-      window.cancelAnimationFrame(rafId);
-      cancelIdle(idleId);
-    };
-  }, []);
-
   return (
     <>
       <VenueLightRig
@@ -2771,48 +2668,48 @@ export const StudioVenues = memo(function StudioVenues({
         timeOfDay={timeOfDay}
         isPaintBoothMode={isPaintBoothMode}
       />
-      <group ref={venuesRootRef} name="all_venues_root">
-        {mounted.home_garage && <HomeGarageVenue active={venueId === 'home_garage'} />}
-        {mounted.mechanic_shop && <MechanicShopVenue active={venueId === 'mechanic_shop'} />}
-        {mounted.borusan && (
+      <group name="all_venues_root">
+        {venueId === 'home_garage' && <HomeGarageVenue active />}
+        {venueId === 'mechanic_shop' && <MechanicShopVenue active />}
+        {venueId === 'borusan' && (
           <BorusanShowroom
             nightMode={nightMode}
             qualityMode={qualityMode}
             wetFloor={weatherMode === 'rain'}
-            active={venueId === 'borusan'}
+            active
           />
         )}
-        {mounted.parking && (
+        {venueId === 'parking' && (
           <UndergroundParkingVenue
             weatherMode={weatherMode}
             qualityMode={qualityMode}
-            active={venueId === 'parking'}
+            active
           />
         )}
-        {mounted.highway && (
-          <NightHighwayVenue weatherMode={weatherMode} active={venueId === 'highway'} />
+        {venueId === 'highway' && (
+          <NightHighwayVenue weatherMode={weatherMode} active />
         )}
-        {mounted.topspeed && (
+        {venueId === 'topspeed' && (
           <TopSpeedVenue
             weatherMode={weatherMode}
             nightMode={nightMode}
             timeOfDay={timeOfDay}
-            active={venueId === 'topspeed'}
+            active
           />
         )}
-        {mounted.mountain && (
+        {venueId === 'mountain' && (
           <group name="venue_mountain_bundle">
             <MountainTrailVenue
               weatherMode={weatherMode}
               nightMode={nightMode}
               timeOfDay={timeOfDay}
-              active={venueId === 'mountain'}
+              active
             />
-            <HighwayTraffic3D active={venueId === 'mountain'} mode="mountain" />
+            <HighwayTraffic3D active mode="mountain" />
           </group>
         )}
-        {mounted.dyno && <DynoBayVenue active={venueId === 'dyno'} />}
-        {mounted.studio && <WhitePhotoStudioVenue active={venueId === 'studio'} />}
+        {venueId === 'dyno' && <DynoBayVenue active />}
+        {venueId === 'studio' && <WhitePhotoStudioVenue active />}
       </group>
     </>
   );

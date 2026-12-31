@@ -40,8 +40,10 @@ const CANVAS_GL_CONFIG = {
   antialias: true,
   powerPreference: 'high-performance' as const,
   stencil: false,
+  depth: true,
   toneMapping: THREE.ACESFilmicToneMapping,
   toneMappingExposure: 1.08,
+  outputColorSpace: THREE.SRGBColorSpace,
 };
 
 const CANVAS_STYLE = { width: '100%', height: '100%' } as const;
@@ -714,20 +716,28 @@ const CameraRig = memo(function CameraRig({ effectiveVenue }: { effectiveVenue: 
 });
 
 /**
- * Permanently mounted vehicle light & flame rig living OUTSIDE the car <Suspense> boundary.
- * Keeps NUM_POINT_LIGHTS & NUM_SPOT_LIGHTS 100% constant across all 39 cars, braking,
- * headlights, hood/trunk toggles, and car switches -> ZERO WebGL shader recompilations!
+ * Permanently mounted vehicle light rig living OUTSIDE the car <Suspense> boundary.
+ * Consolidates brake, hood, trunk & cabin dome illumination into a SINGLE utility pointLight
+ * plus twin Xenon headlight spotLights -> minimizes per-pixel fragment shader light loops
+ * while keeping light counts 100% constant across all cars (ZERO WebGL shader recompiles!).
  */
 const VehicleLightRig = memo(function VehicleLightRig() {
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
 
   const car = getCarById(activeCarId);
   const rootRef = useRef<THREE.Group>(null);
-  const brakeLightRef = useRef<THREE.PointLight>(null);
-  const hoodLightRef = useRef<THREE.PointLight>(null);
-  const trunkLightRef = useRef<THREE.PointLight>(null);
+  const utilLightRef = useRef<THREE.PointLight>(null);
   const leftHeadlightRef = useRef<THREE.SpotLight>(null);
   const rightHeadlightRef = useRef<THREE.SpotLight>(null);
+  const lastPoseRef = useRef<[number, number, number, number, number, number]>([
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+    Number.NaN,
+  ]);
+  const lastSteerAimRef = useRef(Number.NaN);
 
   const headlightTargets = useMemo(() => {
     const left = new THREE.Object3D();
@@ -739,34 +749,65 @@ const VehicleLightRig = memo(function VehicleLightRig() {
 
   useFrame(() => {
     const st = useConfiguratorStore.getState();
-    if (rootRef.current) {
+    const px = liveDriveMotion.x;
+    const py = liveDriveMotion.y + st.rideHeightMm / 1000;
+    const pz = liveDriveMotion.z;
+    const rx = liveDriveMotion.rootRotX;
+    const ry = liveDriveMotion.heading;
+    const rz = liveDriveMotion.rootRotZ;
+    const lp = lastPoseRef.current;
+
+    if (
+      rootRef.current &&
+      (lp[0] !== px || lp[1] !== py || lp[2] !== pz || lp[3] !== rx || lp[4] !== ry || lp[5] !== rz)
+    ) {
+      lp[0] = px;
+      lp[1] = py;
+      lp[2] = pz;
+      lp[3] = rx;
+      lp[4] = ry;
+      lp[5] = rz;
       rootRef.current.rotation.order = 'YXZ';
-      rootRef.current.position.set(
-        liveDriveMotion.x,
-        liveDriveMotion.y + st.rideHeightMm / 1000,
-        liveDriveMotion.z,
-      );
-      rootRef.current.rotation.set(
-        liveDriveMotion.rootRotX,
-        liveDriveMotion.heading,
-        liveDriveMotion.rootRotZ,
-      );
+      rootRef.current.position.set(px, py, pz);
+      rootRef.current.rotation.set(rx, ry, rz);
     }
+
     // Adaptive steering-coupled Xenon beams swivel cleanly with physical steerAngle!
     const steerAimX = THREE.MathUtils.clamp(liveDriveMotion.steerAngle * 14.5, -7.5, 7.5);
-    headlightTargets.left.position.x = 0.66 + steerAimX;
-    headlightTargets.right.position.x = -0.66 + steerAimX;
+    if (steerAimX !== lastSteerAimRef.current) {
+      lastSteerAimRef.current = steerAimX;
+      headlightTargets.left.position.x = 0.66 + steerAimX;
+      headlightTargets.right.position.x = -0.66 + steerAimX;
+    }
 
-    if (brakeLightRef.current) {
-      brakeLightRef.current.intensity = st.braking ? 2.4 : 0;
+    // Single multiplexed utility pointLight: prioritizes Brake -> Cabin Dome -> Hood -> Trunk
+    const uLight = utilLightRef.current;
+    if (uLight) {
+      if (st.braking) {
+        uLight.position.set(0, 0.42, -(car.lengthMeters * 0.5) - 0.85);
+        uLight.color.set('#ff1020');
+        uLight.distance = 6.2;
+        uLight.intensity = 2.4;
+      } else if (st.seatedSeat !== 'none') {
+        uLight.position.set(0, 1.32, -0.25);
+        uLight.color.set('#ffe9ce');
+        uLight.distance = 3.0;
+        uLight.intensity = st.nightMode ? 1.65 : 0.85;
+      } else if (st.hoodOpen && liveDriveMotion.hasHoodPivot) {
+        uLight.position.set(0, 1.35, 1.55);
+        uLight.color.set('#eef6ff');
+        uLight.distance = 2.8;
+        uLight.intensity = st.engineRunning ? 1.25 : 1.05;
+      } else if (st.trunkOpen && liveDriveMotion.hasTrunkPivot) {
+        uLight.position.set(0, 0.92, -1.78);
+        uLight.color.set('#ffe8cc');
+        uLight.distance = 1.9;
+        uLight.intensity = 0.55;
+      } else {
+        uLight.intensity = 0;
+      }
     }
-    if (hoodLightRef.current) {
-      hoodLightRef.current.intensity =
-        st.hoodOpen && liveDriveMotion.hasHoodPivot ? (st.engineRunning ? 0.85 : 0.7) : 0;
-    }
-    if (trunkLightRef.current) {
-      trunkLightRef.current.intensity = st.trunkOpen && liveDriveMotion.hasTrunkPivot ? 0.55 : 0;
-    }
+
     // Selektör (F key) double high-beam flash beam spike!
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const flashRem = liveDriveMotion.highBeamFlashUntil - nowMs;
@@ -780,25 +821,11 @@ const VehicleLightRig = memo(function VehicleLightRig() {
   return (
     <group ref={rootRef}>
       <pointLight
-        ref={brakeLightRef}
+        ref={utilLightRef}
         position={[0, 0.42, -(car.lengthMeters * 0.5) - 0.85]}
         intensity={0}
         distance={6.2}
         color="#ff1020"
-      />
-      <pointLight
-        ref={hoodLightRef}
-        position={[0, 1.35, 1.55]}
-        intensity={0}
-        distance={2.8}
-        color="#eef6ff"
-      />
-      <pointLight
-        ref={trunkLightRef}
-        position={[0, 0.92, -1.78]}
-        intensity={0}
-        distance={1.9}
-        color="#ffe8cc"
       />
       <primitive object={headlightTargets.left} />
       <primitive object={headlightTargets.right} />
@@ -905,17 +932,23 @@ const PerfStatsBridge = memo(function PerfStatsBridge() {
 
       const cutoff = now - 3000;
       let max3s = frameMs;
+      let sum3s = 0;
+      let cnt3s = 0;
       const count = histCountRef.current;
       const msArr = histMsRef.current;
       const tArr = histTimeRef.current;
       for (let i = 0; i < count; i++) {
-        if (tArr[i] >= cutoff && msArr[i] > max3s) {
-          max3s = msArr[i];
+        if (tArr[i] >= cutoff) {
+          const v = msArr[i];
+          sum3s += v;
+          cnt3s++;
+          if (v > max3s) max3s = v;
         }
       }
 
       livePerfStats.fps = smoothFpsRef.current;
       livePerfStats.frameMs = frameMs;
+      livePerfStats.avgFrameMs = cnt3s > 0 ? sum3s / cnt3s : frameMs;
       livePerfStats.maxFrameMs3s = max3s;
     }
     lastNowRef.current = now;
@@ -1101,21 +1134,138 @@ const SceneAtmosphere = memo(function SceneAtmosphere({
   return null;
 });
 
-const SHADOW_MAP_SIZE_PERF: [number, number] = [1024, 1024];
+const SHADOW_MAP_SIZE_PERF: [number, number] = [512, 512];
 const SHADOW_MAP_SIZE_ULTRA: [number, number] = [1024, 1024];
-const CABIN_DOME_POS: [number, number, number] = [0, 1.32, -0.25];
-const LF_TOP_POS: [number, number, number] = [0, 7.5, 0];
-const LF_TOP_ROT: [number, number, number] = [Math.PI / 2, 0, 0];
-const LF_TOP_SCALE: [number, number, number] = [18, 8, 1];
-const LF_RIGHT_POS: [number, number, number] = [7.5, 3.2, 2.5];
-const LF_RIGHT_ROT: [number, number, number] = [0, -Math.PI / 2, 0];
-const LF_RIGHT_SCALE: [number, number, number] = [12, 2.6, 1];
-const LF_LEFT_POS: [number, number, number] = [-7.5, 3.2, -2.5];
-const LF_LEFT_ROT: [number, number, number] = [0, Math.PI / 2, 0];
-const LF_LEFT_SCALE: [number, number, number] = [12, 2.6, 1];
-const LF_HORIZON_POS: [number, number, number] = [0, 1.8, 10];
-const LF_HORIZON_ROT: [number, number, number] = [0, Math.PI, 0];
-const LF_HORIZON_SCALE: [number, number, number] = [22, 1.9, 1];
+// Overhead automotive softbox light strips (3 parallel studio/sky highlight bands)
+const LF_TOP_CENTER_POS: [number, number, number] = [0, 7.6, 0];
+const LF_TOP_CENTER_ROT: [number, number, number] = [Math.PI / 2, 0, 0];
+const LF_TOP_CENTER_SCALE: [number, number, number] = [20, 2.2, 1];
+const LF_TOP_LEFT_POS: [number, number, number] = [-4.6, 6.8, 0.5];
+const LF_TOP_LEFT_ROT: [number, number, number] = [Math.PI / 2, 0.24, 0];
+const LF_TOP_LEFT_SCALE: [number, number, number] = [18, 1.5, 1];
+const LF_TOP_RIGHT_POS: [number, number, number] = [4.6, 6.8, -0.5];
+const LF_TOP_RIGHT_ROT: [number, number, number] = [Math.PI / 2, -0.24, 0];
+const LF_TOP_RIGHT_SCALE: [number, number, number] = [18, 1.5, 1];
+// Horizon sun warm key strip vs opposite cool sky fill strip
+const LF_SUN_HORIZON_POS: [number, number, number] = [11.5, 2.2, 7.5];
+const LF_SUN_HORIZON_ROT: [number, number, number] = [0, -Math.PI * 0.62, 0];
+const LF_SUN_HORIZON_SCALE: [number, number, number] = [16, 2.0, 1];
+const LF_COOL_FILL_POS: [number, number, number] = [-11.5, 2.8, -6.5];
+const LF_COOL_FILL_ROT: [number, number, number] = [0, Math.PI * 0.38, 0];
+const LF_COOL_FILL_SCALE: [number, number, number] = [18, 3.2, 1];
+const LF_FRONT_HORIZON_POS: [number, number, number] = [0, 1.5, 12.5];
+const LF_FRONT_HORIZON_ROT: [number, number, number] = [0, Math.PI, 0];
+const LF_FRONT_HORIZON_SCALE: [number, number, number] = [24, 1.6, 1];
+// Lower hemisphere dark asphalt bounce (grounds lower body panels & prevents fake bottom glow)
+const LF_GROUND_POS: [number, number, number] = [0, -5.5, 0];
+const LF_GROUND_ROT: [number, number, number] = [-Math.PI / 2, 0, 0];
+const LF_GROUND_SCALE: [number, number, number] = [36, 36, 1];
+
+const SKY_DOME_VERT = /* glsl */ `
+varying vec3 vLocalDir;
+void main() {
+  vLocalDir = normalize(position);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const SKY_DOME_FRAG = /* glsl */ `
+uniform vec3 uZenithColor;
+uniform vec3 uMidColor;
+uniform vec3 uHorizonColor;
+uniform vec3 uGroundColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunGlowColor;
+uniform float uSunGlowStrength;
+varying vec3 vLocalDir;
+void main() {
+  vec3 dir = normalize(vLocalDir);
+  float h = dir.y;
+  vec3 col;
+  if (h >= 0.0) {
+    float t1 = smoothstep(0.0, 0.24, h);
+    float t2 = smoothstep(0.18, 0.85, h);
+    col = mix(uHorizonColor, uMidColor, t1);
+    col = mix(col, uZenithColor, t2);
+  } else {
+    float tg = smoothstep(0.0, -0.25, h);
+    col = mix(uHorizonColor, uGroundColor, tg);
+  }
+  float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
+  float haze = pow(sunAmt, 6.0) * 0.35 + pow(sunAmt, 42.0) * 0.65;
+  col += uSunGlowColor * haze * uSunGlowStrength * smoothstep(-0.08, 0.14, h);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+/**
+ * Lightweight 1-draw-call procedural Sky Gradient Dome for open-air venues (Borusan, Highway, TopSpeed).
+ * Horizon color matches SceneAtmosphere FogExp2 seamlessly so distant trees & buildings dissolve into haze.
+ */
+const AtmosphericSkyDome = memo(function AtmosphericSkyDome({
+  active,
+  zenithHex,
+  midHex,
+  horizonHex,
+  groundHex,
+  sunDir,
+  sunGlowHex,
+  sunGlowStrength,
+}: {
+  active: boolean;
+  zenithHex: string;
+  midHex: string;
+  horizonHex: string;
+  groundHex: string;
+  sunDir: [number, number, number];
+  sunGlowHex: string;
+  sunGlowStrength: number;
+}) {
+  const meshRef = useRef<THREE.Mesh>(null);
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: SKY_DOME_VERT,
+        fragmentShader: SKY_DOME_FRAG,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: {
+          uZenithColor: { value: new THREE.Color(zenithHex) },
+          uMidColor: { value: new THREE.Color(midHex) },
+          uHorizonColor: { value: new THREE.Color(horizonHex) },
+          uGroundColor: { value: new THREE.Color(groundHex) },
+          uSunDir: { value: new THREE.Vector3(...sunDir).normalize() },
+          uSunGlowColor: { value: new THREE.Color(sunGlowHex) },
+          uSunGlowStrength: { value: sunGlowStrength },
+        },
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    material.uniforms.uZenithColor.value.set(zenithHex);
+    material.uniforms.uMidColor.value.set(midHex);
+    material.uniforms.uHorizonColor.value.set(horizonHex);
+    material.uniforms.uGroundColor.value.set(groundHex);
+    material.uniforms.uSunDir.value.set(sunDir[0], sunDir[1], sunDir[2]).normalize();
+    material.uniforms.uSunGlowColor.value.set(sunGlowHex);
+    material.uniforms.uSunGlowStrength.value = sunGlowStrength;
+  }, [material, zenithHex, midHex, horizonHex, groundHex, sunDir, sunGlowHex, sunGlowStrength]);
+
+  useEffect(() => () => material.dispose(), [material]);
+
+  useFrame(() => {
+    if (!active || !meshRef.current) return;
+    meshRef.current.position.set(liveDriveMotion.x, liveDriveMotion.y, liveDriveMotion.z);
+  }, -3);
+
+  return (
+    <mesh ref={meshRef} visible={active} frustumCulled={false} renderOrder={-10} material={material}>
+      <sphereGeometry args={[320, 24, 16]} />
+    </mesh>
+  );
+});
 
 /**
  * Single sun/key directionalLight with narrow car-focused PCFSoft shadow frustum that smoothly
@@ -1197,47 +1347,76 @@ const SunKeyLight = memo(function SunKeyLight({
   );
 });
 
-/** Baked ONCE for the entire session — NEVER re-bakes PMREM on venue, timeOfDay, tab, or quality changes! */
+/** Baked ONCE for the entire session (256px PMREM) — NEVER re-bakes on venue, timeOfDay, tab, or quality changes! */
 const StudioEnvironment = memo(function StudioEnvironment() {
   return (
-    <Environment resolution={128} frames={1}>
+    <Environment resolution={256} frames={1}>
+      {/* 3 crisp overhead automotive softbox strips for razor-sharp hood & roofline specular highlights */}
       <Lightformer
         form="rect"
-        intensity={1.75}
-        position={LF_TOP_POS}
-        rotation={LF_TOP_ROT}
-        scale={LF_TOP_SCALE}
-        color="#edf5ff"
+        intensity={2.6}
+        position={LF_TOP_CENTER_POS}
+        rotation={LF_TOP_CENTER_ROT}
+        scale={LF_TOP_CENTER_SCALE}
+        color="#f5f9ff"
       />
       <Lightformer
         form="rect"
-        intensity={1.45}
-        position={LF_RIGHT_POS}
-        rotation={LF_RIGHT_ROT}
-        scale={LF_RIGHT_SCALE}
-        color="#d4e9ff"
+        intensity={1.95}
+        position={LF_TOP_LEFT_POS}
+        rotation={LF_TOP_LEFT_ROT}
+        scale={LF_TOP_LEFT_SCALE}
+        color="#fff3e2"
       />
       <Lightformer
         form="rect"
-        intensity={1.32}
-        position={LF_LEFT_POS}
-        rotation={LF_LEFT_ROT}
-        scale={LF_LEFT_SCALE}
-        color="#ffe8cf"
+        intensity={1.85}
+        position={LF_TOP_RIGHT_POS}
+        rotation={LF_TOP_RIGHT_ROT}
+        scale={LF_TOP_RIGHT_SCALE}
+        color="#dcecff"
       />
+      {/* Warm sun-side horizon specular strip */}
       <Lightformer
         form="rect"
-        intensity={1.05}
-        position={LF_HORIZON_POS}
-        rotation={LF_HORIZON_ROT}
-        scale={LF_HORIZON_SCALE}
-        color="#fff4e4"
+        intensity={2.45}
+        position={LF_SUN_HORIZON_POS}
+        rotation={LF_SUN_HORIZON_ROT}
+        scale={LF_SUN_HORIZON_SCALE}
+        color="#ffe2b8"
+      />
+      {/* Opposite cool sky fill strip */}
+      <Lightformer
+        form="rect"
+        intensity={1.25}
+        position={LF_COOL_FILL_POS}
+        rotation={LF_COOL_FILL_ROT}
+        scale={LF_COOL_FILL_SCALE}
+        color="#8ec0ff"
+      />
+      {/* Subtle front horizon rim highlight */}
+      <Lightformer
+        form="rect"
+        intensity={1.15}
+        position={LF_FRONT_HORIZON_POS}
+        rotation={LF_FRONT_HORIZON_ROT}
+        scale={LF_FRONT_HORIZON_SCALE}
+        color="#f8efe2"
+      />
+      {/* Dark lower hemisphere asphalt bounce to give lower fenders realistic weight & contrast */}
+      <Lightformer
+        form="rect"
+        intensity={0.22}
+        position={LF_GROUND_POS}
+        rotation={LF_GROUND_ROT}
+        scale={LF_GROUND_SCALE}
+        color="#10141c"
       />
     </Environment>
   );
 });
 
-/** Isolated selective Bloom pass (threshold > 1.08: only lights, Angel Eyes, flames, sparks & glowing rotors!) */
+/** Isolated selective Bloom pass (threshold 1.15: only headlights, taillights, neon & specular sun glints!) */
 const StudioPostProcessing = memo(function StudioPostProcessing({
   isUltra,
   nightMode,
@@ -1251,40 +1430,90 @@ const StudioPostProcessing = memo(function StudioPostProcessing({
   return (
     <EffectComposer multisampling={0}>
       <Bloom
-        luminanceThreshold={1.08}
-        luminanceSmoothing={0.22}
+        luminanceThreshold={1.15}
+        luminanceSmoothing={0.2}
         mipmapBlur
         levels={isUltra ? 4 : 3}
         resolutionScale={0.4}
-        intensity={nightMode ? 0.68 : 0.34}
+        intensity={nightMode ? 0.56 : 0.45}
         radius={0.52}
       />
     </EffectComposer>
   );
 });
 
-/** Isolated cabin dome light — subscribing to seatedSeat here prevents full-scene re-renders when sitting! */
-const CabinDomeLight = memo(function CabinDomeLight({ nightMode }: { nightMode: boolean }) {
-  const seatedSeat = useConfiguratorStore((s) => s.seatedSeat);
-  const lightRef = useRef<THREE.PointLight>(null);
-  useFrame(() => {
-    if (lightRef.current) {
-      lightRef.current.position.set(
-        liveDriveMotion.x,
-        liveDriveMotion.y + 1.32,
-        liveDriveMotion.z,
-      );
+/**
+ * Freezes shadow-map re-rendering in static showroom once the car & doors settle
+ * (eliminates the entire shadow depth pass on idle showroom frames!), while keeping
+ * real-time shadow updates active during driving or panel/suspension animations.
+ * Also applies quality-matched DPR (1x in Balanced, up to 1.25x in Ultra) without remounting Canvas.
+ */
+const RendererQualityBridge = memo(function RendererQualityBridge({
+  isUltra,
+  isStaticShowroom,
+  shadowsEnabled,
+}: {
+  isUltra: boolean;
+  isStaticShowroom: boolean;
+  shadowsEnabled: boolean;
+}) {
+  const { gl } = useThree();
+  const dirtyUntilRef = useRef(0);
+
+  useEffect(() => {
+    const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    gl.setPixelRatio(Math.min(nativeDpr, isUltra ? 1.25 : 1));
+  }, [gl, isUltra]);
+
+  useEffect(() => {
+    if (!shadowsEnabled) {
+      gl.shadowMap.autoUpdate = false;
+      gl.shadowMap.needsUpdate = true;
+      return;
     }
-  }, -3);
-  return (
-    <pointLight
-      ref={lightRef}
-      position={CABIN_DOME_POS}
-      intensity={seatedSeat !== 'none' ? (nightMode ? 1.65 : 0.85) : 0}
-      distance={3.0}
-      color="#ffe9ce"
-    />
-  );
+    if (!isStaticShowroom) {
+      gl.shadowMap.autoUpdate = true;
+      return;
+    }
+    gl.shadowMap.autoUpdate = false;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    dirtyUntilRef.current = now + 950;
+    gl.shadowMap.needsUpdate = true;
+
+    const unsub = useConfiguratorStore.subscribe((st, prev) => {
+      if (
+        st.activeCarId !== prev.activeCarId ||
+        st.glbUrl !== prev.glbUrl ||
+        st.glbReport !== prev.glbReport ||
+        st.hoodOpen !== prev.hoodOpen ||
+        st.trunkOpen !== prev.trunkOpen ||
+        st.doors !== prev.doors ||
+        st.rideHeightMm !== prev.rideHeightMm ||
+        st.spoiler !== prev.spoiler ||
+        st.wheelSizeInch !== prev.wheelSizeInch ||
+        st.venueId !== prev.venueId ||
+        st.timeOfDay !== prev.timeOfDay ||
+        st.activeMenuTab !== prev.activeMenuTab
+      ) {
+        const t = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        dirtyUntilRef.current = t + 950;
+        gl.shadowMap.needsUpdate = true;
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, [gl, isStaticShowroom, shadowsEnabled]);
+
+  useFrame(() => {
+    if (!isStaticShowroom || !shadowsEnabled) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now <= dirtyUntilRef.current) {
+      gl.shadowMap.needsUpdate = true;
+    }
+  }, -4);
+
+  return null;
 });
 
 /**
@@ -1568,18 +1797,53 @@ const StudioWorld = memo(function StudioWorld() {
 
   // Modulate static PMREM cube map intensity per venue & time-of-day (ZERO PMREM re-bakes!)
   const envIntensity = isWhiteStudio
-    ? 0.96
+    ? 0.94
     : isHomeGarage
-      ? 0.85
+      ? 0.88
       : isMechanicShop
         ? isPaintBoothMode
-          ? 1.15
-          : 0.9
+          ? 1.12
+          : 0.92
         : effectiveNight
-          ? 0.54
+          ? 0.52
           : isSunset
-            ? 0.86
-            : 1.02;
+            ? 0.88
+            : 1.0;
+
+  // Open-air Sky Gradient Dome (Mountain uses its own 360° alpine sky dome; indoor venues skip it)
+  const useAtmosphericSky =
+    !isWhiteStudio && !isIndoorDark && !isMountain;
+  const skyZenithHex = effectiveNight
+    ? '#030712'
+    : isSunset
+      ? '#1d2d52'
+      : weatherMode === 'rain' || weatherMode === 'fog'
+        ? '#4c5e72'
+        : '#1f5ea8';
+  const skyMidHex = effectiveNight
+    ? '#09142a'
+    : isSunset
+      ? '#6b4d6e'
+      : weatherMode === 'rain' || weatherMode === 'fog'
+        ? '#6f8094'
+        : '#659fd6';
+  const skyGroundHex = effectiveNight
+    ? '#050810'
+    : isSunset
+      ? '#2b2220'
+      : '#3c434d';
+  const skySunGlowHex = effectiveNight
+    ? '#4a72b8'
+    : isSunset
+      ? '#ff8c42'
+      : '#fff1d4';
+  const skySunGlowStrength = effectiveNight
+    ? 0.16
+    : weatherMode === 'rain' || weatherMode === 'fog'
+      ? 0.14
+      : isSunset
+        ? 0.72
+        : 0.42;
 
   return (
     <>
@@ -1589,8 +1853,18 @@ const StudioWorld = memo(function StudioWorld() {
         envIntensity={envIntensity}
         isMountain={isMountain}
       />
+      <AtmosphericSkyDome
+        active={useAtmosphericSky}
+        zenithHex={skyZenithHex}
+        midHex={skyMidHex}
+        horizonHex={bgHex}
+        groundHex={skyGroundHex}
+        sunDir={keyOffset}
+        sunGlowHex={skySunGlowHex}
+        sunGlowStrength={skySunGlowStrength}
+      />
 
-      {/* Fixed light rig count (1 hemi + 2 directional + 1 dome + 5 vehicle + 3 venue) -> ZERO shader recompile! */}
+      {/* Fixed minimal light rig (1 hemi + 2 directional + 1 utility point + 2 spot + 1 venue point) -> fast shaders & ZERO recompile! */}
       <hemisphereLight
         color={hemiSkyColor}
         groundColor={hemiGroundColor}
@@ -1609,7 +1883,11 @@ const StudioWorld = memo(function StudioWorld() {
         color={fillColor}
       />
 
-      <CabinDomeLight nightMode={effectiveNight} />
+      <RendererQualityBridge
+        isUltra={isUltra}
+        isStaticShowroom={drivingMode === 'static'}
+        shadowsEnabled={shadowsEnabled}
+      />
 
       <StudioVenues
         venueId={effectiveVenue}

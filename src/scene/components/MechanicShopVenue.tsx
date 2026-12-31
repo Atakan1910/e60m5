@@ -1,6 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { GroundContactShadow } from './GroundContactShadow';
 
 interface MechanicShopVenueProps {
   active: boolean;
@@ -92,6 +91,63 @@ function buildShopFloorTexture(): THREE.CanvasTexture | null {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
+  return tex;
+}
+
+/** Cached workshop concrete roughness map (oily/polished work-bay wear vs matte perimeter concrete) */
+function buildShopFloorRoughnessTexture(): THREE.CanvasTexture | null {
+  const size = 256;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 88421;
+  for (let y = 0; y < size; y++) {
+    const dy = (y - size * 0.5) / (size * 0.5);
+    for (let x = 0; x < size; x++) {
+      const dx = (x - size * 0.5) / (size * 0.5);
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const grain = ((seed >>> 24) & 31) - 15;
+      const oilPatch = Math.exp(-(dx * dx * 3.2 + dy * dy * 2.4)) * 52;
+      const mottling = Math.sin(x * 0.055 + y * 0.04) * 16 + Math.cos(x * 0.032 - y * 0.06) * 12;
+      const v = Math.max(78, Math.min(242, Math.round(188 - oilPatch + mottling + grain)));
+      const i = (y * size + x) * 4;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Cached workshop concrete aggregate bump map */
+function buildShopFloorBumpTexture(): THREE.CanvasTexture | null {
+  const size = 256;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 33417;
+  for (let i = 0; i < data.length; i += 4) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const g = ((seed >>> 24) & 55) - 28;
+    const v = Math.max(0, Math.min(255, 128 + g));
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+    data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -210,6 +266,8 @@ const _dummy = new THREE.Object3D();
  */
 export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: MechanicShopVenueProps) {
   const floorTex = useMemo(() => cachedShopTex('ms_floor', buildShopFloorTexture), []);
+  const floorRoughTex = useMemo(() => cachedShopTex('ms_floor_rough', buildShopFloorRoughnessTexture), []);
+  const floorBumpTex = useMemo(() => cachedShopTex('ms_floor_bump', buildShopFloorBumpTexture), []);
   const wallTex = useMemo(() => cachedShopTex('ms_wall', buildShopWallTexture), []);
   const shutterTex = useMemo(() => cachedShopTex('ms_shutter', buildRollupShutterTexture), []);
   const customsSignTex = useMemo(
@@ -564,12 +622,19 @@ export const MechanicShopVenue = memo(function MechanicShopVenue({ active }: Mec
 
   return (
     <group name="venue_mechanic_shop" visible={active}>
-      {/* Worn Industrial Concrete Floor with Hazard-Striped Work Bay */}
+      {/* Worn Industrial Concrete Floor with Hazard-Striped Work Bay (Albedo + Roughness + Bump) */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
         <planeGeometry args={[16.6, 15.0]} />
-        <meshStandardMaterial map={floorTex ?? undefined} roughness={0.58} metalness={0.1} />
+        <meshStandardMaterial
+          map={floorTex ?? undefined}
+          roughnessMap={floorRoughTex ?? undefined}
+          bumpMap={floorBumpTex ?? undefined}
+          bumpScale={0.015}
+          roughness={0.66}
+          metalness={0.1}
+          envMapIntensity={0.95}
+        />
       </mesh>
-      <GroundContactShadow opacity={0.68} />
 
       {/* Dark Industrial Ceiling */}
       <mesh position={[0, 5.2, 0]} rotation={[Math.PI / 2, 0, 0]}>

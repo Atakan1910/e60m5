@@ -6,7 +6,6 @@ import {
   BorusanFasciaSign3D,
   buildBmwRoundelFaceTexture,
 } from './BorusanSignage3D';
-import { GroundContactShadow } from './GroundContactShadow';
 
 interface BorusanShowroomProps {
   nightMode: boolean;
@@ -16,7 +15,8 @@ interface BorusanShowroomProps {
 }
 
 const borusanAsphaltCache = new Map<string, THREE.CanvasTexture>();
-const borusanSkyCache = new Map<string, THREE.CanvasTexture>();
+let borusanRoughCache: THREE.CanvasTexture | null = null;
+let borusanBumpCache: THREE.CanvasTexture | null = null;
 let borusanBannerCache: THREE.CanvasTexture | null = null;
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
@@ -81,6 +81,71 @@ function buildAsphaltTexture(nightMode: boolean): THREE.CanvasTexture | null {
   return tex;
 }
 
+function buildAsphaltRoughnessTexture(): THREE.CanvasTexture | null {
+  if (borusanRoughCache) return borusanRoughCache;
+  const size = 512;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 41927;
+  for (let y = 0; y < size; y++) {
+    const tireBand =
+      Math.exp(-Math.pow(((y / size) - 0.32) / 0.11, 2)) +
+      Math.exp(-Math.pow(((y / size) - 0.68) / 0.11, 2));
+    for (let x = 0; x < size; x++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const grain = ((seed >>> 24) & 31) - 15;
+      const patch = Math.sin(x * 0.025 + y * 0.018) * 14 + Math.cos(x * 0.014 - y * 0.031) * 10;
+      const v = Math.max(105, Math.min(246, Math.round(208 - tireBand * 26 + patch + grain)));
+      const i = (y * size + x) * 4;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 16);
+  tex.anisotropy = 4;
+  borusanRoughCache = tex;
+  return tex;
+}
+
+function buildAsphaltBumpTexture(): THREE.CanvasTexture | null {
+  if (borusanBumpCache) return borusanBumpCache;
+  const size = 512;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 91813;
+  for (let i = 0; i < data.length; i += 4) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const g = ((seed >>> 24) & 63) - 32;
+    const v = Math.max(0, Math.min(255, 128 + g));
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+    data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 16);
+  tex.anisotropy = 4;
+  borusanBumpCache = tex;
+  return tex;
+}
+
 function getBannerTexture(): THREE.CanvasTexture | null {
   if (borusanBannerCache) return borusanBannerCache;
   const flagRoundel = buildBmwRoundelFaceTexture(true);
@@ -124,40 +189,6 @@ function buildBannerTexture(roundelCanvas: HTMLCanvasElement | null): THREE.Canv
   return tex;
 }
 
-function buildSkyGradientTexture(nightMode: boolean): THREE.CanvasTexture | null {
-  const key = nightMode ? 'night' : 'day';
-  const cached = borusanSkyCache.get(key);
-  if (cached) return cached;
-
-  const pair = makeCanvas(64, 512);
-  if (!pair) return null;
-  const [canvas, ctx] = pair;
-
-  const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  if (nightMode) {
-    // Deep Istanbul clear twilight night sky
-    grad.addColorStop(0.0, '#04070f');
-    grad.addColorStop(0.42, '#0a1326');
-    grad.addColorStop(0.55, '#13223d');
-    grad.addColorStop(0.68, '#0c1320');
-    grad.addColorStop(1.0, '#070a10');
-  } else {
-    // Crisp bright Istanbul afternoon sky
-    grad.addColorStop(0.0, '#3b82c4');
-    grad.addColorStop(0.35, '#7cb4e2');
-    grad.addColorStop(0.52, '#cde2f5');
-    grad.addColorStop(0.62, '#e8eef5');
-    grad.addColorStop(1.0, '#d8dfe8');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 512);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  borusanSkyCache.set(key, tex);
-  return tex;
-}
-
 export const BorusanShowroom = memo(function BorusanShowroom({
   nightMode,
   qualityMode,
@@ -167,46 +198,43 @@ export const BorusanShowroom = memo(function BorusanShowroom({
   const isUltra = qualityMode === 'ultra';
   const textures = useMemo(() => {
     const asphalt = buildAsphaltTexture(nightMode);
+    const rough = buildAsphaltRoughnessTexture();
+    const bump = buildAsphaltBumpTexture();
     const banner = getBannerTexture();
-    const sky = buildSkyGradientTexture(nightMode);
-    return { asphalt, banner, sky };
+    return { asphalt, rough, bump, banner };
   }, [nightMode]);
 
   const mullionColor = nightMode ? '#1e2633' : '#334155';
-  const concreteCurbColor = nightMode ? '#4a5260' : '#c6cdd6';
-  const parkingLineColor = nightMode ? '#d2dae6' : '#f1f5f9';
+  const concreteCurbColor = nightMode ? '#4a5260' : '#b2bac4';
+  const parkingLineColor = nightMode ? '#cbd4e0' : '#e2e8f0';
   const floorColor = wetFloor
     ? nightMode
-      ? '#151b26'
-      : '#424c5c'
+      ? '#161c26'
+      : '#3e4856'
     : nightMode
-      ? '#222834'
-      : '#7a828f';
-  const floorRoughness = wetFloor ? 0.14 : nightMode ? 0.34 : 0.84;
-  const floorMetalness = wetFloor ? 0.44 : nightMode ? 0.24 : 0.04;
-  const floorEnvIntensity = wetFloor ? 1.65 : nightMode ? 1.05 : 0.52;
+      ? '#242a36'
+      : '#6e7682';
+  const floorRoughness = wetFloor ? 0.16 : nightMode ? 0.42 : 0.86;
+  const floorMetalness = wetFloor ? 0.42 : nightMode ? 0.2 : 0.04;
+  const floorEnvIntensity = wetFloor ? 1.65 : nightMode ? 1.15 : 0.65;
 
   return (
     <group visible={active}>
-      {/* ==================== 1. OPEN-AIR SKY DOME ==================== */}
-      <mesh>
-        <sphereGeometry args={[58, 32, 24]} />
-        <meshBasicMaterial map={textures.sky} side={THREE.BackSide} fog={false} />
-      </mesh>
-
-      {/* ==================== 2. OPEN DEALERSHIP PARKING LOT ASPHALT ==================== */}
-      {/* Single permanently mounted PBR asphalt + zero-FBO GroundContactShadow -> 0ms stall on Rain/Night/Car switch! */}
+      {/* ==================== 1. OPEN DEALERSHIP PARKING LOT ASPHALT ==================== */}
+      {/* Single permanently mounted PBR asphalt (Albedo + Roughness + Bump micro-aggregate) -> 0ms stall! */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow={isUltra}>
         <planeGeometry args={[90, 90]} />
         <meshStandardMaterial
           map={textures.asphalt}
+          roughnessMap={textures.rough ?? undefined}
+          bumpMap={textures.bump ?? undefined}
+          bumpScale={0.015}
           color={floorColor}
           roughness={floorRoughness}
           metalness={floorMetalness}
           envMapIntensity={floorEnvIntensity}
         />
       </mesh>
-      <GroundContactShadow opacity={nightMode ? 0.86 : 0.68} />
 
       {/* ==================== 3. PAINTED PARKING BAY LINES & CONCRETE WHEEL STOPS ==================== */}
       {/* Crisp white parking bay dividers (Car sits squarely inside center VIP bay!) */}
@@ -249,7 +277,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         {/* Main Structural Concrete & Composite Building Core */}
         <mesh position={[0, 2.8, -2.6]} receiveShadow>
           <boxGeometry args={[28, 5.6, 4.6]} />
-          <meshStandardMaterial color={nightMode ? '#141a24' : '#dce3ec'} roughness={0.75} />
+          <meshStandardMaterial color={nightMode ? '#141a24' : '#c6cdd6'} roughness={0.86} />
         </mesh>
 
         {/* Warm Illuminated Interior Showroom Gallery Behind the Glass Facade */}
@@ -464,25 +492,25 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         <group key={idx} position={[px, 0.16, pz]}>
           <mesh position={[0, 0.28, 0]} receiveShadow>
             <boxGeometry args={[1.45, 0.56, 0.85]} />
-            <meshStandardMaterial color={nightMode ? '#222936' : '#64748b'} roughness={0.72} />
+            <meshStandardMaterial color={nightMode ? '#222936' : '#586270'} roughness={0.86} />
           </mesh>
           <mesh position={[0, 0.72, 0]}>
             <boxGeometry args={[1.32, 0.42, 0.72]} />
-            <meshStandardMaterial color={nightMode ? '#1b3524' : '#2f5d3f'} roughness={0.88} />
+            <meshStandardMaterial color={nightMode ? '#192b1f' : '#2d4b37'} roughness={0.92} />
           </mesh>
           {(idx === 0 || idx === 3) && (
             <group position={[0, 0.9, 0]}>
               <mesh position={[0, 0.45, 0]}>
                 <cylinderGeometry args={[0.04, 0.06, 0.9, 8]} />
-                <meshStandardMaterial color="#3b2f26" roughness={0.9} />
+                <meshStandardMaterial color="#3b2f26" roughness={0.94} />
               </mesh>
               <mesh position={[0, 1.05, 0]}>
                 <dodecahedronGeometry args={[0.48, 1]} />
-                <meshStandardMaterial color={nightMode ? '#183222' : '#2b593c'} roughness={0.88} />
+                <meshStandardMaterial color={nightMode ? '#16281c' : '#294834'} roughness={0.92} />
               </mesh>
               <mesh position={[0.24, 1.32, 0.12]}>
                 <dodecahedronGeometry args={[0.32, 1]} />
-                <meshStandardMaterial color={nightMode ? '#1e3d29' : '#356c49'} roughness={0.88} />
+                <meshStandardMaterial color={nightMode ? '#1c3323' : '#31543d'} roughness={0.92} />
               </mesh>
             </group>
           )}
@@ -494,15 +522,15 @@ export const BorusanShowroom = memo(function BorusanShowroom({
       <group position={[-15.2, 0, -2.5]}>
         <mesh position={[0, 0.42, 0]} receiveShadow>
           <boxGeometry args={[0.42, 0.84, 24]} />
-          <meshStandardMaterial color={nightMode ? '#222936' : '#a8b2bf'} roughness={0.84} />
+          <meshStandardMaterial color={nightMode ? '#222936' : '#96a0ac'} roughness={0.88} />
         </mesh>
         <mesh position={[0, 0.96, 0]}>
           <boxGeometry args={[0.48, 0.12, 24]} />
-          <meshStandardMaterial color={nightMode ? '#394352' : '#cfd7e0'} roughness={0.7} />
+          <meshStandardMaterial color={nightMode ? '#394352' : '#b8c1cc'} roughness={0.86} />
         </mesh>
         <mesh position={[0.55, 0.52, 0]}>
           <boxGeometry args={[0.68, 1.04, 23.2]} />
-          <meshStandardMaterial color={nightMode ? '#14281b' : '#2c583b'} roughness={0.92} />
+          <meshStandardMaterial color={nightMode ? '#142419' : '#2a4834'} roughness={0.94} />
         </mesh>
       </group>
 
@@ -511,15 +539,15 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         {/* Neighboring Modern Glass Plaza Wing with Recessed Ribbon Windows */}
         <mesh position={[0, 3.6, 0]}>
           <boxGeometry args={[16, 7.2, 6]} />
-          <meshStandardMaterial color={nightMode ? '#0f1624' : '#cbd5e1'} roughness={0.78} />
+          <meshStandardMaterial color={nightMode ? '#0f1624' : '#aeb8c4'} roughness={0.88} />
         </mesh>
         {[1.8, 3.8, 5.6].map((wy, wIdx) => (
           <mesh key={wIdx} position={[0, wy, 3.04]}>
             <planeGeometry args={[14.8, 1.05]} />
             <meshStandardMaterial
-              color={nightMode ? '#14233a' : '#7b99b8'}
-              metalness={0.35}
-              roughness={0.25}
+              color={nightMode ? '#14233a' : '#6b849e'}
+              metalness={0.32}
+              roughness={0.28}
               emissive={nightMode ? '#1a2e4d' : '#000000'}
               emissiveIntensity={nightMode ? 0.35 : 0}
             />
@@ -537,11 +565,11 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         <group key={tIdx} position={[tx, 0, tz]} scale={sc}>
           <mesh position={[0, 1.85, 0]}>
             <coneGeometry args={[0.72, 3.4, 8]} />
-            <meshStandardMaterial color={nightMode ? '#0e2017' : '#264d36'} roughness={0.92} />
+            <meshStandardMaterial color={nightMode ? '#0e1d15' : '#244130'} roughness={0.94} />
           </mesh>
           <mesh position={[0.22, 1.4, 0.45]}>
             <coneGeometry args={[0.58, 2.6, 8]} />
-            <meshStandardMaterial color={nightMode ? '#12291c' : '#2e5d41'} roughness={0.92} />
+            <meshStandardMaterial color={nightMode ? '#112419' : '#2b4c38'} roughness={0.94} />
           </mesh>
         </group>
       ))}

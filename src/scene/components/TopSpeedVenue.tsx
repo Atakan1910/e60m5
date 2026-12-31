@@ -146,6 +146,33 @@ function buildRunwayRoughnessTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+function buildRunwayBumpTexture(): THREE.CanvasTexture | null {
+  const size = 256;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 77213;
+  for (let i = 0; i < data.length; i += 4) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const g = ((seed >>> 24) & 63) - 32;
+    const v = Math.max(0, Math.min(255, 128 + g));
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+    data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 24);
+  tex.anisotropy = 4;
+  return tex;
+}
+
 function buildDistanceBoardTexture(meters: number): THREE.CanvasTexture | null {
   const pair = makeCanvas(512, 256);
   if (!pair) return null;
@@ -254,6 +281,7 @@ export const TopSpeedVenue = memo(function TopSpeedVenue({
 
   const roadTex = useMemo(() => cachedTopSpeedTex('ts_asphalt', buildRunwayAsphaltTexture), []);
   const roadRoughTex = useMemo(() => cachedTopSpeedTex('ts_rough', buildRunwayRoughnessTexture), []);
+  const roadBumpTex = useMemo(() => cachedTopSpeedTex('ts_bump', buildRunwayBumpTexture), []);
   const startBannerTex = useMemo(() => cachedTopSpeedTex('ts_start_banner', buildStartBannerTexture), []);
   const startLineTex = useMemo(() => cachedTopSpeedTex('ts_start_line', buildCheckeredStartLineTexture), []);
   const markerTextures = useMemo(
@@ -433,6 +461,8 @@ export const TopSpeedVenue = memo(function TopSpeedVenue({
           <meshStandardMaterial
             map={roadTex ?? undefined}
             roughnessMap={roadRoughTex ?? undefined}
+            bumpMap={roadBumpTex ?? undefined}
+            bumpScale={0.015}
             color={isWet ? '#5f6b7a' : '#8a929e'}
             roughness={isWet ? 0.16 : 0.82}
             metalness={isWet ? 0.34 : 0.06}

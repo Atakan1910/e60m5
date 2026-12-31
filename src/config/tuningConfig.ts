@@ -312,7 +312,7 @@ export function resolvePaintMaterialParams(
         metalness: customHex ? 0.8 : base.metalness,
         roughness: customHex ? 0.16 : base.roughness,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
+        clearcoatRoughness: 0.06,
       };
   }
 }

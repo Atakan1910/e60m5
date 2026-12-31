@@ -1,6 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { GroundContactShadow } from './GroundContactShadow';
 
 interface HomeGarageVenueProps {
   active: boolean;
@@ -80,6 +79,66 @@ function buildHomeGarageFloorTexture(): THREE.CanvasTexture | null {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 3.5);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Cached procedural epoxy-concrete roughness map with subtle tire-track polish & micro-grain */
+function buildHomeGarageRoughnessTexture(): THREE.CanvasTexture | null {
+  const size = 256;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 6311;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const grain = ((seed >>> 24) & 31) - 15;
+      const cloud = Math.sin(x * 0.045 + y * 0.032) * 18 + Math.cos(x * 0.028 - y * 0.05) * 12;
+      const v = Math.max(92, Math.min(238, Math.round(162 + cloud + grain)));
+      const i = (y * size + x) * 4;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 3.5);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Cached procedural concrete micro-aggregate bump map */
+function buildHomeGarageBumpTexture(): THREE.CanvasTexture | null {
+  const size = 256;
+  const pair = makeCanvas(size, size);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  let seed = 9941;
+  for (let i = 0; i < data.length; i += 4) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const g = ((seed >>> 24) & 47) - 24;
+    const v = Math.max(0, Math.min(255, 128 + g));
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+    data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(4, 3.5);
@@ -237,6 +296,8 @@ const _dummy = new THREE.Object3D();
  */
 export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGarageVenueProps) {
   const floorTex = useMemo(() => cachedGarageTex('hg_floor', buildHomeGarageFloorTexture), []);
+  const floorRoughTex = useMemo(() => cachedGarageTex('hg_floor_rough', buildHomeGarageRoughnessTexture), []);
+  const floorBumpTex = useMemo(() => cachedGarageTex('hg_floor_bump', buildHomeGarageBumpTexture), []);
   const wallTex = useMemo(() => cachedGarageTex('hg_wall', buildHomeGarageWallTexture), []);
   const doorTex = useMemo(() => cachedGarageTex('hg_door', buildSectionalDoorTexture), []);
   const pegTex = useMemo(() => cachedGarageTex('hg_peg', buildPegboardTexture), []);
@@ -512,12 +573,19 @@ export const HomeGarageVenue = memo(function HomeGarageVenue({ active }: HomeGar
 
   return (
     <group name="venue_home_garage" visible={active}>
-      {/* Clean Epoxy-Flaked Concrete Residential Garage Floor */}
+      {/* Clean Epoxy-Flaked Concrete Residential Garage Floor (Albedo + Roughness + Bump micro-grain) */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
         <planeGeometry args={[13.8, 11.2]} />
-        <meshStandardMaterial map={floorTex ?? undefined} roughness={0.46} metalness={0.08} />
+        <meshStandardMaterial
+          map={floorTex ?? undefined}
+          roughnessMap={floorRoughTex ?? undefined}
+          bumpMap={floorBumpTex ?? undefined}
+          bumpScale={0.015}
+          roughness={0.56}
+          metalness={0.08}
+          envMapIntensity={0.85}
+        />
       </mesh>
-      <GroundContactShadow opacity={0.62} />
 
       {/* Ceiling Slab */}
       <mesh position={[0, 3.6, 0]} rotation={[Math.PI / 2, 0, 0]}>
