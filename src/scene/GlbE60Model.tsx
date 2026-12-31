@@ -284,6 +284,70 @@ interface WheelCornerPivot {
   radius: number;
 }
 
+interface BrakeGlowAnchors {
+  leftPos: [number, number, number];
+  rightPos: [number, number, number];
+  chmslPos: [number, number, number];
+  chmslWidth: number;
+  asphaltPos: [number, number, number];
+  asphaltWidth: number;
+  asphaltDepth: number;
+}
+
+let cachedBrakeHaloTex: THREE.CanvasTexture | null = null;
+let cachedChmslGlowTex: THREE.CanvasTexture | null = null;
+
+function getBrakeHaloTexture(): THREE.CanvasTexture | null {
+  if (cachedBrakeHaloTex) return cachedBrakeHaloTex;
+  if (typeof document === 'undefined') return null;
+  const s = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = s;
+  canvas.height = s;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const cx = s * 0.5;
+  const grad = ctx.createRadialGradient(cx, cx, 2, cx, cx, cx);
+  grad.addColorStop(0.0, 'rgba(255, 110, 60, 1.0)');
+  grad.addColorStop(0.18, 'rgba(255, 16, 0, 0.92)');
+  grad.addColorStop(0.46, 'rgba(235, 6, 0, 0.42)');
+  grad.addColorStop(0.76, 'rgba(190, 0, 0, 0.11)');
+  grad.addColorStop(1.0, 'rgba(160, 0, 0, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, s, s);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedBrakeHaloTex = tex;
+  return tex;
+}
+
+function getChmslGlowTexture(): THREE.CanvasTexture | null {
+  if (cachedChmslGlowTex) return cachedChmslGlowTex;
+  if (typeof document === 'undefined') return null;
+  const w = 128;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.save();
+  ctx.translate(w * 0.5, h * 0.5);
+  ctx.scale(1.0, 0.48);
+  const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, w * 0.5);
+  grad.addColorStop(0.0, 'rgba(255, 95, 45, 1.0)');
+  grad.addColorStop(0.24, 'rgba(255, 12, 0, 0.88)');
+  grad.addColorStop(0.58, 'rgba(220, 4, 0, 0.34)');
+  grad.addColorStop(1.0, 'rgba(180, 0, 0, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(-w, -h * 2, w * 2, h * 4);
+  ctx.restore();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedChmslGlowTex = tex;
+  return tex;
+}
+
 interface RiggedCarAsset {
   url: string;
   sprungWrapper: THREE.Group;
@@ -308,6 +372,7 @@ interface RiggedCarAsset {
     steeringSpinPivot: THREE.Group | null;
   };
   clusterAnchor: { x: number; y: number; z: number; width: number; height: number } | null;
+  brakeGlowAnchors: BrakeGlowAnchors;
   spoilerPlacement: DynamicSpoilerPlacement;
   spoilerMountPivot: THREE.Group;
   cockpitCluster?: CockpitClusterController | null;
@@ -1118,7 +1183,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
           roughness: 0.16,
           clearcoat: 1.0,
           clearcoatRoughness: 0.06,
-          envMapIntensity: 1.65,
+          envMapIntensity: 1.88,
           side: forceDoubleSide ? THREE.DoubleSide : origMat.side,
         });
         clonedMaterials.add(physMat);
@@ -4073,6 +4138,156 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       fallbackLengthMeters: car.lengthMeters,
     });
 
+    // 4d. Fleet-wide Brake Light Isolation, Sanitization & Auto-Detected Halo / 3rd Stop / Asphalt Glow Anchors
+    sprungWrapper.updateMatrixWorld(true);
+    const tailMatSet = new Set<THREE.MeshStandardMaterial>(tailMats);
+    const nonTailMatSet = new Set<THREE.Material>([
+      ...paintMats,
+      ...glassMats,
+      ...wheelMats,
+      ...xenonMats,
+      ...gaugeMats,
+    ]);
+    const fullBodyBox = new THREE.Box3().setFromObject(sprungWrapper);
+    const bodyMinZ = Number.isFinite(fullBodyBox.min.z) ? fullBodyBox.min.z : -car.lengthMeters * 0.5;
+    const bodyMaxY = Number.isFinite(fullBodyBox.max.y) ? fullBodyBox.max.y : 1.42;
+    const bodyHalfW = Number.isFinite(fullBodyBox.max.x)
+      ? Math.max(0.84, Math.min(1.08, (fullBodyBox.max.x - fullBodyBox.min.x) * 0.5))
+      : 0.92;
+    const rearThresholdZ = bodyMinZ + car.lengthMeters * 0.18;
+
+    // Rescue any rear-end crimson lens mesh whose exporter used a generic material name not in TAIL_MAT_RE
+    const rearScanBox = new THREE.Box3();
+    const rearScanCtr = new THREE.Vector3();
+    const rescuedTailCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+    sprungWrapper.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.visible || Array.isArray(obj.material)) return;
+      const mat = obj.material;
+      if (!(mat instanceof THREE.MeshStandardMaterial)) return;
+      if (tailMatSet.has(mat) || nonTailMatSet.has(mat)) return;
+      rearScanBox.setFromObject(obj);
+      if (rearScanBox.isEmpty()) return;
+      rearScanBox.getCenter(rearScanCtr);
+      if (rearScanCtr.z > rearThresholdZ || rearScanCtr.y < 0.32 || rearScanCtr.y > bodyMaxY - 0.08) {
+        return;
+      }
+      const isRearRedMat =
+        !mat.map &&
+        mat.color.r > 0.32 &&
+        mat.color.r > mat.color.g * 2.1 &&
+        mat.color.r > mat.color.b * 2.1;
+      const isRearStopName = /(stop|tail|brake|rear_?lamp|arka_?stop|chmsl|third_?brake)/i.test(
+        `${obj.name} ${mat.name}`,
+      );
+      if (!isRearRedMat && !isRearStopName) return;
+
+      let isolated = rescuedTailCache.get(mat);
+      if (!isolated) {
+        isolated = mat.clone();
+        clonedMaterials.add(isolated);
+        rescuedTailCache.set(mat, isolated);
+        tailMatSet.add(isolated);
+      }
+      obj.material = isolated;
+    });
+
+    const uniqueTailMats: THREE.MeshStandardMaterial[] = [];
+    tailMatSet.forEach((mat) => {
+      mat.toneMapped = false;
+      // Clear dark/black baked GLB emissiveMaps that would multiply our vivid #ff0800 brake glow to 0!
+      if (mat.emissiveMap && mat.emissiveMap !== mat.map) {
+        mat.emissiveMap = null;
+      }
+      if (!mat.map) {
+        mat.transparent = false;
+        mat.opacity = 1;
+        mat.roughness = Math.min(mat.roughness, 0.22);
+      }
+      uniqueTailMats.push(mat);
+    });
+
+    // Measure exact rear-left & rear-right taillight clusters for zero-drift additive brake halos!
+    const leftTailBox = new THREE.Box3();
+    const rightTailBox = new THREE.Box3();
+    let hasLeftTail = false;
+    let hasRightTail = false;
+    const vTmp = new THREE.Vector3();
+    sprungWrapper.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      if (!mats.some((m) => m instanceof THREE.MeshStandardMaterial && tailMatSet.has(m))) return;
+      const posAttr = obj.geometry?.getAttribute?.('position') as THREE.BufferAttribute | undefined;
+      if (!posAttr || posAttr.count === 0) return;
+      const step = Math.max(1, Math.floor(posAttr.count / 180));
+      for (let i = 0; i < posAttr.count; i += step) {
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(obj.matrixWorld);
+        if (vTmp.z > bodyMinZ + car.lengthMeters * 0.24) continue;
+        if (vTmp.y < 0.32 || vTmp.y > bodyMaxY - 0.1) continue;
+        if (vTmp.x > 0.16) {
+          leftTailBox.expandByPoint(vTmp);
+          hasLeftTail = true;
+        } else if (vTmp.x < -0.16) {
+          rightTailBox.expandByPoint(vTmp);
+          hasRightTail = true;
+        }
+      }
+    });
+
+    const fallbackTailX = bodyHalfW * 0.72;
+    const fallbackTailY = THREE.MathUtils.clamp(bodyMaxY * 0.57, 0.66, 0.96);
+    const fallbackTailZ = bodyMinZ - 0.04;
+
+    const lCtr = new THREE.Vector3();
+    const rCtr = new THREE.Vector3();
+    if (hasLeftTail) leftTailBox.getCenter(lCtr);
+    if (hasRightTail) rightTailBox.getCenter(rCtr);
+
+    let leftPos: [number, number, number];
+    let rightPos: [number, number, number];
+    if (hasLeftTail && hasRightTail) {
+      const avgY = THREE.MathUtils.clamp((lCtr.y + rCtr.y) * 0.5, 0.56, 1.06);
+      const minZ = Math.min(leftTailBox.min.z, rightTailBox.min.z) - 0.045;
+      const symX = THREE.MathUtils.clamp(
+        (Math.abs(lCtr.x) + Math.abs(rCtr.x)) * 0.5,
+        0.48,
+        bodyHalfW * 0.92,
+      );
+      leftPos = [symX, avgY, minZ];
+      rightPos = [-symX, avgY, minZ];
+    } else if (hasLeftTail) {
+      const symX = THREE.MathUtils.clamp(Math.abs(lCtr.x), 0.48, bodyHalfW * 0.92);
+      const y = THREE.MathUtils.clamp(lCtr.y, 0.56, 1.06);
+      const z = leftTailBox.min.z - 0.045;
+      leftPos = [symX, y, z];
+      rightPos = [-symX, y, z];
+    } else if (hasRightTail) {
+      const symX = THREE.MathUtils.clamp(Math.abs(rCtr.x), 0.48, bodyHalfW * 0.92);
+      const y = THREE.MathUtils.clamp(rCtr.y, 0.56, 1.06);
+      const z = rightTailBox.min.z - 0.045;
+      leftPos = [symX, y, z];
+      rightPos = [-symX, y, z];
+    } else {
+      leftPos = [fallbackTailX, fallbackTailY, fallbackTailZ];
+      rightPos = [-fallbackTailX, fallbackTailY, fallbackTailZ];
+    }
+
+    // 3rd Brake Light (CHMSL) centered cleanly at rear glass top / upper deck facing -Z
+    const chmslY = THREE.MathUtils.clamp(bodyMaxY - 0.145, leftPos[1] + 0.28, bodyMaxY - 0.07);
+    const chmslZ = THREE.MathUtils.clamp(
+      bodyMinZ + car.lengthMeters * 0.155,
+      bodyMinZ + 0.35,
+      bodyMinZ + 0.92,
+    );
+    const brakeGlowAnchors: BrakeGlowAnchors = {
+      leftPos,
+      rightPos,
+      chmslPos: [0, chmslY, chmslZ],
+      chmslWidth: THREE.MathUtils.clamp(bodyHalfW * 0.44, 0.32, 0.46),
+      asphaltPos: [0, 0.022, bodyMinZ - 0.58],
+      asphaltWidth: Math.max(2.35, bodyHalfW * 2.85),
+      asphaltDepth: 2.15,
+    };
+
     // 5. Smart Shadow Culling + Universal Rigid-Group Material Batching
     // Collapses 2,660-mesh cars (Porsche 992, G82 M4 CSL, G63 AMG, GT-R R35, RS6 C8, etc.) down to ~25-45 draw calls!
     const trimShadowCast = (root: THREE.Object3D) => {
@@ -4136,13 +4351,14 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       glassMats,
       xenonMats,
       texturedAngelMats,
-      tailMats,
+      tailMats: uniqueTailMats,
       wheelMats,
       rotorMats,
       gaugeMats,
       opticMaterials,
       pivots: { hoodPivot, trunkPivot, flPivot, frPivot, rlPivot, rrPivot, steeringSpinPivot },
       clusterAnchor,
+      brakeGlowAnchors,
       spoilerPlacement,
       spoilerMountPivot,
       clonedMaterials,
@@ -4164,6 +4380,58 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
   }, [gltf.scene, fileName, car.id, car.lengthMeters, car.spoilerAnchor, url]);
 
   const opticMaterials = rigged.opticMaterials;
+  const brakeGlowMats = useMemo(() => {
+    const haloTex = getBrakeHaloTexture();
+    const chmslTex = getChmslGlowTexture();
+    const sideHalo = new THREE.SpriteMaterial({
+      map: haloTex ?? undefined,
+      color: '#ff1200',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: true,
+      toneMapped: false,
+    });
+    const chmslBar = new THREE.MeshBasicMaterial({
+      color: '#ff1a00',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const chmslHalo = new THREE.MeshBasicMaterial({
+      map: chmslTex ?? undefined,
+      color: '#ff0c00',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const asphaltGlow = new THREE.MeshBasicMaterial({
+      map: haloTex ?? undefined,
+      color: '#ff0800',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      toneMapped: false,
+    });
+    return { sideHalo, chmslBar, chmslHalo, asphaltGlow };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      brakeGlowMats.sideHalo.dispose();
+      brakeGlowMats.chmslBar.dispose();
+      brakeGlowMats.chmslHalo.dispose();
+      brakeGlowMats.asphaltGlow.dispose();
+    };
+  }, [brakeGlowMats]);
 
   // Live 3D Cockpit Instrument Cluster (cached on RiggedCarAsset so warm car switches do 0 canvas rebuilds / 0 GPU uploads!)
   const cockpitCluster = useMemo(() => {
@@ -4281,10 +4549,10 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       const safeClearcoat = Math.max(0.02, resolved.clearcoat);
       const paintEnvInt =
         st.paintFinish === 'matte'
-          ? 1.45
+          ? 1.55
           : st.paintFinish === 'chrome'
-            ? 1.75
-            : 1.65;
+            ? 2.0
+            : 1.88;
       for (let i = 0; i < rigged.paintMats.length; i++) {
         const mat = rigged.paintMats[i];
         mat.color.set(resolved.hex);
@@ -4357,13 +4625,20 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         mat.emissiveIntensity = xenonInt;
       }
 
-      prevBrakingRef.current = st.braking;
-      const tailInt = st.braking ? 3.5 : browOn ? (st.nightMode ? 2.6 : 2.2) : 0.12;
+      const brakeActive = st.braking || st.handbrake || liveDriveMotion.brakingActive;
+      prevBrakingRef.current = brakeActive;
+      const tailInt = brakeActive ? 9.0 : browOn ? 1.2 : 0.08;
+      const tailHex = brakeActive ? '#ff0800' : '#cc0000';
       for (let i = 0; i < rigged.tailMats.length; i++) {
         const mat = rigged.tailMats[i];
-        mat.emissive.set(st.braking ? '#ff0816' : '#ff1224');
+        mat.toneMapped = false;
+        mat.emissive.set(tailHex);
         mat.emissiveIntensity = tailInt;
       }
+      brakeGlowMats.sideHalo.opacity = brakeActive ? 0.85 : browOn ? (st.nightMode ? 0.22 : 0.08) : 0;
+      brakeGlowMats.chmslBar.opacity = brakeActive ? 0.95 : 0;
+      brakeGlowMats.chmslHalo.opacity = brakeActive ? 0.78 : 0;
+      brakeGlowMats.asphaltGlow.opacity = brakeActive ? 0.28 : browOn && st.nightMode ? 0.06 : 0;
 
       const gaugeInt = cockpitCluster ? 0.04 : st.nightMode || st.engineRunning ? 0.65 : 0.12;
       for (let i = 0; i < rigged.gaugeMats.length; i++) {
@@ -4445,14 +4720,16 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         st.angelEyesColor !== prev.angelEyesColor ||
         st.headlightsOn !== prev.headlightsOn ||
         st.nightMode !== prev.nightMode ||
-        st.engineRunning !== prev.engineRunning
+        st.engineRunning !== prev.engineRunning ||
+        st.braking !== prev.braking ||
+        st.handbrake !== prev.handbrake
       ) {
         applyOptics(st);
       }
     });
 
     return unsub;
-  }, [car, baseDrivetrain, rigged, opticMaterials, cockpitCluster]);
+  }, [car, baseDrivetrain, rigged, opticMaterials, cockpitCluster, brakeGlowMats]);
 
   useEffect(() => {
     const st = useConfiguratorStore.getState();
@@ -4707,15 +4984,23 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
         (mountainDir === -1 && phys.worldS <= 0 && liveDriveMotion.distanceMeters > 80));
 
     const braking = brakeAmount > 0.05 || inMountainFinishStop;
+    const brakeLightsActive = braking || handbrake;
 
-    if (braking !== prevBrakingRef.current) {
-      prevBrakingRef.current = braking;
+    if (brakeLightsActive !== prevBrakingRef.current) {
+      prevBrakingRef.current = brakeLightsActive;
       const browOn = angelEyesOn || headlightsOn;
-      const tailInt = braking ? 7.4 : browOn ? (nightMode ? 2.8 : 1.3) : 0.1;
-      for (const mat of rigged.tailMats) {
-        mat.emissive.set(braking ? '#ff0816' : '#ff1224');
+      const tailInt = brakeLightsActive ? 9.0 : browOn ? 1.2 : 0.08;
+      const tailHex = brakeLightsActive ? '#ff0800' : '#cc0000';
+      for (let i = 0; i < rigged.tailMats.length; i++) {
+        const mat = rigged.tailMats[i];
+        mat.toneMapped = false;
+        mat.emissive.set(tailHex);
         mat.emissiveIntensity = tailInt;
       }
+      brakeGlowMats.sideHalo.opacity = brakeLightsActive ? 0.85 : browOn ? (nightMode ? 0.22 : 0.08) : 0;
+      brakeGlowMats.chmslBar.opacity = brakeLightsActive ? 0.95 : 0;
+      brakeGlowMats.chmslHalo.opacity = brakeLightsActive ? 0.78 : 0;
+      brakeGlowMats.asphaltGlow.opacity = brakeLightsActive ? 0.28 : browOn && nightMode ? 0.06 : 0;
     }
 
     let nextRpm: number;
@@ -5209,7 +5494,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     const nextBrakeHeat = stepBrakeRotorHeat(brakeHeatRef.current, braking, Math.abs(nextSpeed), dt);
     brakeHeatRef.current = nextBrakeHeat;
     liveDriveMotion.brakeHeat = nextBrakeHeat;
-    liveDriveMotion.brakingActive = braking;
+    liveDriveMotion.brakingActive = brakeLightsActive;
     liveDriveMotion.speedKmh = nextSpeed;
     liveDriveMotion.throttleAmount = effectiveThrottle ? throttleAmount : 0;
     liveDriveMotion.brakeAmount = brakeAmount;
@@ -5426,12 +5711,49 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       {/* Grounded Baked AO Contact Shadow attached to vehicle frame across all venues & roads (0 FPS cost, zero floating!) */}
       <GroundContactShadow carKey={car.id} opacity={0.65} y={0.015} />
 
+      {/* Zero-FPS-cost Additive Red Asphalt Reflection Plane beneath rear bumper (lights up on S / Space brake!) */}
+      <mesh
+        position={rigged.brakeGlowAnchors.asphaltPos}
+        rotation={[-Math.PI / 2, 0, 0]}
+        material={brakeGlowMats.asphaltGlow}
+        renderOrder={2}
+      >
+        <planeGeometry
+          args={[rigged.brakeGlowAnchors.asphaltWidth, rigged.brakeGlowAnchors.asphaltDepth]}
+        />
+      </mesh>
+
       {/* UNSPRUNG: All 4 Wheels, Tires, Rotors & Calipers Stay Grounded at Y=0 */}
       <primitive object={rigged.unsprungWrapper} />
 
       {/* SPRUNG CHASSIS: Lowers Smoothly with Air Suspension (Lights & Flames live in persistent VehicleLightRig!) */}
       <group ref={sprungRef}>
         <primitive object={rigged.sprungWrapper} />
+
+        {/* Left & Right Additive Brake Light Halos (daytime-vivid crimson flare, zero dynamic PointLights!) */}
+        <sprite
+          position={rigged.brakeGlowAnchors.leftPos}
+          scale={[0.82, 0.44, 1]}
+          material={brakeGlowMats.sideHalo}
+          renderOrder={4}
+        />
+        <sprite
+          position={rigged.brakeGlowAnchors.rightPos}
+          scale={[0.82, 0.44, 1]}
+          material={brakeGlowMats.sideHalo}
+          renderOrder={4}
+        />
+
+        {/* 3rd Brake Light (CHMSL) Rear-Facing LED Strip + Wide Soft Additive Halo */}
+        <group position={rigged.brakeGlowAnchors.chmslPos} rotation={[0, Math.PI, 0]}>
+          <mesh material={brakeGlowMats.chmslBar} renderOrder={4}>
+            <planeGeometry args={[rigged.brakeGlowAnchors.chmslWidth, 0.032]} />
+          </mesh>
+          <mesh position={[0, 0, 0.01]} material={brakeGlowMats.chmslHalo} renderOrder={4}>
+            <planeGeometry args={[rigged.brakeGlowAnchors.chmslWidth * 1.85, 0.22]} />
+          </mesh>
+        </group>
+
         <DynamicSpoilerSlot
           placement={rigged.spoilerPlacement}
           mountPivot={rigged.spoilerMountPivot}

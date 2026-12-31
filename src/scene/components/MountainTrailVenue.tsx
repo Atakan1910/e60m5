@@ -376,6 +376,21 @@ diffuseColor.rgb *= terAlbedo;`,
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
 roughnessFactor = clamp(mix(0.95, 0.92, rockMask) + (rockSample.r - 0.5) * 0.05, 0.86, 0.98);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+// View-space Mikkelsen derivative bump for craggy rock strata & soil relief (0 extra textures, zero UV stretch!)
+float rockReliefH = (rockSample.r * 0.65 + strata * 0.35) * rockMask * 0.32 + nFine * (1.0 - rockMask) * 0.06;
+vec3 dPosX = dFdx(-vViewPosition);
+vec3 dPosY = dFdy(-vViewPosition);
+vec3 r1 = cross(dPosY, normal);
+vec3 r2 = cross(normal, dPosX);
+float det = dot(dPosX, r1);
+float dHx = dFdx(rockReliefH);
+float dHy = dFdy(rockReliefH);
+vec3 surfGrad = sign(det) * (dHx * r1 + dHy * r2);
+normal = normalize(abs(det) * normal - surfGrad * 0.45);`,
       );
   };
 }
@@ -465,7 +480,7 @@ function buildTrailRoadTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-/** Alpha-cutout dashed amber mountain pass center divider texture (lifted +0.022 m along road normal) */
+/** Alpha-cutout weathered dashed amber mountain pass center divider texture (lifted +0.022 m along road normal) */
 function buildCenterDashTexture(): THREE.CanvasTexture | null {
   const pair = makeCanvas(64, 256);
   if (!pair) return null;
@@ -474,11 +489,81 @@ function buildCenterDashTexture(): THREE.CanvasTexture | null {
   ctx.fillStyle = '#e5c46b';
   // 46% painted dash, 54% transparent gap -> crisp alpine center dashes every 6 m
   ctx.fillRect(6, 12, 52, 118);
+  // Subtle asphalt aggregate wear speckles through weathered road paint
+  let seed = 3319;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return (seed >>> 16) / 65536;
+  };
+  for (let i = 0; i < 120; i++) {
+    ctx.clearRect(6 + rand() * 50, 12 + rand() * 116, 1.5 + rand() * 2.5, 1.5 + rand() * 3.5);
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
+  return tex;
+}
+
+/** Weathered white alpine road edge line texture with subtle aggregate wear */
+function buildEdgeLineTexture(): THREE.CanvasTexture | null {
+  const pair = makeCanvas(32, 256);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  ctx.fillStyle = '#e2ddd0';
+  ctx.fillRect(0, 0, 32, 256);
+  let seed = 8821;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return (seed >>> 16) / 65536;
+  };
+  for (let i = 0; i < 160; i++) {
+    const shade = Math.round(92 + rand() * 55);
+    ctx.fillStyle = `rgba(${shade}, ${shade - 4}, ${shade - 10}, ${0.22 + rand() * 0.34})`;
+    ctx.fillRect(rand() * 30, rand() * 252, 2 + rand() * 4, 2 + rand() * 6);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Procedural golden-hour Sun Glare & subtle horizontal anamorphic lens halo (AdditiveBlending, 0 FPS cost) */
+function buildSunGlareTexture(): THREE.CanvasTexture | null {
+  const s = 256;
+  const pair = makeCanvas(s, s);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  const cx = s * 0.5;
+  ctx.clearRect(0, 0, s, s);
+
+  // Soft wide golden atmospheric bloom
+  const halo = ctx.createRadialGradient(cx, cx, 2, cx, cx, cx);
+  halo.addColorStop(0.0, 'rgba(255, 248, 224, 1.0)');
+  halo.addColorStop(0.14, 'rgba(255, 218, 152, 0.85)');
+  halo.addColorStop(0.36, 'rgba(255, 172, 98, 0.36)');
+  halo.addColorStop(0.68, 'rgba(255, 140, 72, 0.10)');
+  halo.addColorStop(1.0, 'rgba(255, 128, 60, 0.0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, s, s);
+
+  // Subtle horizontal anamorphic golden lens flare streak
+  ctx.save();
+  ctx.translate(cx, cx);
+  ctx.scale(1.0, 0.12);
+  const streak = ctx.createRadialGradient(0, 0, 2, 0, 0, cx);
+  streak.addColorStop(0.0, 'rgba(255, 244, 210, 0.85)');
+  streak.addColorStop(0.35, 'rgba(255, 198, 124, 0.34)');
+  streak.addColorStop(1.0, 'rgba(255, 160, 88, 0.0)');
+  ctx.fillStyle = streak;
+  ctx.fillRect(-cx, -cx, s, s);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -500,16 +585,19 @@ function buildTrailRoadRoughnessTexture(): THREE.CanvasTexture | null {
       const i = (y * w + x) * 4;
       let val: number;
       if (edgeDist < 0.128) {
-        // Matte gravel/earth shoulders stay very rough
+        // Matte gravel/earth banket shoulders (roughness ~0.95)
         val = 244 + noise * 0.25;
       } else {
-        // Coarse micro-aggregate keeps sunlight naturally diffused (never plastic!)
-        const trackL = Math.exp(-Math.pow((u - 0.308) / 0.075, 2)) * 28;
-        const trackR = Math.exp(-Math.pow((u - 0.692) / 0.075, 2)) * 28;
-        const wearBand = Math.sin(y * 0.049 + u * 8.5) * 10;
-        val = 216 - trackL - trackR + wearBand + noise * 0.85;
+        // Worn tire-track strips glossier (~0.45 -> 115), coarse mid-lane (~0.72 -> 184), dusty edges matte (~0.88 -> 224)!
+        const trackMaskL = Math.exp(-Math.pow((u - 0.308) / 0.068, 2));
+        const trackMaskR = Math.exp(-Math.pow((u - 0.692) / 0.068, 2));
+        const trackMask = Math.min(1, trackMaskL + trackMaskR);
+        const edgeDust = edgeDist < 0.22 ? (0.22 - edgeDist) / 0.092 : 0;
+        const wearBand = Math.sin(y * 0.049 + u * 8.5) * 9;
+        const baseR = 186 + edgeDust * 40 - trackMask * 70;
+        val = baseR + wearBand + noise * 0.72;
       }
-      const c = Math.max(120, Math.min(254, Math.round(val)));
+      const c = Math.max(106, Math.min(254, Math.round(val)));
       data[i] = c;
       data[i + 1] = c;
       data[i + 2] = c;
@@ -1909,8 +1997,10 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
   const isWet = weatherMode === 'rain';
   const isSunset = timeOfDay === 'sunset' && !nightMode;
   const roadTex = useMemo(() => cachedMountainTex('mt4_road', buildTrailRoadTexture), []);
-  const centerDashTex = useMemo(() => cachedMountainTex('mt3_center_dash', buildCenterDashTexture), []);
-  const roadRoughTex = useMemo(() => cachedMountainTex('mt4_road_rough', buildTrailRoadRoughnessTexture), []);
+  const centerDashTex = useMemo(() => cachedMountainTex('mt4_center_dash', buildCenterDashTexture), []);
+  const edgeLineTex = useMemo(() => cachedMountainTex('mt4_edge_line', buildEdgeLineTexture), []);
+  const sunGlareTex = useMemo(() => cachedMountainTex('mt4_sun_glare', buildSunGlareTexture), []);
+  const roadRoughTex = useMemo(() => cachedMountainTex('mt5_road_rough', buildTrailRoadRoughnessTexture), []);
   const roadBumpTex = useMemo(() => cachedMountainTex('mt4_road_bump', buildTrailRoadBumpTexture), []);
   const roadNormalTex = useMemo(() => cachedMountainTex('mt4_road_normal', buildTrailRoadNormalTexture), []);
   const rockDetailTex = useMemo(() => cachedMountainTex('mt4_rock_detail', buildFracturedRockDetailTexture), []);
@@ -2165,6 +2255,26 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       roughness: 0.84,
       metalness: 0.04,
     });
+    const sunGlareCoreMat = new THREE.SpriteMaterial({
+      map: sunGlareTex ?? undefined,
+      color: '#ffe0a4',
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
+    const sunGlareStreakMat = new THREE.SpriteMaterial({
+      map: sunGlareTex ?? undefined,
+      color: '#ffae66',
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
 
     return {
       spruceTrunkGeo,
@@ -2203,8 +2313,10 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       chevronMat,
       checkeredMat,
       plazaMat,
+      sunGlareCoreMat,
+      sunGlareStreakMat,
     };
-  }, [rockDetailTex, spruceBarkTex, pineNeedleTex, rockTunnelTex, chevronTex, checkeredTex, parkingTex]);
+  }, [rockDetailTex, spruceBarkTex, pineNeedleTex, rockTunnelTex, chevronTex, checkeredTex, parkingTex, sunGlareTex]);
 
   // Synchronize sky dome, terrain snow & golden-hour foliage backlighting with weather & time-of-day
   useEffect(() => {
@@ -2255,6 +2367,19 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
     }
     assets.terrainUniforms.uSnowMix.value = weatherMode === 'snow' ? 0.82 : 0.0;
     assets.foliageUniforms.uWindAmp.value = weatherMode === 'rain' ? 1.45 : 1.0;
+    const glareMult = nightMode
+      ? 0
+      : weatherMode === 'rain'
+        ? 0.16
+        : weatherMode === 'fog'
+          ? 0.34
+          : weatherMode === 'snow'
+            ? 0.65
+            : isSunset
+              ? 1.15
+              : 1.0;
+    assets.sunGlareCoreMat.opacity = 0.76 * glareMult;
+    assets.sunGlareStreakMat.opacity = 0.42 * glareMult;
   }, [assets, nightMode, weatherMode, isSunset]);
 
   // Pre-allocated natural alpine color palettes (pines, shrubs, dry grass & warm fractured stone)
@@ -2376,6 +2501,8 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       assets.chevronMat.dispose();
       assets.checkeredMat.dispose();
       assets.plazaMat.dispose();
+      assets.sunGlareCoreMat.dispose();
+      assets.sunGlareStreakMat.dispose();
     };
   }, [curvedGeos, assets]);
 
@@ -2568,7 +2695,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
             if (r1 < 0.24) continue;
             const h2 = Math.sin(gs * 39.346 + side * 11.135) * 24634.6345;
             const r2 = h2 - Math.floor(h2);
-            const lat = side * (MOUNTAIN_ROAD_EDGE_X + 0.18 + r2 * r2 * 4.8);
+            const lat = side * (MOUNTAIN_ROAD_EDGE_X - 0.04 + r2 * r2 * 3.85);
             const slopeY = sampleMountainSlopeY(lat, gs, s.bank) - 0.05;
             const sc = 0.72 + r1 * 0.85;
             _dummy.position.set(s.x + cosH * lat, s.y + slopeY, s.z - sinH * lat);
@@ -2608,7 +2735,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
             if (r1 < 0.22) continue;
             const h2 = Math.sin(rs * 61.73 + side * 19.47) * 18231.112;
             const r2 = h2 - Math.floor(h2);
-            const lat = side * (MOUNTAIN_ROAD_EDGE_X - 0.22 + r2 * 1.45);
+            const lat = side * (MOUNTAIN_ROAD_EDGE_X - 0.48 + r2 * 1.45);
             const slopeY = sampleMountainSlopeY(lat, rs, s.bank) - 0.03;
             const sc = 0.78 + r1 * 1.15;
             _dummy.position.set(s.x + cosH * lat, s.y + slopeY, s.z - sinH * lat);
@@ -2878,11 +3005,35 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
 
   return (
     <group name="venue_mountain_trail" visible={active}>
-      {/* Procedural Golden Hour Sky Dome (with integrated horizon clouds) & 3-Layer Atmospheric Peaks */}
+      {/* Procedural Golden Hour Sky Dome (with integrated horizon clouds), Additive Sun Glare & 3-Layer Atmospheric Peaks */}
       <group ref={panoramaRef}>
         <mesh material={assets.skyMat} renderOrder={-10} frustumCulled={false}>
           <sphereGeometry args={[320, 32, 20]} />
         </mesh>
+
+        {/* Soft Multi-Layered Additive Sun Glare & Golden Anamorphic Valley Halo (0 FPS cost) */}
+        {!nightMode && (
+          <group
+            position={[
+              GOLDEN_SUN_DIR.x * 275,
+              GOLDEN_SUN_DIR.y * 275,
+              GOLDEN_SUN_DIR.z * 275,
+            ]}
+          >
+            <sprite
+              scale={[105, 105, 1]}
+              material={assets.sunGlareCoreMat}
+              renderOrder={-8}
+              frustumCulled={false}
+            />
+            <sprite
+              scale={[250, 96, 1]}
+              material={assets.sunGlareStreakMat}
+              renderOrder={-9}
+              frustumCulled={false}
+            />
+          </group>
+        )}
 
         {panoramaPeaks.map((pk, idx) => (
           <mesh
@@ -2902,7 +3053,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         ))}
       </group>
 
-      {/* Curved Winding 6.4 km Mountain Pass Asphalt & Co-Planar 1.4 m Shoulders (roughness 0.72 + micro-aggregate normalMap!) */}
+      {/* Curved Winding 6.4 km Mountain Pass Asphalt & Co-Planar 1.4 m Shoulders (0.45 worn tracks / 0.88 dusty edges + normalMap!) */}
       <mesh geometry={curvedGeos.road} receiveShadow frustumCulled={false}>
         <meshStandardMaterial
           map={roadTex ?? undefined}
@@ -2912,9 +3063,9 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
           bumpMap={roadBumpTex ?? undefined}
           bumpScale={0.018}
           color={isWet ? '#9aa3ae' : '#ffffff'}
-          roughness={isWet ? 0.22 : 0.72}
+          roughness={isWet ? 0.24 : 1.0}
           metalness={isWet ? 0.24 : 0.04}
-          envMapIntensity={isWet ? 1.55 : 0.78}
+          envMapIntensity={isWet ? 1.55 : 0.88}
           side={THREE.FrontSide}
           polygonOffset={true}
           polygonOffsetFactor={1}
@@ -2925,8 +3076,9 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       {/* Lifted 3D Road Markings (+0.022 m along local banked surface normal -> ZERO z-fighting!) */}
       <mesh geometry={curvedGeos.roadEdgeLines} receiveShadow frustumCulled={false}>
         <meshStandardMaterial
-          color="#dfd9cc"
-          roughness={0.76}
+          map={edgeLineTex ?? undefined}
+          color="#e5dfd2"
+          roughness={0.78}
           metalness={0.02}
           side={THREE.FrontSide}
         />
@@ -2994,15 +3146,17 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         </group>
       </group>
 
-      {/* Organic InstancedMesh Layered Pine / Spruce Trees (with dry lower branches, GPU wind & golden rim) */}
+      {/* Organic InstancedMesh Layered Pine / Spruce Trees (cast crisp ±28m shadow frustum shadows!) */}
       <instancedMesh
         ref={spruceTrunksRef}
         args={[assets.spruceTrunkGeo, assets.spruceTrunkMat, MAX_VISIBLE_SPRUCE]}
+        castShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={spruceCrownsRef}
         args={[assets.spruceCrownGeo, assets.spruceCrownMat, MAX_VISIBLE_SPRUCE]}
+        castShadow
         frustumCulled={false}
       />
 
@@ -3041,15 +3195,17 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         frustumCulled={false}
       />
 
-      {/* Sharp-Curve-ONLY Outside Corrugated Steel W-Beam Guardrails (InstancedMesh) */}
+      {/* Sharp-Curve-ONLY Outside Corrugated Steel W-Beam Guardrails (cast sharp shadows onto asphalt!) */}
       <instancedMesh
         ref={railBeamsRef}
         args={[assets.railBeamGeo, assets.guardrailMat, MAX_SHARP_RAIL_SLOTS]}
+        castShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={railPostsRef}
         args={[assets.railPostGeo, assets.darkSteelMat, MAX_SHARP_RAIL_SLOTS]}
+        castShadow
         frustumCulled={false}
       />
 

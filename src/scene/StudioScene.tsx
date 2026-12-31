@@ -1,12 +1,10 @@
 import { memo, Suspense, useDeferredValue, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import {
-  Environment,
-  Lightformer,
-  OrbitControls,
-} from '@react-three/drei';
-import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import { OrbitControls } from '@react-three/drei';
+import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing';
+import { ToneMappingMode } from 'postprocessing';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getCarById } from '../config/bmwFleet';
 import { getCameraPreset, getSeatPreset, type SeatId } from '../config/e60Config';
@@ -26,6 +24,7 @@ import { WeatherEffects3D } from './components/WeatherEffects3D';
 import { DrivingVfx3D } from './components/DrivingVfx3D';
 import { GhostCarStage } from './components/GhostCarStage';
 import { ShowroomCharacter } from './components/ShowroomCharacter';
+import { upgradeFlatSceneMaterials } from './pbrTextures';
 
 const CANVAS_DPR: [number, number] = [1, 1.25];
 
@@ -799,11 +798,11 @@ const VehicleLightRig = memo(function VehicleLightRig() {
     // Single multiplexed utility pointLight: prioritizes Brake -> Cabin Dome -> Hood -> Trunk
     const uLight = utilLightRef.current;
     if (uLight) {
-      if (st.braking) {
+      if (st.braking || liveDriveMotion.brakingActive) {
         uLight.position.set(0, 0.42, -(car.lengthMeters * 0.5) - 0.85);
-        uLight.color.set('#ff1020');
-        uLight.distance = 6.2;
-        uLight.intensity = 2.4;
+        uLight.color.set('#ff0c00');
+        uLight.distance = 6.8;
+        uLight.intensity = 3.2;
       } else if (st.seatedSeat !== 'none') {
         uLight.position.set(0, 1.32, -0.25);
         uLight.color.set('#ffe9ce');
@@ -1150,25 +1149,35 @@ const SceneAtmosphere = memo(function SceneAtmosphere({
   return null;
 });
 
-const SHADOW_MAP_SIZE_PERF: [number, number] = [512, 512];
-const SHADOW_MAP_SIZE_ULTRA: [number, number] = [1024, 1024];
+const SHADOW_MAP_SIZE_PERF: [number, number] = [1024, 1024];
+const SHADOW_MAP_SIZE_ULTRA: [number, number] = [2048, 2048];
+const SHADOW_FRUSTUM_HALF = 28;
+const _sunDirScratch = new THREE.Vector3();
+const _sunRightScratch = new THREE.Vector3();
+const _sunUpScratch = new THREE.Vector3();
 // Overhead automotive softbox light strips (3 parallel studio/sky highlight bands)
 const LF_TOP_CENTER_POS: [number, number, number] = [0, 7.6, 0];
 const LF_TOP_CENTER_ROT: [number, number, number] = [Math.PI / 2, 0, 0];
-const LF_TOP_CENTER_SCALE: [number, number, number] = [20, 2.2, 1];
+const LF_TOP_CENTER_SCALE: [number, number, number] = [20, 2.4, 1];
 const LF_TOP_LEFT_POS: [number, number, number] = [-4.6, 6.8, 0.5];
 const LF_TOP_LEFT_ROT: [number, number, number] = [Math.PI / 2, 0.24, 0];
-const LF_TOP_LEFT_SCALE: [number, number, number] = [18, 1.5, 1];
+const LF_TOP_LEFT_SCALE: [number, number, number] = [18, 1.6, 1];
 const LF_TOP_RIGHT_POS: [number, number, number] = [4.6, 6.8, -0.5];
 const LF_TOP_RIGHT_ROT: [number, number, number] = [Math.PI / 2, -0.24, 0];
-const LF_TOP_RIGHT_SCALE: [number, number, number] = [18, 1.5, 1];
-// Horizon sun warm key strip vs opposite cool sky fill strip
-const LF_SUN_HORIZON_POS: [number, number, number] = [11.5, 2.2, 7.5];
-const LF_SUN_HORIZON_ROT: [number, number, number] = [0, -Math.PI * 0.62, 0];
-const LF_SUN_HORIZON_SCALE: [number, number, number] = [16, 2.0, 1];
-const LF_COOL_FILL_POS: [number, number, number] = [-11.5, 2.8, -6.5];
-const LF_COOL_FILL_ROT: [number, number, number] = [0, Math.PI * 0.38, 0];
-const LF_COOL_FILL_SCALE: [number, number, number] = [18, 3.2, 1];
+const LF_TOP_RIGHT_SCALE: [number, number, number] = [18, 1.6, 1];
+// High-contrast golden sun horizon key strip + opposite cool sky dome fill (prevents dark/black cars from flattening!)
+const LF_SUN_HORIZON_POS: [number, number, number] = [-12.5, 2.6, 9.5];
+const LF_SUN_HORIZON_ROT: [number, number, number] = [0, Math.PI * 0.34, 0];
+const LF_SUN_HORIZON_SCALE: [number, number, number] = [18, 2.6, 1];
+const LF_SUN_SIDE_POS: [number, number, number] = [11.5, 2.2, 7.5];
+const LF_SUN_SIDE_ROT: [number, number, number] = [0, -Math.PI * 0.62, 0];
+const LF_SUN_SIDE_SCALE: [number, number, number] = [16, 2.0, 1];
+const LF_COOL_FILL_POS: [number, number, number] = [12.0, 3.8, -8.5];
+const LF_COOL_FILL_ROT: [number, number, number] = [0, -Math.PI * 0.32, 0];
+const LF_COOL_FILL_SCALE: [number, number, number] = [20, 4.2, 1];
+const LF_SKY_DOME_RING_POS: [number, number, number] = [0, 9.5, 0];
+const LF_SKY_DOME_RING_ROT: [number, number, number] = [Math.PI / 2, 0, 0];
+const LF_SKY_DOME_RING_SCALE: [number, number, number] = [22, 22, 1];
 const LF_FRONT_HORIZON_POS: [number, number, number] = [0, 1.5, 12.5];
 const LF_FRONT_HORIZON_ROT: [number, number, number] = [0, Math.PI, 0];
 const LF_FRONT_HORIZON_SCALE: [number, number, number] = [24, 1.6, 1];
@@ -1284,8 +1293,8 @@ const AtmosphericSkyDome = memo(function AtmosphericSkyDome({
 });
 
 /**
- * Single sun/key directionalLight with narrow car-focused PCFSoft shadow frustum that smoothly
- * tracks liveDriveMotion.laneX/laneY — razor-sharp soft shadows on the car with ZERO extra lights!
+ * Single sun/key directionalLight with texel-snapped ±28m vehicle-following PCFSoft shadow frustum.
+ * Eliminates shadow edge crawl/shimmer while keeping car, guardrail & pine shadows razor-sharp at 60 FPS!
  */
 const SunKeyLight = memo(function SunKeyLight({
   offset,
@@ -1302,7 +1311,7 @@ const SunKeyLight = memo(function SunKeyLight({
 }) {
   const lightRef = useRef<THREE.DirectionalLight>(null);
   const targetObj = useMemo(() => new THREE.Object3D(), []);
-  const lastLightPosRef = useRef<[number, number, number, number, number, number]>([
+  const lastSnapRef = useRef<[number, number, number, number, number, number]>([
     Number.NaN,
     Number.NaN,
     Number.NaN,
@@ -1313,29 +1322,61 @@ const SunKeyLight = memo(function SunKeyLight({
 
   useFrame(() => {
     const cx = liveDriveMotion.x;
-    const cy = liveDriveMotion.y;
+    const cy = liveDriveMotion.y + 0.4;
     const cz = liveDriveMotion.z;
-    const last = lastLightPosRef.current;
+
+    // Build orthonormal light-space basis & snap shadow frustum center to exact shadow-map texel grid!
+    _sunDirScratch.set(offset[0], offset[1], offset[2]);
+    const rawLen = _sunDirScratch.length() || 1;
+    _sunDirScratch.divideScalar(rawLen);
+    _sunRightScratch.crossVectors(_worldYAxis, _sunDirScratch);
+    if (_sunRightScratch.lengthSq() < 1e-6) {
+      _sunRightScratch.set(1, 0, 0);
+    } else {
+      _sunRightScratch.normalize();
+    }
+    _sunUpScratch.crossVectors(_sunDirScratch, _sunRightScratch).normalize();
+
+    const mapRes = isUltra ? SHADOW_MAP_SIZE_ULTRA[0] : SHADOW_MAP_SIZE_PERF[0];
+    const texelSize = (SHADOW_FRUSTUM_HALF * 2) / mapRes;
+    const dotR = cx * _sunRightScratch.x + cy * _sunRightScratch.y + cz * _sunRightScratch.z;
+    const dotU = cx * _sunUpScratch.x + cy * _sunUpScratch.y + cz * _sunUpScratch.z;
+    const dotL = cx * _sunDirScratch.x + cy * _sunDirScratch.y + cz * _sunDirScratch.z;
+    const snapR = Math.round(dotR / texelSize) * texelSize;
+    const snapU = Math.round(dotU / texelSize) * texelSize;
+
+    const tx = _sunRightScratch.x * snapR + _sunUpScratch.x * snapU + _sunDirScratch.x * dotL;
+    const ty = _sunRightScratch.y * snapR + _sunUpScratch.y * snapU + _sunDirScratch.y * dotL;
+    const tz = _sunRightScratch.z * snapR + _sunUpScratch.z * snapU + _sunDirScratch.z * dotL;
+
+    // Keep shadow camera at least 48m from snapped car target so ±28m frustum never clips tall roadside trees
+    const lightDist = Math.max(48, rawLen);
+    const lx = tx + _sunDirScratch.x * lightDist;
+    const ly = ty + _sunDirScratch.y * lightDist;
+    const lz = tz + _sunDirScratch.z * lightDist;
+
+    const last = lastSnapRef.current;
     if (
-      last[0] === cx &&
-      last[1] === cy &&
-      last[2] === cz &&
-      last[3] === offset[0] &&
-      last[4] === offset[1] &&
-      last[5] === offset[2]
+      last[0] === tx &&
+      last[1] === ty &&
+      last[2] === tz &&
+      last[3] === lx &&
+      last[4] === ly &&
+      last[5] === lz
     ) {
       return;
     }
-    last[0] = cx;
-    last[1] = cy;
-    last[2] = cz;
-    last[3] = offset[0];
-    last[4] = offset[1];
-    last[5] = offset[2];
-    targetObj.position.set(cx, cy + 0.4, cz);
+    last[0] = tx;
+    last[1] = ty;
+    last[2] = tz;
+    last[3] = lx;
+    last[4] = ly;
+    last[5] = lz;
+
+    targetObj.position.set(tx, ty, tz);
     targetObj.updateMatrixWorld();
     if (lightRef.current) {
-      lightRef.current.position.set(cx + offset[0], cy + offset[1], cz + offset[2]);
+      lightRef.current.position.set(lx, ly, lz);
     }
   }, -3);
 
@@ -1350,89 +1391,106 @@ const SunKeyLight = memo(function SunKeyLight({
         color={color}
         castShadow={shadowsEnabled}
         shadow-mapSize={isUltra ? SHADOW_MAP_SIZE_ULTRA : SHADOW_MAP_SIZE_PERF}
-        shadow-camera-left={-7.4}
-        shadow-camera-right={7.4}
-        shadow-camera-top={7.4}
-        shadow-camera-bottom={-7.4}
+        shadow-camera-left={-SHADOW_FRUSTUM_HALF}
+        shadow-camera-right={SHADOW_FRUSTUM_HALF}
+        shadow-camera-top={SHADOW_FRUSTUM_HALF}
+        shadow-camera-bottom={-SHADOW_FRUSTUM_HALF}
         shadow-camera-near={1}
-        shadow-camera-far={44}
-        shadow-bias={-0.00035}
+        shadow-camera-far={110}
+        shadow-bias={-0.0004}
         shadow-normalBias={0.025}
       />
     </>
   );
 });
 
-/** Baked ONCE for the entire session (256px PMREM) — NEVER re-bakes on venue, timeOfDay, tab, or quality changes! */
+/**
+ * RoomEnvironment + PMREMGenerator IBL environment map baked ONCE into `scene.environment`.
+ * Augmented with automotive overhead softboxes, alpine sky ring & warm/cool horizon fill
+ * so metallic, chrome, and clearcoat surfaces reflect rich 360° studio surroundings with ZERO re-bakes!
+ */
 const StudioEnvironment = memo(function StudioEnvironment() {
-  return (
-    <Environment resolution={256} frames={1}>
-      {/* 3 crisp overhead automotive softbox strips for razor-sharp hood & roofline specular highlights */}
-      <Lightformer
-        form="rect"
-        intensity={2.6}
-        position={LF_TOP_CENTER_POS}
-        rotation={LF_TOP_CENTER_ROT}
-        scale={LF_TOP_CENTER_SCALE}
-        color="#f5f9ff"
-      />
-      <Lightformer
-        form="rect"
-        intensity={1.95}
-        position={LF_TOP_LEFT_POS}
-        rotation={LF_TOP_LEFT_ROT}
-        scale={LF_TOP_LEFT_SCALE}
-        color="#fff3e2"
-      />
-      <Lightformer
-        form="rect"
-        intensity={1.85}
-        position={LF_TOP_RIGHT_POS}
-        rotation={LF_TOP_RIGHT_ROT}
-        scale={LF_TOP_RIGHT_SCALE}
-        color="#dcecff"
-      />
-      {/* Warm sun-side horizon specular strip */}
-      <Lightformer
-        form="rect"
-        intensity={2.45}
-        position={LF_SUN_HORIZON_POS}
-        rotation={LF_SUN_HORIZON_ROT}
-        scale={LF_SUN_HORIZON_SCALE}
-        color="#ffe2b8"
-      />
-      {/* Opposite cool sky fill strip */}
-      <Lightformer
-        form="rect"
-        intensity={1.25}
-        position={LF_COOL_FILL_POS}
-        rotation={LF_COOL_FILL_ROT}
-        scale={LF_COOL_FILL_SCALE}
-        color="#8ec0ff"
-      />
-      {/* Subtle front horizon rim highlight */}
-      <Lightformer
-        form="rect"
-        intensity={1.15}
-        position={LF_FRONT_HORIZON_POS}
-        rotation={LF_FRONT_HORIZON_ROT}
-        scale={LF_FRONT_HORIZON_SCALE}
-        color="#f8efe2"
-      />
-      {/* Dark lower hemisphere asphalt bounce to give lower fenders realistic weight & contrast */}
-      <Lightformer
-        form="rect"
-        intensity={0.22}
-        position={LF_GROUND_POS}
-        rotation={LF_GROUND_ROT}
-        scale={LF_GROUND_SCALE}
-        color="#10141c"
-      />
-    </Environment>
-  );
+  const { gl, scene } = useThree();
+
+  useEffect(() => {
+    const pmremGenerator = new THREE.PMREMGenerator(gl);
+    pmremGenerator.compileEquirectangularShader();
+
+    const roomEnv = new RoomEnvironment();
+    const rectGeo = new THREE.PlaneGeometry(1, 1);
+    const ringGeo = new THREE.RingGeometry(0.32, 0.5, 48);
+
+    const addPanel = (
+      geo: THREE.BufferGeometry,
+      hex: string,
+      intensity: number,
+      pos: [number, number, number],
+      rot: [number, number, number],
+      scale: [number, number, number],
+    ) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(hex).multiplyScalar(intensity),
+        side: THREE.DoubleSide,
+      });
+      const panel = new THREE.Mesh(geo, mat);
+      panel.position.set(pos[0], pos[1], pos[2]);
+      panel.rotation.set(rot[0], rot[1], rot[2]);
+      panel.scale.set(scale[0], scale[1], scale[2]);
+      roomEnv.add(panel);
+    };
+
+    // Cool alpine upper sky dome ring + 3 overhead automotive softboxes + warm/cool horizon strips
+    addPanel(ringGeo, '#79a8e0', 2.0, LF_SKY_DOME_RING_POS, LF_SKY_DOME_RING_ROT, LF_SKY_DOME_RING_SCALE);
+    addPanel(rectGeo, '#f7fbff', 2.8, LF_TOP_CENTER_POS, LF_TOP_CENTER_ROT, LF_TOP_CENTER_SCALE);
+    addPanel(rectGeo, '#fff1d8', 2.1, LF_TOP_LEFT_POS, LF_TOP_LEFT_ROT, LF_TOP_LEFT_SCALE);
+    addPanel(rectGeo, '#d4e8ff', 1.95, LF_TOP_RIGHT_POS, LF_TOP_RIGHT_ROT, LF_TOP_RIGHT_SCALE);
+    addPanel(rectGeo, '#ffd9a0', 3.6, LF_SUN_HORIZON_POS, LF_SUN_HORIZON_ROT, LF_SUN_HORIZON_SCALE);
+    addPanel(rectGeo, '#ffe6c0', 2.1, LF_SUN_SIDE_POS, LF_SUN_SIDE_ROT, LF_SUN_SIDE_SCALE);
+    addPanel(rectGeo, '#7eb4f0', 1.55, LF_COOL_FILL_POS, LF_COOL_FILL_ROT, LF_COOL_FILL_SCALE);
+    addPanel(rectGeo, '#f8efe2', 1.3, LF_FRONT_HORIZON_POS, LF_FRONT_HORIZON_ROT, LF_FRONT_HORIZON_SCALE);
+    addPanel(rectGeo, '#10141c', 0.22, LF_GROUND_POS, LF_GROUND_ROT, LF_GROUND_SCALE);
+
+    const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+
+    roomEnv.dispose();
+    pmremGenerator.dispose();
+
+    return () => {
+      if (scene.environment === envRT.texture) {
+        scene.environment = null;
+      }
+      envRT.dispose();
+    };
+  }, [gl, scene]);
+
+  return null;
 });
 
-/** Isolated selective Bloom pass (threshold 1.15: only headlights, taillights, neon & specular sun glints!) */
+/**
+ * Event-driven PBR upgrade safety net: ensures newly mounted venues or loaded GLB sub-meshes
+ * never retain flat opaque MeshBasicMaterial or untextured MeshStandardMaterial surfaces.
+ */
+const ScenePbrAuditBridge = memo(function ScenePbrAuditBridge({
+  venueId,
+}: {
+  venueId: SceneVenueId;
+}) {
+  const { scene } = useThree();
+  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
+  const glbReport = useConfiguratorStore((s) => s.glbReport);
+
+  useEffect(() => {
+    const rafId = requestAnimationFrame(() => {
+      upgradeFlatSceneMaterials(scene);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [scene, venueId, activeCarId, glbReport]);
+
+  return null;
+});
+
+/** Isolated selective Bloom + ACESFilmic ToneMapping pass (threshold 1.15: only emissive lights & glints!) */
 const StudioPostProcessing = memo(function StudioPostProcessing({
   isUltra,
   nightMode,
@@ -1454,6 +1512,7 @@ const StudioPostProcessing = memo(function StudioPostProcessing({
         intensity={nightMode ? 0.56 : 0.45}
         radius={0.52}
       />
+      <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
     </EffectComposer>
   );
 });
@@ -1462,7 +1521,8 @@ const StudioPostProcessing = memo(function StudioPostProcessing({
  * Freezes shadow-map re-rendering in static showroom once the car & doors settle
  * (eliminates the entire shadow depth pass on idle showroom frames!), while keeping
  * real-time shadow updates active during driving or panel/suspension animations.
- * Also applies quality-matched DPR (1x in Balanced, up to 1.25x in Ultra) without remounting Canvas.
+ * Also applies quality-matched DPR (1x in Balanced, up to 1.25x in Ultra) and guarantees
+ * ACESFilmicToneMapping + sRGB output color space on the WebGLRenderer.
  */
 const RendererQualityBridge = memo(function RendererQualityBridge({
   isUltra,
@@ -1477,6 +1537,9 @@ const RendererQualityBridge = memo(function RendererQualityBridge({
   const dirtyUntilRef = useRef(0);
 
   useEffect(() => {
+    gl.toneMapping = THREE.ACESFilmicToneMapping;
+    gl.toneMappingExposure = CANVAS_GL_CONFIG.toneMappingExposure;
+    gl.outputColorSpace = THREE.SRGBColorSpace;
     const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     gl.setPixelRatio(Math.min(nativeDpr, isUltra ? 1.25 : 1));
   }, [gl, isUltra]);
@@ -1835,10 +1898,10 @@ const StudioWorld = memo(function StudioWorld() {
         : effectiveNight
           ? 0.52
           : isMountain
-            ? 0.92
+            ? 1.08
             : isSunset
-              ? 0.88
-              : 1.0;
+              ? 0.96
+              : 1.05;
 
   // Open-air Sky Gradient Dome (Mountain uses its own 360° alpine sky dome; indoor venues skip it)
   const useAtmosphericSky =
@@ -1918,6 +1981,7 @@ const StudioWorld = memo(function StudioWorld() {
         isStaticShowroom={drivingMode === 'static'}
         shadowsEnabled={shadowsEnabled}
       />
+      <ScenePbrAuditBridge venueId={effectiveVenue} />
 
       <StudioVenues
         venueId={effectiveVenue}
