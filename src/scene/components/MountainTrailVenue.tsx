@@ -51,15 +51,334 @@ const TUNNEL_RIBBON_SLICES = 36;
 const MAX_VISIBLE_SPRUCE = 220;
 const MAX_VISIBLE_BOULDERS = 115;
 const MAX_VISIBLE_BUSHES = 145;
+const MAX_VISIBLE_GRASS = 190;
+const MAX_VISIBLE_GRAVEL = 160;
+const MAX_VISIBLE_BOLLARDS = 84;
 /** Guardrail beams & posts are instanced ONLY on the outside of sharp curves (|curvature| > threshold) */
 const MAX_SHARP_RAIL_SLOTS = 72;
 const SHARP_RAIL_STEP_M = 4.2;
+const BOLLARD_SPACING_M = 16.0;
 const CHEVRON_SLOTS = 14;
 const CHEVRON_SPACING = 16;
-const CLOUD_COUNT = 44;
 const MOTES_COUNT = 56;
 const INIT_MIN_S = -100;
 const INIT_MAX_S = 220;
+
+/** Normalized low-angle golden hour sun direction matching StudioScene KEY_POS_MOUNTAIN_GOLDEN */
+const GOLDEN_SUN_DIR = new THREE.Vector3(-19.2, 5.2, 14.8).normalize();
+const DRY_ROAD_NORMAL_SCALE = new THREE.Vector2(0.54, 0.54);
+const WET_ROAD_NORMAL_SCALE = new THREE.Vector2(0.24, 0.24);
+
+// ==================== PROCEDURAL GOLDEN HOUR SKY & PBR SHADERS ====================
+const MOUNTAIN_SKY_VERT = /* glsl */ `
+varying vec3 vSkyDir;
+void main() {
+  vSkyDir = normalize(position);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const MOUNTAIN_SKY_FRAG = /* glsl */ `
+uniform vec3 uZenithColor;
+uniform vec3 uMidSkyColor;
+uniform vec3 uHorizonColor;
+uniform vec3 uGroundFogColor;
+uniform vec3 uSunGlowWarm;
+uniform vec3 uSunGlowDeep;
+uniform vec3 uSunDir;
+uniform float uTime;
+uniform float uSunStrength;
+uniform float uCloudOpacity;
+varying vec3 vSkyDir;
+
+float skyHash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float skyNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = skyHash(i);
+  float b = skyHash(i + vec2(1.0, 0.0));
+  float c = skyHash(i + vec2(0.0, 1.0));
+  float d = skyHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float skyFbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.52;
+  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 4; i++) {
+    v += a * skyNoise(p);
+    p = rot * p * 2.03 + vec2(13.7, 7.3);
+    a *= 0.48;
+  }
+  return v;
+}
+
+void main() {
+  vec3 dir = normalize(vSkyDir);
+  float h = dir.y;
+
+  // Base vertical atmospheric gradient: horizon warm cream (#E6CEB5) -> mid bridge -> afternoon zenith (#4A6B94)
+  vec3 col;
+  if (h >= 0.0) {
+    float tMid = smoothstep(0.0, 0.22, h);
+    float tZen = smoothstep(0.14, 0.78, h);
+    col = mix(uHorizonColor, uMidSkyColor, tMid);
+    col = mix(col, uZenithColor, tZen);
+  } else {
+    // Seamless blend into FogExp2 (#D8C5B0) below horizon
+    float tDown = smoothstep(0.0, -0.18, h);
+    col = mix(uHorizonColor, uGroundFogColor, tDown);
+  }
+
+  // Low-angle directional golden-amber solar scattering (#FFD59A -> #FFA05E)
+  vec3 sunDir = normalize(uSunDir);
+  float sunCos = max(dot(dir, sunDir), 0.0);
+  float horizBand = smoothstep(-0.08, 0.14, h) * (1.0 - smoothstep(0.18, 0.72, h));
+  float broadAmber = pow(sunCos, 3.2) * 0.52 * horizBand;
+  float warmHalo = pow(sunCos, 18.0) * 0.62 * smoothstep(-0.05, 0.08, h);
+  float coreGlow = pow(sunCos, 140.0) * 0.95 * smoothstep(-0.02, 0.04, h);
+  float sunDisc = smoothstep(0.9978, 0.9994, sunCos) * smoothstep(-0.01, 0.02, h);
+
+  col = mix(col, uSunGlowDeep, clamp(broadAmber * uSunStrength, 0.0, 0.75));
+  col += uSunGlowWarm * (warmHalo + coreGlow) * uSunStrength;
+  col += vec3(1.0, 0.95, 0.84) * sunDisc * 1.15 * uSunStrength;
+
+  // Integrated translucent horizon-layered sky clouds (zero sphere/disk cloud meshes!)
+  if (h > 0.005 && uCloudOpacity > 0.01) {
+    vec2 projUV = dir.xz / (h + 0.16);
+    vec2 wind = vec2(uTime * 0.0075, uTime * 0.0032);
+    float n1 = skyFbm(projUV * 0.52 + wind);
+    float n2 = skyFbm(projUV * 1.18 - wind * 0.55 + vec2(4.2, -2.7));
+    float cloudShape = smoothstep(0.42, 0.78, n1 * 0.68 + n2 * 0.36);
+
+    // Stratify clouds gently above horizon & fade out toward zenith and horizon haze
+    float cloudBand = smoothstep(0.015, 0.15, h) * (1.0 - smoothstep(0.42, 0.84, h));
+    float cloudAlpha = cloudShape * cloudBand * uCloudOpacity;
+
+    // Warm golden sunlit rim on clouds near sun azimuth, soft muted mauve-slate undersides
+    vec3 cloudShadow = mix(uMidSkyColor * 0.82, uHorizonColor * 0.88, 0.45);
+    vec3 cloudLit = mix(vec3(0.98, 0.93, 0.86), uSunGlowWarm, 0.55);
+    vec3 cloudRim = mix(cloudLit, uSunGlowDeep, 0.35);
+    float sunSilver = pow(sunCos, 5.0) * 0.65 + smoothstep(0.42, 0.72, n2) * 0.35;
+    vec3 cloudCol = mix(cloudShadow, cloudRim, clamp(sunSilver * (0.45 + 0.55 * uSunStrength), 0.0, 1.0));
+    col = mix(col, cloudCol, clamp(cloudAlpha, 0.0, 0.78));
+  }
+
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+interface FoliageShaderUniforms {
+  uTime: { value: number };
+  uSunDir: { value: THREE.Vector3 };
+  uRimStrength: { value: number };
+  uWindAmp: { value: number };
+}
+
+/**
+ * Injects zero-CPU GPU wind sway + golden-hour subsurface/rim sun translucency into
+ * InstancedMesh foliage MeshStandardMaterials (pines, alpine shrubs & dry roadside grass).
+ */
+function applyFoliageWindRimShader(
+  mat: THREE.MeshStandardMaterial,
+  uniforms: FoliageShaderUniforms,
+  swayScale: number,
+  heightNorm: number,
+  cacheKey: string,
+): void {
+  mat.customProgramCacheKey = () => cacheKey;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uSunDir = uniforms.uSunDir;
+    shader.uniforms.uRimStrength = uniforms.uRimStrength;
+    shader.uniforms.uWindAmp = uniforms.uWindAmp;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uTime;
+uniform float uWindAmp;
+varying vec3 vFolWorldPos;
+varying vec3 vFolWorldNormal;
+varying float vFolHeightT;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+float folHt = clamp(position.y / ${heightNorm.toFixed(2)}, 0.0, 1.0);
+vFolHeightT = folHt;
+vec3 instOrigin = vec3(0.0);
+#ifdef USE_INSTANCING
+  instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+#endif
+float windPhase = uTime * 1.45 + instOrigin.x * 0.27 + instOrigin.z * 0.23 + position.y * 0.45;
+float sway = (sin(windPhase) * 0.72 + sin(windPhase * 2.15 + 1.3) * 0.28) * uWindAmp * ${swayScale.toFixed(3)} * folHt * folHt;
+transformed.x += sway;
+transformed.z += sway * 0.62;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vec4 folWp = vec4(transformed, 1.0);
+vec3 folWn = objectNormal;
+#ifdef USE_INSTANCING
+  folWp = instanceMatrix * folWp;
+  folWn = mat3(instanceMatrix) * folWn;
+#endif
+folWp = modelMatrix * folWp;
+vFolWorldPos = folWp.xyz;
+vFolWorldNormal = normalize(mat3(modelMatrix) * folWn);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uSunDir;
+uniform float uRimStrength;
+varying vec3 vFolWorldPos;
+varying vec3 vFolWorldNormal;
+varying float vFolHeightT;`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `vec3 folViewDir = normalize(cameraPosition - vFolWorldPos);
+vec3 folN = normalize(vFolWorldNormal);
+vec3 folSun = normalize(uSunDir);
+float backLight = pow(clamp(dot(folViewDir, -folSun), 0.0, 1.0), 3.0);
+float rimFresnel = pow(1.0 - abs(dot(folN, folViewDir)), 2.2);
+float sunWrap = clamp(dot(folN, folSun) * 0.55 + 0.45, 0.0, 1.0);
+float sssFactor = (backLight * 0.52 + rimFresnel * sunWrap * 0.48) * (0.35 + 0.65 * vFolHeightT) * uRimStrength;
+outgoingLight += diffuseColor.rgb * vec3(1.18, 0.92, 0.48) * sssFactor * 0.72;
+#include <opaque_fragment>`,
+      );
+  };
+}
+
+interface TerrainSlopeUniforms {
+  uRockDetailMap: { value: THREE.Texture | null };
+  uSnowMix: { value: number };
+}
+
+/**
+ * World-space triplanar + slope-based PBR shader for split cliff & valley terrain ribbons.
+ * Eliminates stretched vertical UV streaks completely:
+ * - Steep slopes: fractured warm brown/grey alpine rock (roughness ~0.92) with geological strata
+ * - Flat/gentle slopes: organic alpine soil, sun-dried golden grass & muted conifer green blend
+ */
+function applySlopeTerrainShader(
+  mat: THREE.MeshStandardMaterial,
+  uniforms: TerrainSlopeUniforms,
+): void {
+  mat.customProgramCacheKey = () => 'mt_slope_triplanar_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRockDetailMap = uniforms.uRockDetailMap;
+    shader.uniforms.uSnowMix = uniforms.uSnowMix;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTerWorldPos;
+varying vec3 vTerWorldNormal;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vTerWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vTerWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uRockDetailMap;
+uniform float uSnowMix;
+varying vec3 vTerWorldPos;
+varying vec3 vTerWorldNormal;
+
+float terHash2(vec2 p) {
+  p = fract(p * vec2(234.34, 435.345));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+
+float terNoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(terHash2(i), terHash2(i + vec2(1.0, 0.0)), u.x),
+    mix(terHash2(i + vec2(0.0, 1.0)), terHash2(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `vec3 tN = normalize(vTerWorldNormal);
+float slope = 1.0 - clamp(tN.y, 0.0, 1.0);
+
+// World-space triplanar sampling eliminates vertical stretching on steep cliff walls
+vec3 triW = pow(abs(tN), vec3(4.0));
+triW /= max(triW.x + triW.y + triW.z, 0.0001);
+vec3 wp = vTerWorldPos;
+vec3 rockXY = texture2D(uRockDetailMap, wp.xy * 0.145).rgb;
+vec3 rockZY = texture2D(uRockDetailMap, wp.zy * 0.145).rgb;
+vec3 rockXZ = texture2D(uRockDetailMap, wp.xz * 0.145).rgb;
+vec3 rockSample = rockXY * triW.z + rockZY * triW.x + rockXZ * triW.y;
+
+// Multi-scale world noise for organic meadow, dry grass, soil & geological rock strata
+float nMacro = terNoise2(wp.xz * 0.038);
+float nMid = terNoise2(wp.xz * 0.14 + vec2(19.4, -7.2));
+float nFine = terNoise2(wp.xz * 0.42 + vec2(-5.1, 11.8));
+float strata = sin(wp.y * 0.62 + nMacro * 4.5 + rockSample.g * 1.4) * 0.5 + 0.5;
+
+// Steep slope fractured alpine rock palette (physically-based linear RGB: warm brown-grey granite & shale)
+vec3 rockCrevice = vec3(0.045, 0.036, 0.030);
+vec3 rockWarm = vec3(0.165, 0.128, 0.096);
+vec3 rockSlate = vec3(0.135, 0.128, 0.118);
+vec3 rockCol = mix(rockWarm, rockSlate, clamp(strata * 0.68 + nMacro * 0.32, 0.0, 1.0));
+rockCol = mix(rockCrevice, rockCol * (0.72 + rockSample.r * 0.56), smoothstep(0.18, 0.74, rockSample.r));
+
+// Gentle/flat terrain palette (linear RGB): warm alpine soil, sun-dried golden grass & natural pine moss
+vec3 soilCol = vec3(0.145, 0.102, 0.062);
+vec3 dryGrassCol = vec3(0.225, 0.182, 0.082);
+vec3 pineMossCol = vec3(0.062, 0.098, 0.045);
+vec3 flatCol = mix(soilCol, dryGrassCol, smoothstep(0.26, 0.74, nMid * 0.68 + nFine * 0.32));
+flatCol = mix(flatCol, pineMossCol, smoothstep(0.34, 0.74, nMacro * 0.70 + (1.0 - nMid) * 0.30));
+flatCol *= 0.82 + rockSample.b * 0.36;
+
+// Slope-driven transition with organic rocky outcrop perturbation
+float rockMask = smoothstep(0.16, 0.42, slope + (nMid - 0.48) * 0.15);
+vec3 terAlbedo = mix(flatCol, rockCol, rockMask);
+
+// Optional winter snow dusting on flatter ledges
+if (uSnowMix > 0.01) {
+  float snowMask = (1.0 - smoothstep(0.28, 0.58, slope)) * uSnowMix;
+  terAlbedo = mix(terAlbedo, vec3(0.68, 0.73, 0.79), clamp(snowMask, 0.0, 0.85));
+}
+
+diffuseColor.rgb *= terAlbedo;`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+roughnessFactor = clamp(mix(0.95, 0.92, rockMask) + (rockSample.r - 0.5) * 0.05, 0.86, 0.98);`,
+      );
+  };
+}
 
 // ==================== PROCEDURAL REALISTIC TEXTURE BUILDERS ====================
 const mountainTexCache = new Map<string, THREE.CanvasTexture | null>();
@@ -97,30 +416,41 @@ function buildTrailRoadTexture(): THREE.CanvasTexture | null {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
-      const noise = ((seed >>> 24) & 31) - 15;
+      const fineNoise = ((seed >>> 24) & 31) - 15;
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const pebble = (seed >>> 24) > 236 ? 16 : (seed >>> 24) < 18 ? -14 : 0;
       const u = x / w;
       const edgeDist = Math.min(u, 1 - u);
       const i = (y * w + x) * 4;
 
-      // Exact shoulder ratio: 1.4 m flat dirt/gravel shoulder out of 11.2 m total deck = 0.125 on each side
-      if (edgeDist < 0.125) {
-        // Natural dirt / gravel mountain shoulder (toprak banket)
-        const t = edgeDist / 0.125;
-        const r = Math.round(108 * (1 - t) + 126 * t + noise * 0.85);
-        const g = Math.round(94 * (1 - t) + 106 * t + noise * 0.72);
-        const b = Math.round(70 * (1 - t) + 78 * t + noise * 0.55);
+      // Subtle organic wavy edge where asphalt crumbles into dusty alpine gravel shoulder
+      const edgeJitter = Math.sin(y * 0.09) * 0.0045 + Math.cos(y * 0.21 + 1.4) * 0.0025;
+      const shoulderLimit = 0.125 + edgeJitter;
+
+      if (edgeDist < shoulderLimit) {
+        // Warm dusty alpine dirt & crushed gravel banket shoulder
+        const t = Math.max(0, Math.min(1, edgeDist / Math.max(0.01, shoulderLimit)));
+        const r = Math.round(118 * (1 - t) + 136 * t + fineNoise * 0.9 + pebble * 0.8);
+        const g = Math.round(103 * (1 - t) + 118 * t + fineNoise * 0.8 + pebble * 0.72);
+        const b = Math.round(84 * (1 - t) + 96 * t + fineNoise * 0.65 + pebble * 0.6);
         data[i] = Math.max(0, Math.min(255, r));
         data[i + 1] = Math.max(0, Math.min(255, g));
         data[i + 2] = Math.max(0, Math.min(255, b));
         data[i + 3] = 255;
       } else {
-        const trackL = Math.exp(-Math.pow((u - 0.308) / 0.072, 2)) * 10;
-        const trackR = Math.exp(-Math.pow((u - 0.692) / 0.072, 2)) * 10;
-        const gravelBlend = edgeDist < 0.155 ? (0.155 - edgeDist) / 0.03 : 0;
-        const base = 68 - trackL - trackR + noise * 0.55;
-        data[i] = Math.max(0, Math.min(255, Math.round(base + 5 + gravelBlend * 38)));
-        data[i + 1] = Math.max(0, Math.min(255, Math.round(base + 5 + gravelBlend * 26)));
-        data[i + 2] = Math.max(0, Math.min(255, Math.round(base + 9 + gravelBlend * 6)));
+        // Realistic weathered mountain pass asphalt with subtle aggregate & tire wear tracks
+        const trackL = Math.exp(-Math.pow((u - 0.308) / 0.075, 2)) * 11;
+        const trackR = Math.exp(-Math.pow((u - 0.692) / 0.075, 2)) * 11;
+        const centerDark = Math.exp(-Math.pow((u - 0.5) / 0.045, 2)) * 5;
+        const dustEdge = edgeDist < shoulderLimit + 0.04 ? (shoulderLimit + 0.04 - edgeDist) / 0.04 : 0;
+        const macroVar = Math.sin(y * 0.049 + u * 6.2) * 3.5 + Math.cos(y * 0.025 - u * 11.0) * 2.5;
+        // Subtle longitudinal tar seal micro-seam
+        const crackWave = Math.sin(y * 0.073) * 0.012;
+        const crackMask = Math.abs(u - (0.52 + crackWave)) < 0.0022 ? -18 : 0;
+        const base = 74 - trackL - trackR - centerDark + macroVar + fineNoise * 0.78 + pebble * 0.55 + crackMask;
+        data[i] = Math.max(0, Math.min(255, Math.round(base + 5 + dustEdge * 48)));
+        data[i + 1] = Math.max(0, Math.min(255, Math.round(base + 4 + dustEdge * 36)));
+        data[i + 2] = Math.max(0, Math.min(255, Math.round(base + 5 + dustEdge * 18)));
         data[i + 3] = 255;
       }
     }
@@ -141,7 +471,7 @@ function buildCenterDashTexture(): THREE.CanvasTexture | null {
   if (!pair) return null;
   const [canvas, ctx] = pair;
   ctx.clearRect(0, 0, 64, 256);
-  ctx.fillStyle = '#e8c86e';
+  ctx.fillStyle = '#e5c46b';
   // 46% painted dash, 54% transparent gap -> crisp alpine center dashes every 6 m
   ctx.fillRect(6, 12, 52, 118);
   const tex = new THREE.CanvasTexture(canvas);
@@ -164,22 +494,22 @@ function buildTrailRoadRoughnessTexture(): THREE.CanvasTexture | null {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
-      const noise = ((seed >>> 24) & 31) - 15;
+      const noise = ((seed >>> 24) & 63) - 31;
       const u = x / w;
       const edgeDist = Math.min(u, 1 - u);
       const i = (y * w + x) * 4;
       let val: number;
-      if (edgeDist < 0.125) {
-        // Matte gravel/earth shoulders stay very rough even in rain
-        val = 238 + noise * 0.4;
+      if (edgeDist < 0.128) {
+        // Matte gravel/earth shoulders stay very rough
+        val = 244 + noise * 0.25;
       } else {
-        // Polished tire wear grooves reflect more specular light (especially wet!)
-        const trackL = Math.exp(-Math.pow((u - 0.308) / 0.072, 2)) * 46;
-        const trackR = Math.exp(-Math.pow((u - 0.692) / 0.072, 2)) * 46;
-        const puddleBand = Math.sin(y * 0.045 + u * 9) * 12;
-        val = 196 - trackL - trackR + puddleBand + noise * 0.8;
+        // Coarse micro-aggregate keeps sunlight naturally diffused (never plastic!)
+        const trackL = Math.exp(-Math.pow((u - 0.308) / 0.075, 2)) * 28;
+        const trackR = Math.exp(-Math.pow((u - 0.692) / 0.075, 2)) * 28;
+        const wearBand = Math.sin(y * 0.049 + u * 8.5) * 10;
+        val = 216 - trackL - trackR + wearBand + noise * 0.85;
       }
-      const c = Math.max(70, Math.min(252, Math.round(val)));
+      const c = Math.max(120, Math.min(254, Math.round(val)));
       data[i] = c;
       data[i + 1] = c;
       data[i + 2] = c;
@@ -211,11 +541,11 @@ function buildTrailRoadBumpTexture(): THREE.CanvasTexture | null {
       const u = x / w;
       const edgeDist = Math.min(u, 1 - u);
       const i = (y * w + x) * 4;
-      const isShoulder = edgeDist < 0.125;
+      const isShoulder = edgeDist < 0.128;
       const trackDip =
-        Math.exp(-Math.pow((u - 0.308) / 0.072, 2)) * 18 +
-        Math.exp(-Math.pow((u - 0.692) / 0.072, 2)) * 18;
-      const val = isShoulder ? 132 + grain * 1.45 : 128 - trackDip + grain * 0.72;
+        Math.exp(-Math.pow((u - 0.308) / 0.072, 2)) * 16 +
+        Math.exp(-Math.pow((u - 0.692) / 0.072, 2)) * 16;
+      const val = isShoulder ? 132 + grain * 1.6 : 128 - trackDip + grain * 0.95;
       const c = Math.max(0, Math.min(255, Math.round(val)));
       data[i] = c;
       data[i + 1] = c;
@@ -232,52 +562,117 @@ function buildTrailRoadBumpTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-function buildAlpineTerrainTexture(): THREE.CanvasTexture | null {
+/** Procedural tangent-space asphalt & gravel micro-aggregate Normal Map for realistic diffused grazing sunlight */
+function buildTrailRoadNormalTexture(): THREE.CanvasTexture | null {
   const w = 512;
-  const h = 256;
+  const h = 512;
   const pair = makeCanvas(w, h);
   if (!pair) return null;
   const [canvas, ctx] = pair;
+  const heightField = new Float32Array(w * h);
 
-  // Authentic muted alpine palette: weathered granite cliff (+X) -> earth/olive -> deep pine valley (-X)
-  const grad = ctx.createLinearGradient(0, 0, w, 0);
-  grad.addColorStop(0.0, '#5a5a55');
-  grad.addColorStop(0.24, '#6b6860');
-  grad.addColorStop(0.41, '#5d5f52');
-  grad.addColorStop(0.47, '#6b614d');
-  grad.addColorStop(0.53, '#5d5f47');
-  grad.addColorStop(0.66, '#3c5234');
-  grad.addColorStop(0.84, '#2d4129');
-  grad.addColorStop(1.0, '#223322');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
+  let seed = 71843;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const fine = ((seed >>> 20) & 255) / 255 - 0.5;
+      const u = x / w;
+      const edgeDist = Math.min(u, 1 - u);
+      const isShoulder = edgeDist < 0.128;
+      const coarse =
+        Math.sin(x * 0.24 + y * 0.19) * 0.18 +
+        Math.cos(x * 0.41 - y * 0.33) * 0.14;
+      const amp = isShoulder ? 1.55 : 0.88;
+      heightField[y * w + x] = (fine + coarse) * amp;
+    }
+  }
 
-  let seed = 19451;
-  const nextRand = () => {
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const strength = 2.15;
+  for (let y = 0; y < h; y++) {
+    const yPrev = (y - 1 + h) % h;
+    const yNext = (y + 1) % h;
+    for (let x = 0; x < w; x++) {
+      const xPrev = Math.max(0, x - 1);
+      const xNext = Math.min(w - 1, x + 1);
+      const dx = (heightField[y * w + xNext] - heightField[y * w + xPrev]) * strength;
+      const dy = (heightField[yNext * w + x] - heightField[yPrev * w + x]) * strength;
+      const nx = -dx;
+      const ny = -dy;
+      const nz = 1.0;
+      const invLen = 1.0 / Math.hypot(nx, ny, nz);
+      const i = (y * w + x) * 4;
+      data[i] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      data[i + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      data[i + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Tileable world-space fractured rock / strata / micro-grain detail texture sampled triplanarly on terrain slopes */
+function buildFracturedRockDetailTexture(): THREE.CanvasTexture | null {
+  const s = 256;
+  const pair = makeCanvas(s, s);
+  if (!pair) return null;
+  const [canvas, ctx] = pair;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, s, s);
+
+  let seed = 51923;
+  const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return (seed >>> 16) / 65536;
   };
-  for (let i = 0; i < 520; i++) {
-    const x = nextRand() * w;
-    const y = nextRand() * h;
-    const u = x / w;
-    const rx = 8 + nextRand() * 26;
-    const ry = 4 + nextRand() * 14;
-    if (u < 0.46) {
-      ctx.fillStyle =
-        nextRand() > 0.42 ? 'rgba(118, 114, 104, 0.28)' : 'rgba(52, 55, 50, 0.3)';
-    } else {
-      ctx.fillStyle =
-        nextRand() > 0.48 ? 'rgba(84, 96, 56, 0.22)' : 'rgba(28, 46, 26, 0.28)';
+
+  // Layered horizontal geological strata & fractured shale blocks (wrapped seamlessly across edges)
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * s;
+    const y = rand() * s;
+    const rw = 10 + rand() * 44;
+    const rh = 3 + rand() * 14;
+    const lum = Math.round(78 + rand() * 116);
+    const strataG = Math.round(80 + rand() * 110);
+    const grainB = Math.round(90 + rand() * 100);
+    ctx.fillStyle = `rgba(${lum}, ${strataG}, ${grainB}, 0.42)`;
+    for (let ox = -s; ox <= s; ox += s) {
+      for (let oy = -s; oy <= s; oy += s) {
+        if (x + ox + rw >= 0 && x + ox <= s && y + oy + rh >= 0 && y + oy <= s) {
+          ctx.fillRect(x + ox, y + oy, rw, rh);
+        }
+      }
     }
-    ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, nextRand() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
+  }
+
+  // Dark diagonal & horizontal rock fissure fractures
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 95; i++) {
+    const x0 = rand() * s;
+    const y0 = rand() * s;
+    const len = 14 + rand() * 42;
+    const ang = (rand() - 0.5) * 0.55;
+    ctx.strokeStyle = rand() > 0.35 ? 'rgba(34, 30, 28, 0.55)' : 'rgba(205, 198, 186, 0.32)';
+    for (let ox = -s; ox <= s; ox += s) {
+      for (let oy = -s; oy <= s; oy += s) {
+        ctx.beginPath();
+        ctx.moveTo(x0 + ox, y0 + oy);
+        ctx.lineTo(x0 + ox + Math.cos(ang) * len, y0 + oy + Math.sin(ang) * len);
+        ctx.stroke();
+      }
+    }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 4;
   return tex;
@@ -287,17 +682,17 @@ function buildSpruceBarkTexture(): THREE.CanvasTexture | null {
   const pair = makeCanvas(128, 256);
   if (!pair) return null;
   const [canvas, ctx] = pair;
-  ctx.fillStyle = '#423023';
+  ctx.fillStyle = '#5a4433';
   ctx.fillRect(0, 0, 128, 256);
   let seed = 4411;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return (seed >>> 16) / 65536;
   };
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 260; i++) {
     const x = rand() * 128;
     const y = rand() * 256;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(26, 17, 11, 0.55)' : 'rgba(92, 70, 52, 0.36)';
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(42, 30, 21, 0.52)' : 'rgba(124, 98, 76, 0.42)';
     ctx.fillRect(x, y, 2 + rand() * 5, 16 + rand() * 44);
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -307,30 +702,42 @@ function buildSpruceBarkTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+/** High-value conifer needle detail texture (multiplied cleanly by natural per-tree instanceColor — NEVER crushes to black!) */
 function buildPineFoliageTexture(): THREE.CanvasTexture | null {
   const pair = makeCanvas(256, 256);
   if (!pair) return null;
   const [canvas, ctx] = pair;
-  ctx.fillStyle = '#203824';
+  ctx.fillStyle = '#8fa086';
   ctx.fillRect(0, 0, 256, 256);
   let seed = 9182;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return (seed >>> 16) / 65536;
   };
-  for (let i = 0; i < 950; i++) {
+  // Subtle dry woody twig ribs beneath pine needles
+  for (let i = 0; i < 120; i++) {
     const x = rand() * 256;
     const y = rand() * 256;
-    const len = 6 + rand() * 14;
-    const ang = Math.PI * 0.5 + (rand() - 0.5) * 0.9;
+    ctx.strokeStyle = 'rgba(116, 98, 76, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rand() - 0.5) * 26, y + 10 + rand() * 18);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 1100; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const len = 7 + rand() * 16;
+    const ang = Math.PI * 0.5 + (rand() - 0.5) * 1.1;
     const pick = rand();
     ctx.strokeStyle =
-      pick < 0.4
-        ? 'rgba(18, 34, 20, 0.82)'
-        : pick < 0.78
-          ? 'rgba(42, 66, 38, 0.72)'
-          : 'rgba(72, 86, 52, 0.58)';
-    ctx.lineWidth = 1.6 + rand() * 1.4;
+      pick < 0.34
+        ? 'rgba(112, 134, 102, 0.85)'
+        : pick < 0.72
+          ? 'rgba(164, 182, 146, 0.78)'
+          : 'rgba(206, 208, 168, 0.65)';
+    ctx.lineWidth = 1.5 + rand() * 1.5;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
@@ -385,55 +792,6 @@ function buildCheckeredFlagTexture(): THREE.CanvasTexture | null {
       ctx.fillRect(c * cw, r * ch, cw, ch);
     }
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function buildSunsetSkyDomeTexture(): THREE.CanvasTexture | null {
-  const pair = makeCanvas(512, 256);
-  if (!pair) return null;
-  const [canvas, ctx] = pair;
-
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#18244a');
-  grad.addColorStop(0.24, '#364674');
-  grad.addColorStop(0.41, '#84596a');
-  grad.addColorStop(0.50, '#d88254');
-  grad.addColorStop(0.56, '#f6b876');
-  grad.addColorStop(0.70, '#8a6152');
-  grad.addColorStop(1.0, '#2a2224');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function buildSunnySkyDomeTexture(): THREE.CanvasTexture | null {
-  const pair = makeCanvas(512, 256);
-  if (!pair) return null;
-  const [canvas, ctx] = pair;
-
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#1655a8');
-  grad.addColorStop(0.24, '#2d7cd1');
-  grad.addColorStop(0.42, '#69b4ee');
-  grad.addColorStop(0.51, '#c7e5f8');
-  grad.addColorStop(0.555, '#fff0d2');
-  grad.addColorStop(0.64, '#8cb8c8');
-  grad.addColorStop(1.0, '#3e6472');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
-
-  const sunGrad = ctx.createRadialGradient(340, 108, 6, 340, 108, 92);
-  sunGrad.addColorStop(0.0, 'rgba(255, 250, 224, 0.92)');
-  sunGrad.addColorStop(0.25, 'rgba(255, 232, 178, 0.45)');
-  sunGrad.addColorStop(0.65, 'rgba(255, 218, 152, 0.12)');
-  sunGrad.addColorStop(1.0, 'rgba(255, 218, 152, 0)');
-  ctx.fillStyle = sunGrad;
-  ctx.fillRect(0, 0, 512, 256);
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -591,55 +949,118 @@ function mergeSimpleGeometries(geos: THREE.BufferGeometry[]): THREE.BufferGeomet
   return merged;
 }
 
-/** 5-tier Alpine Spruce / Pine crown with scalloped drooping boughs & vertex AO */
+/** Tapered Alpine Pine trunk with irregular exposed dry lower branches */
+function buildSpruceTrunkWithDeadBranchesGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const mainTrunk = new THREE.CylinderGeometry(0.07, 0.29, 6.2, 7, 1);
+  mainTrunk.translate(0, 3.1, 0);
+  parts.push(mainTrunk);
+
+  const stubs = [
+    { y: 1.25, ang: 0.4, len: 0.95, tilt: 1.18 },
+    { y: 1.65, ang: 2.3, len: 1.12, tilt: 1.24 },
+    { y: 1.98, ang: 4.1, len: 0.88, tilt: 1.12 },
+    { y: 2.32, ang: 5.5, len: 1.05, tilt: 1.2 },
+    { y: 2.68, ang: 1.35, len: 0.82, tilt: 1.15 },
+  ];
+  for (const st of stubs) {
+    const branch = new THREE.CylinderGeometry(0.018, 0.055, st.len, 5);
+    branch.translate(0, st.len * 0.5, 0);
+    branch.rotateZ(st.tilt);
+    branch.rotateY(st.ang);
+    branch.translate(0, st.y, 0);
+    parts.push(branch);
+  }
+  return mergeSimpleGeometries(parts);
+}
+
+/**
+ * 7-tier organic Alpine Spruce / Pine crown built from staggered radiating feathered bough sprays
+ * (NO flat geometric cones!). Bakes warm sunlit tip highlights & shaded inner core vertex AO.
+ */
 function buildRealisticSpruceCrownGeometry(): THREE.BufferGeometry {
   const tiers = [
-    { y: 2.35, r: 2.05, h: 2.25, segs: 11, ao: 0.72 },
-    { y: 3.65, r: 1.72, h: 2.1, segs: 11, ao: 0.8 },
-    { y: 4.85, r: 1.38, h: 1.95, segs: 10, ao: 0.88 },
-    { y: 5.95, r: 1.02, h: 1.75, segs: 9, ao: 0.95 },
-    { y: 6.95, r: 0.62, h: 1.55, segs: 8, ao: 1.0 },
+    { y: 2.35, count: 6, r: 2.35, width: 0.92, droop: 0.55, thick: 0.46, ao: 0.72 },
+    { y: 3.25, count: 6, r: 2.08, width: 0.84, droop: 0.48, thick: 0.42, ao: 0.78 },
+    { y: 4.15, count: 6, r: 1.78, width: 0.76, droop: 0.40, thick: 0.38, ao: 0.84 },
+    { y: 5.02, count: 5, r: 1.44, width: 0.68, droop: 0.32, thick: 0.35, ao: 0.90 },
+    { y: 5.84, count: 5, r: 1.12, width: 0.58, droop: 0.24, thick: 0.31, ao: 0.95 },
+    { y: 6.56, count: 5, r: 0.78, width: 0.46, droop: 0.16, thick: 0.26, ao: 1.00 },
+    { y: 7.18, count: 4, r: 0.46, width: 0.34, droop: 0.08, thick: 0.22, ao: 1.06 },
   ];
+
   const parts: THREE.BufferGeometry[] = [];
+  const goldenAngle = 2.3999632;
+
   for (let t = 0; t < tiers.length; t++) {
     const tier = tiers[t];
-    const cone = new THREE.ConeGeometry(tier.r, tier.h, tier.segs, 2, false);
-    const pos = cone.getAttribute('position') as THREE.BufferAttribute;
-    const cols = new Float32Array(pos.count * 3);
+    for (let b = 0; b < tier.count; b++) {
+      const ang = (b / tier.count) * Math.PI * 2 + t * goldenAngle;
+      const lenVar = 0.86 + ((b * 37 + t * 19) % 10) * 0.032;
+      const bLen = tier.r * lenVar;
+      const bW = tier.width * lenVar;
+      const bH = tier.thick;
+      const droop = tier.droop * lenVar;
 
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      const vz = pos.getZ(i);
-      const normY = (vy + tier.h * 0.5) / tier.h;
-      if (normY < 0.85) {
-        const ang = Math.atan2(vz, vx);
-        const boughWave = 1 + Math.sin(ang * 5 + t * 1.7) * 0.16 + Math.cos(ang * 3 - t) * 0.08;
-        const droop = (1 - normY) * Math.sin(ang * 5 + t * 1.7) * 0.18;
-        pos.setX(i, vx * boughWave);
-        pos.setZ(i, vz * boughWave);
-        pos.setY(i, vy - droop);
+      // Sculpted organic diamond bough frond (8 verts, 8 tris per bough -> ultra-lean 60 FPS instancing!)
+      const bough = new THREE.OctahedronGeometry(1, 0);
+      const pos = bough.getAttribute('position') as THREE.BufferAttribute;
+      const cols = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vy = pos.getY(i);
+        const vz = pos.getZ(i);
+        // Stretch outward along +Z (0 near trunk -> bLen at feathered outer tip)
+        const outT = (vz + 1) * 0.5;
+        const tipCurveY = -droop * outT * outT + Math.max(0, outT - 0.72) * 0.22;
+        const px = vx * bW * (0.45 + 0.55 * (1 - outT * 0.45));
+        const py = vy * bH * (1.0 - outT * 0.48) + tipCurveY;
+        const pz = outT * bLen;
+        pos.setXYZ(i, px, py, pz);
+
+        // Shaded core near trunk, warmer sunlit outer needles & upper crown tips
+        const tipLight = 0.66 + outT * 0.42 + (vy > 0 ? 0.1 : -0.08);
+        const rShade = Math.min(1.18, tier.ao * tipLight * (1.0 + outT * 0.06));
+        const gShade = Math.min(1.16, tier.ao * tipLight * (1.0 + outT * 0.04));
+        const bShade = Math.min(1.12, tier.ao * tipLight * 0.94);
+        cols[i * 3] = rShade;
+        cols[i * 3 + 1] = gShade;
+        cols[i * 3 + 2] = bShade;
       }
-      const shade = tier.ao * (0.72 + normY * 0.32);
-      cols[i * 3] = shade;
-      cols[i * 3 + 1] = shade;
-      cols[i * 3 + 2] = shade;
+      bough.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      bough.rotateY(ang);
+      bough.translate(0, tier.y + ((b % 2) - 0.5) * 0.16, 0);
+      bough.computeVertexNormals();
+      parts.push(bough);
     }
-    cone.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    cone.translate(0, tier.y, 0);
-    cone.computeVertexNormals();
-    parts.push(cone);
   }
+
+  // Organic jagged spire leader at apex
+  const leader = new THREE.ConeGeometry(0.32, 1.35, 6, 1);
+  const lPos = leader.getAttribute('position') as THREE.BufferAttribute;
+  const lCols = new Float32Array(lPos.count * 3);
+  for (let i = 0; i < lPos.count; i++) {
+    const ny = (lPos.getY(i) + 0.675) / 1.35;
+    const s = 0.9 + ny * 0.22;
+    lCols[i * 3] = s * 1.04;
+    lCols[i * 3 + 1] = s * 1.02;
+    lCols[i * 3 + 2] = s * 0.92;
+  }
+  leader.setAttribute('color', new THREE.BufferAttribute(lCols, 3));
+  leader.translate(0, 7.95, 0);
+  leader.computeVertexNormals();
+  parts.push(leader);
+
   return mergeSimpleGeometries(parts);
 }
 
 /** Organic multi-lobed Alpine Bush / Mountain Scrub geometry (InstancedMesh çalılar) */
 function buildOrganicBushGeometry(): THREE.BufferGeometry {
   const puffs = [
-    { x: 0, y: 0.45, z: 0, rx: 0.78, ry: 0.56, rz: 0.78, shade: 0.94 },
-    { x: 0.48, y: 0.34, z: 0.28, rx: 0.54, ry: 0.44, rz: 0.54, shade: 0.84 },
-    { x: -0.45, y: 0.36, z: -0.24, rx: 0.52, ry: 0.42, rz: 0.56, shade: 0.86 },
-    { x: 0.12, y: 0.68, z: -0.14, rx: 0.48, ry: 0.38, rz: 0.48, shade: 1.02 },
+    { x: 0, y: 0.45, z: 0, rx: 0.78, ry: 0.56, rz: 0.78, shade: 0.98 },
+    { x: 0.48, y: 0.34, z: 0.28, rx: 0.54, ry: 0.44, rz: 0.54, shade: 0.88 },
+    { x: -0.45, y: 0.36, z: -0.24, rx: 0.52, ry: 0.42, rz: 0.56, shade: 0.90 },
+    { x: 0.12, y: 0.68, z: -0.14, rx: 0.48, ry: 0.38, rz: 0.48, shade: 1.08 },
   ];
   const parts: THREE.BufferGeometry[] = [];
   for (let p = 0; p < puffs.length; p++) {
@@ -651,17 +1072,158 @@ function buildOrganicBushGeometry(): THREE.BufferGeometry {
       const vx = pos.getX(i);
       const vy = pos.getY(i);
       const vz = pos.getZ(i);
-      const bump = 1 + Math.sin(vx * 3.5 + p) * 0.12 + Math.cos(vz * 4 - vy * 2) * 0.08;
+      const bump = 1 + Math.sin(vx * 3.5 + p) * 0.14 + Math.cos(vz * 4 - vy * 2) * 0.1;
       pos.setXYZ(i, vx * pf.rx * bump + pf.x, vy * pf.ry * bump + pf.y, vz * pf.rz * bump + pf.z);
-      const s = pf.shade * (0.72 + (vy + 1) * 0.16);
-      cols[i * 3] = s;
+      const s = pf.shade * (0.74 + (vy + 1) * 0.18);
+      cols[i * 3] = s * 1.03;
       cols[i * 3 + 1] = s;
-      cols[i * 3 + 2] = s;
+      cols[i * 3 + 2] = s * 0.92;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
     geo.computeVertexNormals();
     parts.push(geo);
   }
+  return mergeSimpleGeometries(parts);
+}
+
+/** Sun-kissed roadside dry grass / wild alpine sedge tuft (fanned blades, 1 draw call instanced) */
+function buildDryGrassTuftGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const blades = 7;
+  for (let i = 0; i < blades; i++) {
+    const ang = (i / blades) * Math.PI * 2 + (i % 2) * 0.28;
+    const h = 0.42 + (i % 3) * 0.16;
+    const lean = 0.22 + (i % 4) * 0.1;
+    const w = 0.085;
+    const blade = new THREE.ConeGeometry(w, h, 3, 1);
+    const pos = blade.getAttribute('position') as THREE.BufferAttribute;
+    const cols = new Float32Array(pos.count * 3);
+    for (let v = 0; v < pos.count; v++) {
+      const vy = pos.getY(v);
+      const t = (vy + h * 0.5) / h;
+      pos.setY(v, vy + h * 0.5);
+      pos.setZ(v, pos.getZ(v) + t * t * lean);
+      // Shaded roots -> golden dry tips
+      const shade = 0.56 + t * 0.54;
+      cols[v * 3] = shade * 1.08;
+      cols[v * 3 + 1] = shade * 1.0;
+      cols[v * 3 + 2] = shade * 0.78;
+    }
+    blade.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    blade.rotateY(ang);
+    blade.translate(Math.cos(ang) * 0.09, 0, Math.sin(ang) * 0.09);
+    blade.computeVertexNormals();
+    parts.push(blade);
+  }
+  return mergeSimpleGeometries(parts);
+}
+
+/** Angular fractured alpine granite boulder with stratified rock facets & subtle AO */
+function buildCraggyBoulderGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(0.96, 1);
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const cols = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const strata = Math.sin(y * 5.2 + x * 2.4) * 0.11;
+    const crag = 1.0 + Math.cos(x * 3.1 - z * 2.8) * 0.16 + strata;
+    const flatBottom = y < -0.35 ? -0.35 + (y + 0.35) * 0.45 : y;
+    pos.setXYZ(i, x * crag, flatBottom * (0.86 + strata * 0.4), z * crag);
+    const ao = 0.68 + Math.max(0, y + 0.5) * 0.28 + strata * 0.4;
+    cols[i * 3] = Math.min(1.12, ao * 1.04);
+    cols[i * 3 + 1] = Math.min(1.1, ao * 0.99);
+    cols[i * 3 + 2] = Math.min(1.06, ao * 0.93);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Natural multi-stone roadside shoulder gravel / scree rock pile (InstancedMesh along banket) */
+function buildGravelClusterGeometry(): THREE.BufferGeometry {
+  const stones = [
+    { x: 0.0, y: 0.07, z: 0.0, sx: 0.26, sy: 0.14, sz: 0.22, ry: 0.4 },
+    { x: 0.28, y: 0.05, z: 0.16, sx: 0.17, sy: 0.11, sz: 0.16, ry: 1.9 },
+    { x: -0.24, y: 0.06, z: 0.22, sx: 0.19, sy: 0.12, sz: 0.18, ry: 3.1 },
+    { x: 0.12, y: 0.04, z: -0.26, sx: 0.14, sy: 0.09, sz: 0.15, ry: 5.0 },
+  ];
+  const parts: THREE.BufferGeometry[] = [];
+  for (let s = 0; s < stones.length; s++) {
+    const st = stones[s];
+    const g = new THREE.DodecahedronGeometry(1, 0);
+    g.scale(st.sx, st.sy, st.sz);
+    g.rotateY(st.ry);
+    g.translate(st.x, st.y, st.z);
+    const cnt = g.getAttribute('position').count;
+    const cols = new Float32Array(cnt * 3);
+    const shade = 0.78 + (s % 3) * 0.11;
+    for (let i = 0; i < cnt; i++) {
+      cols[i * 3] = shade * 1.03;
+      cols[i * 3 + 1] = shade * 0.98;
+      cols[i * 3 + 2] = shade * 0.91;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    parts.push(g);
+  }
+  return mergeSimpleGeometries(parts);
+}
+
+/** Profiled galvanized W-beam steel guardrail segment (top/bottom ribs + center groove) */
+function buildWBeamGuardrailGeometry(length: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const topRib = new THREE.BoxGeometry(0.11, 0.095, length);
+  topRib.translate(0.025, 0.76, 0);
+  const centerWeb = new THREE.BoxGeometry(0.065, 0.13, length);
+  centerWeb.translate(-0.015, 0.66, 0);
+  const botRib = new THREE.BoxGeometry(0.11, 0.095, length);
+  botRib.translate(0.025, 0.56, 0);
+  parts.push(topRib, centerWeb, botRib);
+  return mergeSimpleGeometries(parts);
+}
+
+/** European alpine roadside reflective delineator bollard (reflektörlü yol babası) */
+function buildReflectiveBollardGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  const body = new THREE.BoxGeometry(0.11, 0.92, 0.055);
+  body.translate(0, 0.46, 0);
+  const bCnt = body.getAttribute('position').count;
+  const bCols = new Float32Array(bCnt * 3);
+  for (let i = 0; i < bCnt; i++) {
+    bCols[i * 3] = 0.86;
+    bCols[i * 3 + 1] = 0.85;
+    bCols[i * 3 + 2] = 0.82;
+  }
+  body.setAttribute('color', new THREE.BufferAttribute(bCols, 3));
+  parts.push(body);
+
+  const cap = new THREE.BoxGeometry(0.116, 0.18, 0.06);
+  cap.translate(0, 0.86, 0);
+  const cCnt = cap.getAttribute('position').count;
+  const cCols = new Float32Array(cCnt * 3);
+  for (let i = 0; i < cCnt; i++) {
+    cCols[i * 3] = 0.14;
+    cCols[i * 3 + 1] = 0.15;
+    cCols[i * 3 + 2] = 0.17;
+  }
+  cap.setAttribute('color', new THREE.BufferAttribute(cCols, 3));
+  parts.push(cap);
+
+  const reflector = new THREE.BoxGeometry(0.122, 0.12, 0.064);
+  reflector.translate(0, 0.72, 0);
+  const rCnt = reflector.getAttribute('position').count;
+  const rCols = new Float32Array(rCnt * 3);
+  for (let i = 0; i < rCnt; i++) {
+    rCols[i * 3] = 1.0;
+    rCols[i * 3 + 1] = 0.52;
+    rCols[i * 3 + 2] = 0.12;
+  }
+  reflector.setAttribute('color', new THREE.BufferAttribute(rCols, 3));
+  parts.push(reflector);
+
   return mergeSimpleGeometries(parts);
 }
 
@@ -882,20 +1444,20 @@ function updateRoadMarkingsGeometry(
   uvAttr.needsUpdate = true;
 }
 
-// 5 biome vertex color tints (muted deep pine, olive, earth, slate — zero artificial neon!)
+// 5 biome vertex color multipliers tuned for world-space slope PBR shading (balanced & warm — zero crushing!)
 const BIOME_TINTS_LEFT: readonly [number, number, number][] = [
-  [0.78, 0.84, 0.74], // Vadi Ormanı: earthy moss & dark stone
-  [0.86, 0.82, 0.76], // Kayalık Geçit: weathered warm granite
-  [0.72, 0.80, 0.70], // Sık Çam Ormanı: shaded dark conifer slope
-  [0.82, 0.83, 0.82], // Sarp Kayalık: cold alpine limestone crag
-  [0.98, 1.02, 1.08], // Sisli Zirve: mist-washed ridge
+  [0.95, 0.98, 0.90], // Vadi Ormanı: lush warm moss & alpine stone
+  [1.04, 0.97, 0.89], // Kayalık Geçit: sunlit warm brown-grey granite
+  [0.88, 0.94, 0.86], // Sık Çam Ormanı: shaded conifer slope
+  [1.00, 0.96, 0.92], // Sarp Kayalık: weathered alpine crag
+  [1.05, 1.04, 1.02], // Sisli Zirve: golden mist-washed ridge
 ];
 const BIOME_TINTS_RIGHT: readonly [number, number, number][] = [
-  [0.74, 0.82, 0.70], // Vadi Ormanı timbered valley
-  [0.82, 0.79, 0.73], // Kayalık Geçit rocky ravine
-  [0.68, 0.77, 0.66], // Sık Çam Ormanı deep forest ravine
-  [0.78, 0.80, 0.79], // Sarp Kayalık sheer cliff abyss
-  [0.94, 0.99, 1.06], // Sisli Zirve misty summit drop
+  [0.92, 0.96, 0.88], // Vadi Ormanı timbered valley
+  [1.02, 0.96, 0.88], // Kayalık Geçit rocky ravine
+  [0.86, 0.93, 0.84], // Sık Çam Ormanı deep forest ravine
+  [0.97, 0.94, 0.90], // Sarp Kayalık sheer cliff abyss
+  [1.03, 1.02, 1.00], // Sisli Zirve misty summit drop
 ];
 
 // Left cliff strip has 7 outward stations (far crest -> u=+5.6 m) + 1 downward seam skirt (-0.18 m) = 8 vertices/slice
@@ -1205,14 +1767,14 @@ export function sampleMountainSlopeY(offsetX: number, worldS = 0, bankRad = 0): 
   return sampleMountainSurfaceOffsetY(offsetX, worldS, bankRad, false);
 }
 
-// ==================== PANORAMA PEAKS & CLOUDS ====================
+// ==================== LAYERED ATMOSPHERIC PANORAMA PEAKS ====================
 interface PeakSpec {
   angle: number;
   dist: number;
   radius: number;
   height: number;
   baseY: number;
-  snowCap: boolean;
+  tier: 0 | 1 | 2;
 }
 
 function buildDeterministicRng(seedInit: number): () => number {
@@ -1228,33 +1790,47 @@ function buildDeterministicRng(seedInit: number): () => number {
 function buildPanoramaPeaks(): PeakSpec[] {
   const rng = buildDeterministicRng(90210);
   const peaks: PeakSpec[] = [];
+  // Layer 0: Mid-distance timbered foothills fading gently into warm valley haze
   for (let i = 0; i < 18; i++) {
-    const angle = (i / 18) * Math.PI * 2 + (rng() - 0.5) * 0.14;
+    const angle = (i / 18) * Math.PI * 2 + (rng() - 0.5) * 0.16;
     peaks.push({
       angle,
-      dist: 148 + rng() * 36,
-      radius: 36 + rng() * 26,
-      height: 36 + rng() * 30,
-      baseY: -34,
-      snowCap: false,
+      dist: 138 + rng() * 34,
+      radius: 40 + rng() * 28,
+      height: 30 + rng() * 26,
+      baseY: -36,
+      tier: 0,
     });
   }
-  for (let i = 0; i < 22; i++) {
-    const angle = (i / 22) * Math.PI * 2 + (rng() - 0.5) * 0.12;
+  // Layer 1: Far rocky alpine ridges catching golden hour light
+  for (let i = 0; i < 20; i++) {
+    const angle = (i / 20) * Math.PI * 2 + (rng() - 0.5) * 0.14;
     peaks.push({
       angle,
-      dist: 205 + rng() * 52,
-      radius: 44 + rng() * 34,
-      height: 68 + rng() * 58,
-      baseY: -34,
-      snowCap: true,
+      dist: 186 + rng() * 44,
+      radius: 48 + rng() * 34,
+      height: 54 + rng() * 44,
+      baseY: -36,
+      tier: 1,
+    });
+  }
+  // Layer 2: Ultra-distant hazy sierra peaks dissolving softly into the #D8C5B0 atmospheric fog
+  for (let i = 0; i < 18; i++) {
+    const angle = (i / 18) * Math.PI * 2 + (rng() - 0.5) * 0.12;
+    peaks.push({
+      angle,
+      dist: 242 + rng() * 46,
+      radius: 56 + rng() * 40,
+      height: 76 + rng() * 54,
+      baseY: -38,
+      tier: 2,
     });
   }
   return peaks;
 }
 
-function buildAlpinePeakGeometry(snowCap: boolean): THREE.BufferGeometry {
-  const geo = new THREE.ConeGeometry(1, 1, 7, 3, true);
+function buildAlpinePeakGeometry(tier: 0 | 1 | 2): THREE.BufferGeometry {
+  const geo = new THREE.ConeGeometry(1, 1, 10, 4, true);
   geo.translate(0, 0.5, 0);
   const pos = geo.getAttribute('position') as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
@@ -1264,19 +1840,28 @@ function buildAlpinePeakGeometry(snowCap: boolean): THREE.BufferGeometry {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    if (y > 0.05 && y < 0.96) {
+    if (y > 0.04 && y < 0.98) {
       const ang = Math.atan2(z, x);
-      const crag = 1 + Math.sin(ang * 3 + y * 5) * 0.12 + Math.cos(ang * 5 - y * 4) * 0.08;
-      pos.setX(i, x * crag);
-      pos.setZ(i, z * crag);
+      const ridge =
+        1.0 +
+        Math.sin(ang * 3 + y * 4.2 + tier) * 0.18 +
+        Math.cos(ang * 5 - y * 3.5) * 0.11;
+      pos.setX(i, x * ridge);
+      pos.setZ(i, z * ridge);
     }
-    if (snowCap) {
-      if (y > 0.68) tmp.set('#f4f9ff');
-      else if (y > 0.42) tmp.set('#6d7c8e');
-      else tmp.set('#386144');
+    // Natural aerial perspective: warm sunlit limestone/olive mid-range -> misty pale ridges in distance (zero black silhouettes!)
+    if (tier === 0) {
+      if (y > 0.62) tmp.set('#7a7868');
+      else if (y > 0.30) tmp.set('#626d58');
+      else tmp.set('#556150');
+    } else if (tier === 1) {
+      if (y > 0.74) tmp.set('#dfd4c3');
+      else if (y > 0.44) tmp.set('#968b7d');
+      else tmp.set('#787a70');
     } else {
-      if (y > 0.58) tmp.set('#4c7552');
-      else tmp.set('#2e583b');
+      if (y > 0.68) tmp.set('#e6d9c7');
+      else if (y > 0.36) tmp.set('#b8aa9b');
+      else tmp.set('#9c968d');
     }
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
@@ -1285,34 +1870,6 @@ function buildAlpinePeakGeometry(snowCap: boolean): THREE.BufferGeometry {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;
-}
-
-interface CloudSeed {
-  angle: number;
-  dist: number;
-  y: number;
-  sx: number;
-  sy: number;
-  sz: number;
-  driftSpeed: number;
-}
-
-function buildCloudSeeds(count: number): CloudSeed[] {
-  const rng = buildDeterministicRng(777333);
-  const out: CloudSeed[] = [];
-  for (let i = 0; i < count; i++) {
-    const clusterAngle = ((i % 14) / 14) * Math.PI * 2 + (rng() - 0.5) * 0.18;
-    out.push({
-      angle: clusterAngle + (rng() - 0.5) * 0.08,
-      dist: 175 + rng() * 88,
-      y: 54 + rng() * 52,
-      sx: 12 + rng() * 18,
-      sy: 3.4 + rng() * 4.4,
-      sz: 8 + rng() * 12,
-      driftSpeed: 0.002 + rng() * 0.0025,
-    });
-  }
-  return out;
 }
 
 interface MoteSeed {
@@ -1351,18 +1908,17 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
 }: MountainTrailVenueProps) {
   const isWet = weatherMode === 'rain';
   const isSunset = timeOfDay === 'sunset' && !nightMode;
-  const roadTex = useMemo(() => cachedMountainTex('mt3_road', buildTrailRoadTexture), []);
+  const roadTex = useMemo(() => cachedMountainTex('mt4_road', buildTrailRoadTexture), []);
   const centerDashTex = useMemo(() => cachedMountainTex('mt3_center_dash', buildCenterDashTexture), []);
-  const roadRoughTex = useMemo(() => cachedMountainTex('mt3_road_rough', buildTrailRoadRoughnessTexture), []);
-  const roadBumpTex = useMemo(() => cachedMountainTex('mt3_road_bump', buildTrailRoadBumpTexture), []);
-  const terrainTex = useMemo(() => cachedMountainTex('mt2_terrain', buildAlpineTerrainTexture), []);
-  const spruceBarkTex = useMemo(() => cachedMountainTex('mt2_spruce_bark', buildSpruceBarkTexture), []);
-  const pineNeedleTex = useMemo(() => cachedMountainTex('mt2_pine_needle', buildPineFoliageTexture), []);
+  const roadRoughTex = useMemo(() => cachedMountainTex('mt4_road_rough', buildTrailRoadRoughnessTexture), []);
+  const roadBumpTex = useMemo(() => cachedMountainTex('mt4_road_bump', buildTrailRoadBumpTexture), []);
+  const roadNormalTex = useMemo(() => cachedMountainTex('mt4_road_normal', buildTrailRoadNormalTexture), []);
+  const rockDetailTex = useMemo(() => cachedMountainTex('mt4_rock_detail', buildFracturedRockDetailTexture), []);
+  const spruceBarkTex = useMemo(() => cachedMountainTex('mt4_spruce_bark', buildSpruceBarkTexture), []);
+  const pineNeedleTex = useMemo(() => cachedMountainTex('mt4_pine_needle', buildPineFoliageTexture), []);
   const rockTunnelTex = useMemo(() => cachedMountainTex('mt2_rock_tunnel', buildRockTunnelTexture), []);
   const checkeredTex = useMemo(() => cachedMountainTex('mt2_checkered', buildCheckeredFlagTexture), []);
   const parkingTex = useMemo(() => cachedMountainTex('mt2_plaza', buildParkingPlazaTexture), []);
-  const skyTex = useMemo(() => cachedMountainTex('mt2_sky', buildSunnySkyDomeTexture), []);
-  const sunsetSkyTex = useMemo(() => cachedMountainTex('mt2_sky_sunset', buildSunsetSkyDomeTexture), []);
   const chevronTex = useMemo(() => cachedMountainTex('mt2_chevron', buildAlpineChevronTexture), []);
   const startGateTex = useMemo(
     () =>
@@ -1384,9 +1940,11 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
   const spruceCrownsRef = useRef<THREE.InstancedMesh>(null);
   const bouldersRef = useRef<THREE.InstancedMesh>(null);
   const bushesRef = useRef<THREE.InstancedMesh>(null);
+  const grassRef = useRef<THREE.InstancedMesh>(null);
+  const gravelRef = useRef<THREE.InstancedMesh>(null);
+  const bollardsRef = useRef<THREE.InstancedMesh>(null);
   const railBeamsRef = useRef<THREE.InstancedMesh>(null);
   const railPostsRef = useRef<THREE.InstancedMesh>(null);
-  const cloudsRef = useRef<THREE.InstancedMesh>(null);
   const motesRef = useRef<THREE.InstancedMesh>(null);
 
   const chevronsRef = useRef<(THREE.Group | null)[]>([]);
@@ -1407,7 +1965,6 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
   });
 
   const panoramaPeaks = useMemo(() => buildPanoramaPeaks(), []);
-  const cloudSeeds = useMemo(() => buildCloudSeeds(CLOUD_COUNT), []);
   const moteSeeds = useMemo(() => buildMoteSeeds(MOTES_COUNT), []);
 
   const curvedGeos = useMemo(() => {
@@ -1432,71 +1989,142 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
   }, []);
 
   const assets = useMemo(() => {
-    const spruceTrunkGeo = new THREE.CylinderGeometry(0.14, 0.3, 2.7, 7);
-    spruceTrunkGeo.translate(0, 1.35, 0);
+    const spruceTrunkGeo = buildSpruceTrunkWithDeadBranchesGeometry();
     const spruceCrownGeo = buildRealisticSpruceCrownGeometry();
     const bushGeo = buildOrganicBushGeometry();
-    const boulderGeo = new THREE.DodecahedronGeometry(0.95, 1);
+    const grassGeo = buildDryGrassTuftGeometry();
+    const boulderGeo = buildCraggyBoulderGeometry();
+    const gravelGeo = buildGravelClusterGeometry();
+    const bollardGeo = buildReflectiveBollardGeometry();
 
-    // Sharp-curve outside galvanized steel W-beam guardrail segment & post
-    const railBeamGeo = new THREE.BoxGeometry(0.14, 0.28, SHARP_RAIL_STEP_M + 0.16);
-    railBeamGeo.translate(0, 0.66, 0);
+    // Sharp-curve outside corrugated galvanized steel W-beam guardrail segment & I-post
+    const railBeamGeo = buildWBeamGuardrailGeometry(SHARP_RAIL_STEP_M + 0.16);
     const railPostGeo = new THREE.BoxGeometry(0.11, 0.86, 0.11);
     railPostGeo.translate(0, 0.43, 0);
 
-    const cloudGeo = new THREE.SphereGeometry(1, 10, 8);
     const moteGeo = new THREE.OctahedronGeometry(1, 0);
-    const snowPeakGeo = buildAlpinePeakGeometry(true);
-    const foothillPeakGeo = buildAlpinePeakGeometry(false);
+    const peakGeoTier0 = buildAlpinePeakGeometry(0);
+    const peakGeoTier1 = buildAlpinePeakGeometry(1);
+    const peakGeoTier2 = buildAlpinePeakGeometry(2);
     const chevronPostGeo = new THREE.CylinderGeometry(0.04, 0.045, 1.25, 6);
     const chevronBoardGeo = new THREE.PlaneGeometry(0.86, 0.86);
 
+    // 1-draw-call Procedural Golden Hour Sky Dome with integrated translucent horizon clouds
+    const skyMat = new THREE.ShaderMaterial({
+      vertexShader: MOUNTAIN_SKY_VERT,
+      fragmentShader: MOUNTAIN_SKY_FRAG,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uZenithColor: { value: new THREE.Color('#4A6B94') },
+        uMidSkyColor: { value: new THREE.Color('#8E9FB2') },
+        uHorizonColor: { value: new THREE.Color('#E6CEB5') },
+        uGroundFogColor: { value: new THREE.Color('#D8C5B0') },
+        uSunGlowWarm: { value: new THREE.Color('#FFD59A') },
+        uSunGlowDeep: { value: new THREE.Color('#FFA05E') },
+        uSunDir: { value: GOLDEN_SUN_DIR.clone() },
+        uTime: { value: 0 },
+        uSunStrength: { value: 1.0 },
+        uCloudOpacity: { value: 0.56 },
+      },
+    });
+
+    // Shared uniforms for GPU wind sway & golden-hour subsurface/rim foliage lighting
+    const foliageUniforms: FoliageShaderUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: GOLDEN_SUN_DIR.clone() },
+      uRimStrength: { value: 1.0 },
+      uWindAmp: { value: 1.0 },
+    };
+
+    // World-space slope-based triplanar terrain PBR material (zero vertical UV stretching!)
+    const terrainUniforms: TerrainSlopeUniforms = {
+      uRockDetailMap: { value: rockDetailTex },
+      uSnowMix: { value: 0 },
+    };
+    const terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      color: '#ffffff',
+      roughness: 0.92,
+      metalness: 0.01,
+      side: THREE.FrontSide,
+    });
+    applySlopeTerrainShader(terrainMat, terrainUniforms);
+
     const spruceTrunkMat = new THREE.MeshStandardMaterial({
       map: spruceBarkTex ?? undefined,
-      color: '#ffffff',
-      roughness: 0.96,
+      color: '#cbb8a4',
+      roughness: 0.95,
       metalness: 0.01,
     });
     const spruceCrownMat = new THREE.MeshStandardMaterial({
       map: pineNeedleTex ?? undefined,
       vertexColors: true,
       color: '#ffffff',
-      roughness: 0.94,
+      roughness: 0.88,
       metalness: 0.01,
     });
+    applyFoliageWindRimShader(spruceCrownMat, foliageUniforms, 0.14, 7.6, 'mt_spruce_wind_rim_v1');
+
     const bushMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       color: '#ffffff',
-      roughness: 0.95,
+      roughness: 0.92,
       metalness: 0.01,
       flatShading: true,
     });
-    const boulderMat = new THREE.MeshStandardMaterial({
+    applyFoliageWindRimShader(bushMat, foliageUniforms, 0.06, 1.1, 'mt_bush_wind_rim_v1');
+
+    const grassMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
       color: '#ffffff',
-      roughness: 0.96,
-      metalness: 0.03,
+      roughness: 0.90,
+      metalness: 0.01,
       flatShading: true,
     });
+    applyFoliageWindRimShader(grassMat, foliageUniforms, 0.085, 0.65, 'mt_grass_wind_rim_v1');
+
+    const boulderMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      color: '#ffffff',
+      roughness: 0.92,
+      metalness: 0.02,
+      flatShading: true,
+    });
+    const gravelMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      color: '#9b8d7d',
+      roughness: 0.94,
+      metalness: 0.02,
+      flatShading: true,
+    });
+    const bollardMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      color: '#ffffff',
+      roughness: 0.42,
+      metalness: 0.12,
+    });
     const guardrailMat = new THREE.MeshStandardMaterial({
-      color: '#aeb6c2',
-      roughness: 0.44,
-      metalness: 0.68,
+      color: '#bcc3cc',
+      roughness: 0.38,
+      metalness: 0.72,
     });
     const darkSteelMat = new THREE.MeshStandardMaterial({
-      color: '#343b46',
-      roughness: 0.52,
-      metalness: 0.62,
+      color: '#3c434d',
+      roughness: 0.48,
+      metalness: 0.66,
     });
     const stonePillarMat = new THREE.MeshStandardMaterial({
-      color: '#6e6d68',
-      roughness: 0.9,
-      metalness: 0.06,
+      color: '#756e66',
+      roughness: 0.91,
+      metalness: 0.04,
     });
     const rockTunnelMat = new THREE.MeshStandardMaterial({
       map: rockTunnelTex ?? undefined,
-      color: '#6c6a66',
-      roughness: 0.94,
-      metalness: 0.06,
+      color: '#726c66',
+      roughness: 0.93,
+      metalness: 0.04,
       side: THREE.DoubleSide,
     });
     const tunnelGlowMat = new THREE.MeshStandardMaterial({
@@ -1506,27 +2134,17 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       toneMapped: false,
       side: THREE.DoubleSide,
     });
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: '#fffdf8',
-      emissive: '#f5efe2',
-      emissiveIntensity: 0.35,
-      roughness: 0.95,
-      metalness: 0,
-      transparent: true,
-      opacity: 0.9,
-      fog: false,
-    });
     const moteMat = new THREE.MeshBasicMaterial({
-      color: '#fff4c8',
+      color: '#ffe8ba',
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.48,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     const peakMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.02,
+      roughness: 0.92,
+      metalness: 0.01,
       flatShading: true,
       fog: true,
     });
@@ -1544,88 +2162,176 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
     });
     const plazaMat = new THREE.MeshStandardMaterial({
       map: parkingTex ?? undefined,
-      roughness: 0.86,
-      metalness: 0.05,
+      roughness: 0.84,
+      metalness: 0.04,
     });
 
     return {
       spruceTrunkGeo,
       spruceCrownGeo,
       bushGeo,
+      grassGeo,
       boulderGeo,
+      gravelGeo,
+      bollardGeo,
       railBeamGeo,
       railPostGeo,
-      cloudGeo,
       moteGeo,
-      snowPeakGeo,
-      foothillPeakGeo,
+      peakGeoTier0,
+      peakGeoTier1,
+      peakGeoTier2,
       chevronPostGeo,
       chevronBoardGeo,
+      skyMat,
+      foliageUniforms,
+      terrainUniforms,
+      terrainMat,
       spruceTrunkMat,
       spruceCrownMat,
       bushMat,
+      grassMat,
       boulderMat,
+      gravelMat,
+      bollardMat,
       guardrailMat,
       darkSteelMat,
       stonePillarMat,
       rockTunnelMat,
       tunnelGlowMat,
-      cloudMat,
       moteMat,
       peakMat,
       chevronMat,
       checkeredMat,
       plazaMat,
     };
-  }, [spruceBarkTex, pineNeedleTex, rockTunnelTex, chevronTex, checkeredTex, parkingTex]);
+  }, [rockDetailTex, spruceBarkTex, pineNeedleTex, rockTunnelTex, chevronTex, checkeredTex, parkingTex]);
 
-  // Seed natural muted conifer, olive, earth & weathered granite palettes (zero artificial neon!)
+  // Synchronize sky dome, terrain snow & golden-hour foliage backlighting with weather & time-of-day
   useEffect(() => {
-    const spruceColors = [
-      new THREE.Color('#5a6f54'),
-      new THREE.Color('#475c45'),
-      new THREE.Color('#667456'),
-      new THREE.Color('#3c4e3c'),
-    ];
+    const u = assets.skyMat.uniforms;
+    if (nightMode) {
+      u.uZenithColor.value.set('#071022');
+      u.uMidSkyColor.value.set('#10203a');
+      u.uHorizonColor.value.set('#1a2b46');
+      u.uGroundFogColor.value.set('#0a1426');
+      u.uSunStrength.value = 0.0;
+      u.uCloudOpacity.value = 0.22;
+      assets.foliageUniforms.uRimStrength.value = 0.05;
+    } else if (weatherMode === 'fog') {
+      u.uZenithColor.value.set('#6e8298');
+      u.uMidSkyColor.value.set('#9da6af');
+      u.uHorizonColor.value.set('#d2c4b4');
+      u.uGroundFogColor.value.set('#c5b8aa');
+      u.uSunStrength.value = 0.42;
+      u.uCloudOpacity.value = 0.72;
+      assets.foliageUniforms.uRimStrength.value = 0.45;
+    } else if (weatherMode === 'rain') {
+      u.uZenithColor.value.set('#46586e');
+      u.uMidSkyColor.value.set('#738291');
+      u.uHorizonColor.value.set('#a8a7a4');
+      u.uGroundFogColor.value.set('#969ba2');
+      u.uSunStrength.value = 0.25;
+      u.uCloudOpacity.value = 0.80;
+      assets.foliageUniforms.uRimStrength.value = 0.25;
+    } else if (weatherMode === 'snow') {
+      u.uZenithColor.value.set('#567498');
+      u.uMidSkyColor.value.set('#9bb0c6');
+      u.uHorizonColor.value.set('#e2dad0');
+      u.uGroundFogColor.value.set('#cfd6de');
+      u.uSunStrength.value = 0.78;
+      u.uCloudOpacity.value = 0.64;
+      assets.foliageUniforms.uRimStrength.value = 0.75;
+    } else {
+      // Signature Forza Horizon Golden Hour alpine palette (#FFD59A -> #FFA05E, #E6CEB5, #4A6B94)
+      u.uZenithColor.value.set('#4A6B94');
+      u.uMidSkyColor.value.set(isSunset ? '#988b98' : '#8D9FB2');
+      u.uHorizonColor.value.set('#E6CEB5');
+      u.uGroundFogColor.value.set('#D8C5B0');
+      u.uSunGlowWarm.value.set('#FFD59A');
+      u.uSunGlowDeep.value.set('#FFA05E');
+      u.uSunStrength.value = isSunset ? 1.15 : 1.0;
+      u.uCloudOpacity.value = 0.56;
+      assets.foliageUniforms.uRimStrength.value = isSunset ? 1.2 : 1.0;
+    }
+    assets.terrainUniforms.uSnowMix.value = weatherMode === 'snow' ? 0.82 : 0.0;
+    assets.foliageUniforms.uWindAmp.value = weatherMode === 'rain' ? 1.45 : 1.0;
+  }, [assets, nightMode, weatherMode, isSunset]);
+
+  // Pre-allocated natural alpine color palettes (pines, shrubs, dry grass & warm fractured stone)
+  const palettes = useMemo(
+    () => ({
+      spruce: [
+        new THREE.Color('#426140'), // natural deep alpine pine
+        new THREE.Color('#537348'), // sunlit conifer green
+        new THREE.Color('#667749'), // warm olive mountain spruce
+        new THREE.Color('#78734b'), // dry golden-olive pine needles
+        new THREE.Color('#3b5949'), // cool alpine blue-spruce
+      ],
+      bush: [
+        new THREE.Color('#4a5f3b'),
+        new THREE.Color('#626e41'),
+        new THREE.Color('#766c44'),
+        new THREE.Color('#54643f'),
+      ],
+      grass: [
+        new THREE.Color('#9a8954'), // sun-dried golden meadow straw
+        new THREE.Color('#807a49'), // warm olive dry grass
+        new THREE.Color('#ad955c'), // sunlit golden wild sedge
+        new THREE.Color('#6b7444'), // sage scrub tuft
+      ],
+      rock: [
+        new THREE.Color('#7a6e62'), // warm alpine brown-grey granite
+        new THREE.Color('#69635c'), // weathered slate crag
+        new THREE.Color('#8a7d6f'), // sunlit warm limestone
+        new THREE.Color('#5e5851'), // shaded fractured shale
+      ],
+    }),
+    [],
+  );
+
+  // Seed initial instanced mesh colors so colors exist before first stream pass
+  useEffect(() => {
     if (spruceCrownsRef.current) {
       for (let i = 0; i < MAX_VISIBLE_SPRUCE; i++) {
-        spruceCrownsRef.current.setColorAt(i, spruceColors[i % spruceColors.length]);
+        spruceCrownsRef.current.setColorAt(i, palettes.spruce[i % palettes.spruce.length]);
       }
       if (spruceCrownsRef.current.instanceColor) {
         spruceCrownsRef.current.instanceColor.needsUpdate = true;
       }
     }
-
-    const bushColors = [
-      new THREE.Color('#3b4c32'),
-      new THREE.Color('#4d5935'),
-      new THREE.Color('#5d5e39'),
-      new THREE.Color('#3d4935'),
-    ];
     if (bushesRef.current) {
       for (let i = 0; i < MAX_VISIBLE_BUSHES; i++) {
-        bushesRef.current.setColorAt(i, bushColors[i % bushColors.length]);
+        bushesRef.current.setColorAt(i, palettes.bush[i % palettes.bush.length]);
       }
       if (bushesRef.current.instanceColor) {
         bushesRef.current.instanceColor.needsUpdate = true;
       }
     }
-
-    const rockColors = [
-      new THREE.Color('#696b67'),
-      new THREE.Color('#78756c'),
-      new THREE.Color('#585b56'),
-      new THREE.Color('#635e58'),
-    ];
+    if (grassRef.current) {
+      for (let i = 0; i < MAX_VISIBLE_GRASS; i++) {
+        grassRef.current.setColorAt(i, palettes.grass[i % palettes.grass.length]);
+      }
+      if (grassRef.current.instanceColor) {
+        grassRef.current.instanceColor.needsUpdate = true;
+      }
+    }
     if (bouldersRef.current) {
       for (let i = 0; i < MAX_VISIBLE_BOULDERS; i++) {
-        bouldersRef.current.setColorAt(i, rockColors[i % rockColors.length]);
+        bouldersRef.current.setColorAt(i, palettes.rock[i % palettes.rock.length]);
       }
       if (bouldersRef.current.instanceColor) {
         bouldersRef.current.instanceColor.needsUpdate = true;
       }
     }
-  }, []);
+    if (gravelRef.current) {
+      for (let i = 0; i < MAX_VISIBLE_GRAVEL; i++) {
+        gravelRef.current.setColorAt(i, palettes.rock[i % palettes.rock.length]);
+      }
+      if (gravelRef.current.instanceColor) {
+        gravelRef.current.instanceColor.needsUpdate = true;
+      }
+    }
+  }, [palettes]);
 
   useEffect(() => {
     return () => {
@@ -1639,25 +2345,32 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       assets.spruceTrunkGeo.dispose();
       assets.spruceCrownGeo.dispose();
       assets.bushGeo.dispose();
+      assets.grassGeo.dispose();
       assets.boulderGeo.dispose();
+      assets.gravelGeo.dispose();
+      assets.bollardGeo.dispose();
       assets.railBeamGeo.dispose();
       assets.railPostGeo.dispose();
-      assets.cloudGeo.dispose();
       assets.moteGeo.dispose();
-      assets.snowPeakGeo.dispose();
-      assets.foothillPeakGeo.dispose();
+      assets.peakGeoTier0.dispose();
+      assets.peakGeoTier1.dispose();
+      assets.peakGeoTier2.dispose();
       assets.chevronPostGeo.dispose();
       assets.chevronBoardGeo.dispose();
+      assets.skyMat.dispose();
+      assets.terrainMat.dispose();
       assets.spruceTrunkMat.dispose();
       assets.spruceCrownMat.dispose();
       assets.bushMat.dispose();
+      assets.grassMat.dispose();
       assets.boulderMat.dispose();
+      assets.gravelMat.dispose();
+      assets.bollardMat.dispose();
       assets.guardrailMat.dispose();
       assets.darkSteelMat.dispose();
       assets.stonePillarMat.dispose();
       assets.rockTunnelMat.dispose();
       assets.tunnelGlowMat.dispose();
-      assets.cloudMat.dispose();
       assets.moteMat.dispose();
       assets.peakMat.dispose();
       assets.chevronMat.dispose();
@@ -1669,14 +2382,18 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
   const lastRibbonSRef = useRef<number>(Number.NaN);
   const lastRibbonFacingRef = useRef<boolean>(true);
   const lastMtResetNonceRef = useRef<number>(-1);
-  const lastCloudUpdateRef = useRef<number>(-1);
 
   useFrame((state, delta) => {
     if (!active) return;
     const dt = Math.min(delta, 0.05);
+    const t = state.clock.elapsedTime;
     const carS = liveDriveMotion.routeProgressMeters;
     const resetNonce = useConfiguratorStore.getState().highwayResetNonce;
     const s = scratchRef.current;
+
+    // 1 single float upload per frame drives GPU sky cloud drift & foliage wind sway (0 CPU matrix churn!)
+    assets.skyMat.uniforms.uTime.value = t;
+    assets.foliageUniforms.uTime.value = t;
 
     // Orient visible 330 m world-space window toward actual car heading (so 180° U-turns still see 220 m ahead!)
     activeMountainRoute.sampleAtWorldS(carS, s);
@@ -1687,7 +2404,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
     const winMinS = Math.max(-100, carS - (facingForward ? 110 : 220));
     const winMaxS = Math.min(MOUNTAIN_FINISH_S + 100, carS + (facingForward ? 220 : 110));
 
-    // Skip redundant 104-slice vertex/normal/GPU-buffer & 550+ instanced prop uploads until car moves >= 6.0 m!
+    // Skip redundant 104-slice vertex/normal/GPU-buffer & instanced prop uploads until car moves >= 6.0 m!
     const ribbonDirty =
       !Number.isFinite(lastRibbonSRef.current) ||
       resetNonce !== lastMtResetNonceRef.current ||
@@ -1737,11 +2454,12 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         6,
       );
 
-      // 4. Stream unique non-repeating Pine / Spruce trees at their fixed 3D WORLD coordinates
+      // 4. Stream unique non-repeating layered Alpine Pine / Spruce trees with varied aspect, lean & natural foliage tones
       const sTrunks = spruceTrunksRef.current;
       const sCrowns = spruceCrownsRef.current;
       if (sTrunks && sCrowns) {
         const trees = activeMountainRoute.trees;
+        const spPal = palettes.spruce;
         let sCount = 0;
         const startIdx = lowerBoundByS(trees, winMinS);
         for (let i = startIdx; i < trees.length && sCount < MAX_VISIBLE_SPRUCE; i++) {
@@ -1751,12 +2469,15 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
           const cosH = Math.cos(s.heading);
           const sinH = Math.sin(s.heading);
           const slopeY = sampleMountainSlopeY(tr.xOffset, tr.s, s.bank) - 0.42;
+          const widthVar = 0.88 + ((Math.abs(Math.sin(tr.s * 0.73)) * 10) % 1) * 0.28;
+          const heightVar = 0.90 + ((Math.abs(Math.cos(tr.s * 0.41)) * 10) % 1) * 0.26;
           _dummy.position.set(s.x + cosH * tr.xOffset, s.y + slopeY, s.z - sinH * tr.xOffset);
           _dummy.rotation.set(tr.tiltX, tr.rotY, tr.tiltZ);
-          _dummy.scale.setScalar(tr.scale);
+          _dummy.scale.set(tr.scale * widthVar, tr.scale * heightVar, tr.scale * widthVar);
           _dummy.updateMatrix();
           sTrunks.setMatrixAt(sCount, _dummy.matrix);
           sCrowns.setMatrixAt(sCount, _dummy.matrix);
+          sCrowns.setColorAt(sCount, spPal[(tr.colorIdx + (i % 2)) % spPal.length]);
           sCount++;
         }
         for (let i = sCount; i < MAX_VISIBLE_SPRUCE; i++) {
@@ -1765,12 +2486,14 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         }
         sTrunks.instanceMatrix.needsUpdate = true;
         sCrowns.instanceMatrix.needsUpdate = true;
+        if (sCrowns.instanceColor) sCrowns.instanceColor.needsUpdate = true;
       }
 
-      // 5. Stream unique granite boulders & rocky outcrops at fixed 3D WORLD coordinates
+      // 5. Stream unique fractured granite boulders & rocky outcrops at fixed 3D WORLD coordinates
       const boulderMesh = bouldersRef.current;
       if (boulderMesh) {
         const boulders = activeMountainRoute.boulders;
+        const rkPal = palettes.rock;
         let count = 0;
         const startIdx = lowerBoundByS(boulders, winMinS);
         for (let i = startIdx; i < boulders.length && count < MAX_VISIBLE_BOULDERS; i++) {
@@ -1779,23 +2502,27 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
           activeMountainRoute.sampleAtWorldS(b.s, s);
           const cosH = Math.cos(s.heading);
           const sinH = Math.sin(s.heading);
-          const slopeY = sampleMountainSlopeY(b.xOffset, b.s, s.bank) + b.sy * 0.22;
+          const slopeY = sampleMountainSlopeY(b.xOffset, b.s, s.bank) + b.sy * 0.16;
           _dummy.position.set(s.x + cosH * b.xOffset, s.y + slopeY, s.z - sinH * b.xOffset);
           _dummy.rotation.set(b.rotY * 0.35, b.rotY, b.rotY * 0.2);
           _dummy.scale.set(b.sx, b.sy, b.sz);
           _dummy.updateMatrix();
-          boulderMesh.setMatrixAt(count++, _dummy.matrix);
+          boulderMesh.setMatrixAt(count, _dummy.matrix);
+          boulderMesh.setColorAt(count, rkPal[b.colorIdx % rkPal.length]);
+          count++;
         }
         for (let i = count; i < MAX_VISIBLE_BOULDERS; i++) {
           boulderMesh.setMatrixAt(i, _zeroMatrix);
         }
         boulderMesh.instanceMatrix.needsUpdate = true;
+        if (boulderMesh.instanceColor) boulderMesh.instanceColor.needsUpdate = true;
       }
 
       // 6. Stream organic Alpine Bushes / Çalılar at fixed 3D WORLD coordinates
       const bushMesh = bushesRef.current;
       if (bushMesh) {
         const bushes = activeMountainRoute.bushes;
+        const buPal = palettes.bush;
         let count = 0;
         const startIdx = lowerBoundByS(bushes, winMinS);
         for (let i = startIdx; i < bushes.length && count < MAX_VISIBLE_BUSHES; i++) {
@@ -1809,12 +2536,95 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
           _dummy.rotation.set(0, bu.rotY, 0);
           _dummy.scale.set(bu.scaleX, bu.scaleY, bu.scaleZ);
           _dummy.updateMatrix();
-          bushMesh.setMatrixAt(count++, _dummy.matrix);
+          bushMesh.setMatrixAt(count, _dummy.matrix);
+          bushMesh.setColorAt(count, buPal[bu.colorIdx % buPal.length]);
+          count++;
         }
         for (let i = count; i < MAX_VISIBLE_BUSHES; i++) {
           bushMesh.setMatrixAt(i, _zeroMatrix);
         }
         bushMesh.instanceMatrix.needsUpdate = true;
+        if (bushMesh.instanceColor) bushMesh.instanceColor.needsUpdate = true;
+      }
+
+      // 6b. Stream roadside sun-dried grass & wild alpine scrub tufts (fixed deterministic world-S grid)
+      const grassMesh = grassRef.current;
+      if (grassMesh) {
+        const grPal = palettes.grass;
+        let gCount = 0;
+        const stepG = 3.2;
+        const startG = Math.max(-40, Math.floor(winMinS / stepG) * stepG);
+        const endG = Math.min(MOUNTAIN_FINISH_S - 18, winMaxS - 4);
+        for (let gs = startG; gs <= endG && gCount < MAX_VISIBLE_GRASS; gs += stepG) {
+          if (Math.abs(gs) < 12) continue;
+          if (gs >= MOUNTAIN_TUNNEL_START_S - 8 && gs <= MOUNTAIN_TUNNEL_END_S + 8) continue;
+          activeMountainRoute.sampleAtWorldS(gs, s);
+          const cosH = Math.cos(s.heading);
+          const sinH = Math.sin(s.heading);
+
+          for (let side = -1; side <= 1 && gCount < MAX_VISIBLE_GRASS; side += 2) {
+            const h1 = Math.sin(gs * 12.9898 + side * 78.233) * 43758.5453;
+            const r1 = h1 - Math.floor(h1);
+            if (r1 < 0.24) continue;
+            const h2 = Math.sin(gs * 39.346 + side * 11.135) * 24634.6345;
+            const r2 = h2 - Math.floor(h2);
+            const lat = side * (MOUNTAIN_ROAD_EDGE_X + 0.18 + r2 * r2 * 4.8);
+            const slopeY = sampleMountainSlopeY(lat, gs, s.bank) - 0.05;
+            const sc = 0.72 + r1 * 0.85;
+            _dummy.position.set(s.x + cosH * lat, s.y + slopeY, s.z - sinH * lat);
+            _dummy.rotation.set(0, r2 * Math.PI * 2, 0);
+            _dummy.scale.set(sc * 1.15, sc * (0.85 + r2 * 0.55), sc * 1.15);
+            _dummy.updateMatrix();
+            grassMesh.setMatrixAt(gCount, _dummy.matrix);
+            grassMesh.setColorAt(gCount, grPal[Math.floor(r2 * grPal.length) % grPal.length]);
+            gCount++;
+          }
+        }
+        for (let i = gCount; i < MAX_VISIBLE_GRASS; i++) {
+          grassMesh.setMatrixAt(i, _zeroMatrix);
+        }
+        grassMesh.instanceMatrix.needsUpdate = true;
+        if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
+      }
+
+      // 6c. Stream roadside shoulder gravel stones & scree rock piles hugging the banket edge
+      const gravelMesh = gravelRef.current;
+      if (gravelMesh) {
+        const rkPal = palettes.rock;
+        let rCount = 0;
+        const stepR = 3.8;
+        const startR = Math.max(-40, Math.floor(winMinS / stepR) * stepR);
+        const endR = Math.min(MOUNTAIN_FINISH_S - 14, winMaxS - 4);
+        for (let rs = startR; rs <= endR && rCount < MAX_VISIBLE_GRAVEL; rs += stepR) {
+          if (Math.abs(rs) < 10) continue;
+          if (rs >= MOUNTAIN_TUNNEL_START_S - 6 && rs <= MOUNTAIN_TUNNEL_END_S + 6) continue;
+          activeMountainRoute.sampleAtWorldS(rs, s);
+          const cosH = Math.cos(s.heading);
+          const sinH = Math.sin(s.heading);
+
+          for (let side = -1; side <= 1 && rCount < MAX_VISIBLE_GRAVEL; side += 2) {
+            const h1 = Math.sin(rs * 27.141 + side * 53.719) * 31415.9265;
+            const r1 = h1 - Math.floor(h1);
+            if (r1 < 0.22) continue;
+            const h2 = Math.sin(rs * 61.73 + side * 19.47) * 18231.112;
+            const r2 = h2 - Math.floor(h2);
+            const lat = side * (MOUNTAIN_ROAD_EDGE_X - 0.22 + r2 * 1.45);
+            const slopeY = sampleMountainSlopeY(lat, rs, s.bank) - 0.03;
+            const sc = 0.78 + r1 * 1.15;
+            _dummy.position.set(s.x + cosH * lat, s.y + slopeY, s.z - sinH * lat);
+            _dummy.rotation.set(0, r2 * Math.PI * 2, s.bank * 0.6);
+            _dummy.scale.set(sc * 1.15, sc * 0.82, sc * 1.1);
+            _dummy.updateMatrix();
+            gravelMesh.setMatrixAt(rCount, _dummy.matrix);
+            gravelMesh.setColorAt(rCount, rkPal[Math.floor(r1 * rkPal.length) % rkPal.length]);
+            rCount++;
+          }
+        }
+        for (let i = rCount; i < MAX_VISIBLE_GRAVEL; i++) {
+          gravelMesh.setMatrixAt(i, _zeroMatrix);
+        }
+        gravelMesh.instanceMatrix.needsUpdate = true;
+        if (gravelMesh.instanceColor) gravelMesh.instanceColor.needsUpdate = true;
       }
 
       // 7. Carved 3D Rock Passage / Mountain Tunnel (1,680 m .. 1,860 m in Kayalık Geçit)
@@ -1891,7 +2701,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         }
       }
 
-      // 9. Guardrails ONLY on the OUTSIDE edge of truly sharp curves (fixed 3D world grid!)
+      // 9. Corrugated Steel W-Beam Guardrails on OUTSIDE of sharp curves (fixed 3D world grid!)
       const beamMesh = railBeamsRef.current;
       const postMesh = railPostsRef.current;
       if (beamMesh && postMesh) {
@@ -1925,9 +2735,11 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
           );
           _dummy.rotation.order = 'YXZ';
           _dummy.rotation.set(-s.grade, s.heading, s.bank);
-          _dummy.scale.set(1, 1, 1);
+          _dummy.scale.set(outsideSign, 1, 1);
           _dummy.updateMatrix();
           beamMesh.setMatrixAt(railCount, _dummy.matrix);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
           postMesh.setMatrixAt(railCount, _dummy.matrix);
           railCount++;
         }
@@ -1937,6 +2749,52 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         }
         beamMesh.instanceMatrix.needsUpdate = true;
         postMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      // 9b. Reflective Alpine Road Bollards (Reflektörlü Yol Babaları) along both outer shoulders
+      const bollardMesh = bollardsRef.current;
+      if (bollardMesh) {
+        let bCount = 0;
+        const startBolS = Math.max(16, Math.floor(winMinS / BOLLARD_SPACING_M) * BOLLARD_SPACING_M);
+        const endBolS = Math.min(MOUNTAIN_FINISH_S - 20, winMaxS - 6);
+        for (
+          let targetWorldS = startBolS;
+          targetWorldS <= endBolS && bCount < MAX_VISIBLE_BOLLARDS;
+          targetWorldS += BOLLARD_SPACING_M
+        ) {
+          if (
+            targetWorldS >= MOUNTAIN_TUNNEL_START_S - 8 &&
+            targetWorldS <= MOUNTAIN_TUNNEL_END_S + 8
+          ) {
+            continue;
+          }
+          activeMountainRoute.sampleAtWorldS(targetWorldS, s);
+          const sharp = isSharpMountainCurve(s.curvature);
+          const guardSide = sharp ? getOutsideCurveSide(s.curvature) : 0;
+          const cosH = Math.cos(s.heading);
+          const sinH = Math.sin(s.heading);
+          const cosB = Math.cos(s.bank);
+          const sinB = Math.sin(s.bank);
+
+          for (let side = -1; side <= 1 && bCount < MAX_VISIBLE_BOLLARDS; side += 2) {
+            if (sharp && side === guardSide) continue;
+            const bolX = side * (MOUNTAIN_ROAD_EDGE_X - 0.14);
+            _dummy.position.set(
+              s.x + cosH * bolX * cosB,
+              s.y + bolX * sinB - 0.02,
+              s.z - sinH * bolX * cosB,
+            );
+            _dummy.rotation.order = 'YXZ';
+            _dummy.rotation.set(0, s.heading, s.bank * 0.4);
+            _dummy.scale.set(1, 1, 1);
+            _dummy.updateMatrix();
+            bollardMesh.setMatrixAt(bCount++, _dummy.matrix);
+          }
+        }
+        for (let i = bCount; i < MAX_VISIBLE_BOLLARDS; i++) {
+          bollardMesh.setMatrixAt(i, _zeroMatrix);
+        }
+        bollardMesh.instanceMatrix.needsUpdate = true;
       }
 
       // 10. Sharp-Curve Chevron Arrows ONLY on the OUTSIDE of sharp curves (fixed 3D world grid!)
@@ -1980,7 +2838,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       }
     }
 
-    // 2. Keep 360° snow-capped alpine panorama anchored at true vehicle world eye height (preserves uphill horizon cue!)
+    // 2. Keep 360° Golden Hour Sky Dome & Layered Mountain Panorama anchored at true vehicle eye height
     if (panoramaRef.current) {
       panoramaRef.current.rotation.y = 0;
       panoramaRef.current.position.set(
@@ -1990,24 +2848,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       );
     }
 
-    // 3. Drift sunny/misty alpine clouds lazily across the horizon (throttled to 10 Hz — zero 60 FPS matrix churn!)
-    const t = state.clock.elapsedTime;
-    const cloudMesh = cloudsRef.current;
-    if (cloudMesh && (lastCloudUpdateRef.current < 0 || t - lastCloudUpdateRef.current >= 0.1)) {
-      lastCloudUpdateRef.current = t;
-      for (let i = 0; i < CLOUD_COUNT; i++) {
-        const c = cloudSeeds[i];
-        const a = c.angle + t * c.driftSpeed;
-        _dummy.position.set(Math.sin(a) * c.dist, c.y, Math.cos(a) * c.dist);
-        _dummy.rotation.set(0, a, 0);
-        _dummy.scale.set(c.sx, c.sy, c.sz);
-        _dummy.updateMatrix();
-        cloudMesh.setMatrixAt(i, _dummy.matrix);
-      }
-      cloudMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    // 11. Floating sunlit alpine dust / summit mist motes wrapped cleanly around vehicle world pos
+    // 11. Floating sunlit alpine dust / golden haze motes wrapped cleanly around vehicle world pos
     const motesMesh = motesRef.current;
     if (motesMesh) {
       const showMotes = weatherMode === 'clear' && !nightMode;
@@ -2037,59 +2878,22 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
 
   return (
     <group name="venue_mountain_trail" visible={active}>
-      {/* Rotating 360° Alpine Sky Dome, Sun, Fluffy Clouds & Snow-Capped Peaks */}
+      {/* Procedural Golden Hour Sky Dome (with integrated horizon clouds) & 3-Layer Atmospheric Peaks */}
       <group ref={panoramaRef}>
-        <mesh>
+        <mesh material={assets.skyMat} renderOrder={-10} frustumCulled={false}>
           <sphereGeometry args={[320, 32, 20]} />
-          <meshBasicMaterial
-            map={(isSunset ? sunsetSkyTex : skyTex) ?? undefined}
-            color={
-              nightMode
-                ? '#162442'
-                : isSunset
-                  ? weatherMode === 'clear'
-                    ? '#ffffff'
-                    : '#b59084'
-                  : weatherMode === 'fog'
-                    ? '#9eb0c0'
-                    : weatherMode === 'clear'
-                      ? '#ffffff'
-                      : '#b2c2d2'
-            }
-            side={THREE.BackSide}
-            fog={false}
-          />
         </mesh>
-
-        {!nightMode && weatherMode === 'clear' && (
-          <group position={isSunset ? [-165, 36, 225] : [-125, 118, 225]}>
-            <mesh>
-              <sphereGeometry args={[isSunset ? 15 : 12.5, 18, 14]} />
-              <meshBasicMaterial color={isSunset ? '#ffb668' : '#fff8de'} fog={false} toneMapped={false} />
-            </mesh>
-            <mesh>
-              <sphereGeometry args={[isSunset ? 28 : 22, 18, 14]} />
-              <meshBasicMaterial
-                color={isSunset ? '#ff8b42' : '#ffe4a4'}
-                transparent
-                opacity={isSunset ? 0.34 : 0.28}
-                depthWrite={false}
-                fog={false}
-              />
-            </mesh>
-          </group>
-        )}
-
-        <instancedMesh
-          ref={cloudsRef}
-          args={[assets.cloudGeo, assets.cloudMat, CLOUD_COUNT]}
-          frustumCulled={false}
-        />
 
         {panoramaPeaks.map((pk, idx) => (
           <mesh
             key={`peak-${idx}`}
-            geometry={pk.snowCap ? assets.snowPeakGeo : assets.foothillPeakGeo}
+            geometry={
+              pk.tier === 0
+                ? assets.peakGeoTier0
+                : pk.tier === 1
+                  ? assets.peakGeoTier1
+                  : assets.peakGeoTier2
+            }
             material={assets.peakMat}
             position={[Math.sin(pk.angle) * pk.dist, pk.baseY, Math.cos(pk.angle) * pk.dist]}
             scale={[pk.radius, pk.height, pk.radius]}
@@ -2098,17 +2902,19 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         ))}
       </group>
 
-      {/* Curved Winding 6.4 km Mountain Pass Asphalt & Co-Planar 1.4 m Shoulders (polygonOffset pushes deck behind markings) */}
+      {/* Curved Winding 6.4 km Mountain Pass Asphalt & Co-Planar 1.4 m Shoulders (roughness 0.72 + micro-aggregate normalMap!) */}
       <mesh geometry={curvedGeos.road} receiveShadow frustumCulled={false}>
         <meshStandardMaterial
           map={roadTex ?? undefined}
           roughnessMap={roadRoughTex ?? undefined}
+          normalMap={roadNormalTex ?? undefined}
+          normalScale={isWet ? WET_ROAD_NORMAL_SCALE : DRY_ROAD_NORMAL_SCALE}
           bumpMap={roadBumpTex ?? undefined}
-          bumpScale={0.032}
+          bumpScale={0.018}
           color={isWet ? '#9aa3ae' : '#ffffff'}
-          roughness={isWet ? 0.18 : 0.86}
-          metalness={isWet ? 0.28 : 0.04}
-          envMapIntensity={isWet ? 1.75 : 0.9}
+          roughness={isWet ? 0.22 : 0.72}
+          metalness={isWet ? 0.24 : 0.04}
+          envMapIntensity={isWet ? 1.55 : 0.78}
           side={THREE.FrontSide}
           polygonOffset={true}
           polygonOffsetFactor={1}
@@ -2119,8 +2925,8 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
       {/* Lifted 3D Road Markings (+0.022 m along local banked surface normal -> ZERO z-fighting!) */}
       <mesh geometry={curvedGeos.roadEdgeLines} receiveShadow frustumCulled={false}>
         <meshStandardMaterial
-          color="#e4e7df"
-          roughness={0.72}
+          color="#dfd9cc"
+          roughness={0.76}
           metalness={0.02}
           side={THREE.FrontSide}
         />
@@ -2130,33 +2936,25 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
           map={centerDashTex ?? undefined}
           color="#ffffff"
           alphaTest={0.45}
-          roughness={0.68}
+          roughness={0.72}
           metalness={0.02}
           side={THREE.FrontSide}
         />
       </mesh>
 
-      {/* Split Independent Left (+X Cliff) & Right (-X Valley) Terrain Strips — ZERO triangles under asphalt/shoulders! */}
-      <mesh geometry={curvedGeos.terrainLeft} receiveShadow frustumCulled={false}>
-        <meshStandardMaterial
-          map={terrainTex ?? undefined}
-          vertexColors
-          color={weatherMode === 'snow' ? '#e4ecf2' : '#ffffff'}
-          roughness={0.95}
-          metalness={0.01}
-          side={THREE.FrontSide}
-        />
-      </mesh>
-      <mesh geometry={curvedGeos.terrainRight} receiveShadow frustumCulled={false}>
-        <meshStandardMaterial
-          map={terrainTex ?? undefined}
-          vertexColors
-          color={weatherMode === 'snow' ? '#e4ecf2' : '#ffffff'}
-          roughness={0.95}
-          metalness={0.01}
-          side={THREE.FrontSide}
-        />
-      </mesh>
+      {/* Split Independent Left (+X Cliff) & Right (-X Valley) Terrain Strips with Slope-Based Triplanar Rock/Soil/Grass PBR */}
+      <mesh
+        geometry={curvedGeos.terrainLeft}
+        material={assets.terrainMat}
+        receiveShadow
+        frustumCulled={false}
+      />
+      <mesh
+        geometry={curvedGeos.terrainRight}
+        material={assets.terrainMat}
+        receiveShadow
+        frustumCulled={false}
+      />
 
       {/* Carved 3D Rock Passage / Mountain Tunnel (Biome 2: Kayalık Geçit) */}
       <group ref={rockTunnelGroupRef} visible={false}>
@@ -2196,7 +2994,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         </group>
       </group>
 
-      {/* Organic InstancedMesh Pine / Spruce Trees */}
+      {/* Organic InstancedMesh Layered Pine / Spruce Trees (with dry lower branches, GPU wind & golden rim) */}
       <instancedMesh
         ref={spruceTrunksRef}
         args={[assets.spruceTrunkGeo, assets.spruceTrunkMat, MAX_VISIBLE_SPRUCE]}
@@ -2208,7 +3006,7 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         frustumCulled={false}
       />
 
-      {/* Organic InstancedMesh Granite Mountain Boulders */}
+      {/* Organic InstancedMesh Fractured Alpine Boulders */}
       <instancedMesh
         ref={bouldersRef}
         args={[assets.boulderGeo, assets.boulderMat, MAX_VISIBLE_BOULDERS]}
@@ -2222,7 +3020,28 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
         frustumCulled={false}
       />
 
-      {/* Sharp-Curve-ONLY Outside Steel Guardrails (InstancedMesh) */}
+      {/* Sun-Dried Roadside Grass & Wild Alpine Scrub Tufts (InstancedMesh with GPU wind & rim glow) */}
+      <instancedMesh
+        ref={grassRef}
+        args={[assets.grassGeo, assets.grassMat, MAX_VISIBLE_GRASS]}
+        frustumCulled={false}
+      />
+
+      {/* Roadside Banket Gravel Stones & Scree Rock Piles (InstancedMesh) */}
+      <instancedMesh
+        ref={gravelRef}
+        args={[assets.gravelGeo, assets.gravelMat, MAX_VISIBLE_GRAVEL]}
+        frustumCulled={false}
+      />
+
+      {/* Reflective Alpine Road Bollards / Reflektörlü Yol Babaları (InstancedMesh) */}
+      <instancedMesh
+        ref={bollardsRef}
+        args={[assets.bollardGeo, assets.bollardMat, MAX_VISIBLE_BOLLARDS]}
+        frustumCulled={false}
+      />
+
+      {/* Sharp-Curve-ONLY Outside Corrugated Steel W-Beam Guardrails (InstancedMesh) */}
       <instancedMesh
         ref={railBeamsRef}
         args={[assets.railBeamGeo, assets.guardrailMat, MAX_SHARP_RAIL_SLOTS]}
