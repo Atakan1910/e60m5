@@ -1,8 +1,7 @@
 import { memo, Suspense, useDeferredValue, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing';
-import { ToneMappingMode } from 'postprocessing';
+import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
@@ -24,7 +23,6 @@ import { WeatherEffects3D } from './components/WeatherEffects3D';
 import { DrivingVfx3D } from './components/DrivingVfx3D';
 import { GhostCarStage } from './components/GhostCarStage';
 import { ShowroomCharacter } from './components/ShowroomCharacter';
-import { upgradeFlatSceneMaterials } from './pbrTextures';
 
 const CANVAS_DPR: [number, number] = [1, 1.25];
 
@@ -1405,9 +1403,9 @@ const SunKeyLight = memo(function SunKeyLight({
 });
 
 /**
- * RoomEnvironment + PMREMGenerator IBL environment map baked ONCE into `scene.environment`.
- * Augmented with automotive overhead softboxes, alpine sky ring & warm/cool horizon fill
- * so metallic, chrome, and clearcoat surfaces reflect rich 360° studio surroundings with ZERO re-bakes!
+ * Calibrated RoomEnvironment + PMREMGenerator IBL environment map baked ONCE into `scene.environment`.
+ * Attenuates RoomEnvironment's raw 100-intensity studio panels down to physically balanced automotive fill
+ * and layers crisp overhead softboxes + warm/cool horizon strips for deep, high-contrast reflections!
  */
 const StudioEnvironment = memo(function StudioEnvironment() {
   const { gl, scene } = useThree();
@@ -1417,6 +1415,22 @@ const StudioEnvironment = memo(function StudioEnvironment() {
     pmremGenerator.compileEquirectangularShader();
 
     const roomEnv = new RoomEnvironment();
+    // Attenuate RoomEnvironment's default raw intensities (PointLight 900, area panels 17..100)
+    // so metallic paint, chrome, silver wheels & asphalt keep deep contrast instead of blowing out to white!
+    roomEnv.traverse((obj) => {
+      if (obj instanceof THREE.PointLight) {
+        obj.intensity = 16;
+      } else if (obj instanceof THREE.Mesh) {
+        const mat = obj.material;
+        if (mat instanceof THREE.MeshBasicMaterial) {
+          mat.color.multiplyScalar(0.028);
+        } else if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.color.set('#1e2430');
+          mat.roughness = 0.85;
+        }
+      }
+    });
+
     const rectGeo = new THREE.PlaneGeometry(1, 1);
     const ringGeo = new THREE.RingGeometry(0.32, 0.5, 48);
 
@@ -1440,15 +1454,15 @@ const StudioEnvironment = memo(function StudioEnvironment() {
     };
 
     // Cool alpine upper sky dome ring + 3 overhead automotive softboxes + warm/cool horizon strips
-    addPanel(ringGeo, '#79a8e0', 2.0, LF_SKY_DOME_RING_POS, LF_SKY_DOME_RING_ROT, LF_SKY_DOME_RING_SCALE);
-    addPanel(rectGeo, '#f7fbff', 2.8, LF_TOP_CENTER_POS, LF_TOP_CENTER_ROT, LF_TOP_CENTER_SCALE);
-    addPanel(rectGeo, '#fff1d8', 2.1, LF_TOP_LEFT_POS, LF_TOP_LEFT_ROT, LF_TOP_LEFT_SCALE);
-    addPanel(rectGeo, '#d4e8ff', 1.95, LF_TOP_RIGHT_POS, LF_TOP_RIGHT_ROT, LF_TOP_RIGHT_SCALE);
-    addPanel(rectGeo, '#ffd9a0', 3.6, LF_SUN_HORIZON_POS, LF_SUN_HORIZON_ROT, LF_SUN_HORIZON_SCALE);
-    addPanel(rectGeo, '#ffe6c0', 2.1, LF_SUN_SIDE_POS, LF_SUN_SIDE_ROT, LF_SUN_SIDE_SCALE);
-    addPanel(rectGeo, '#7eb4f0', 1.55, LF_COOL_FILL_POS, LF_COOL_FILL_ROT, LF_COOL_FILL_SCALE);
-    addPanel(rectGeo, '#f8efe2', 1.3, LF_FRONT_HORIZON_POS, LF_FRONT_HORIZON_ROT, LF_FRONT_HORIZON_SCALE);
-    addPanel(rectGeo, '#10141c', 0.22, LF_GROUND_POS, LF_GROUND_ROT, LF_GROUND_SCALE);
+    addPanel(ringGeo, '#79a8e0', 1.4, LF_SKY_DOME_RING_POS, LF_SKY_DOME_RING_ROT, LF_SKY_DOME_RING_SCALE);
+    addPanel(rectGeo, '#f7fbff', 2.2, LF_TOP_CENTER_POS, LF_TOP_CENTER_ROT, LF_TOP_CENTER_SCALE);
+    addPanel(rectGeo, '#fff1d8', 1.6, LF_TOP_LEFT_POS, LF_TOP_LEFT_ROT, LF_TOP_LEFT_SCALE);
+    addPanel(rectGeo, '#d4e8ff', 1.5, LF_TOP_RIGHT_POS, LF_TOP_RIGHT_ROT, LF_TOP_RIGHT_SCALE);
+    addPanel(rectGeo, '#ffd9a0', 2.6, LF_SUN_HORIZON_POS, LF_SUN_HORIZON_ROT, LF_SUN_HORIZON_SCALE);
+    addPanel(rectGeo, '#ffe6c0', 1.5, LF_SUN_SIDE_POS, LF_SUN_SIDE_ROT, LF_SUN_SIDE_SCALE);
+    addPanel(rectGeo, '#7eb4f0', 1.15, LF_COOL_FILL_POS, LF_COOL_FILL_ROT, LF_COOL_FILL_SCALE);
+    addPanel(rectGeo, '#f8efe2', 1.0, LF_FRONT_HORIZON_POS, LF_FRONT_HORIZON_ROT, LF_FRONT_HORIZON_SCALE);
+    addPanel(rectGeo, '#0d1017', 0.16, LF_GROUND_POS, LF_GROUND_ROT, LF_GROUND_SCALE);
 
     const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
@@ -1467,30 +1481,7 @@ const StudioEnvironment = memo(function StudioEnvironment() {
   return null;
 });
 
-/**
- * Event-driven PBR upgrade safety net: ensures newly mounted venues or loaded GLB sub-meshes
- * never retain flat opaque MeshBasicMaterial or untextured MeshStandardMaterial surfaces.
- */
-const ScenePbrAuditBridge = memo(function ScenePbrAuditBridge({
-  venueId,
-}: {
-  venueId: SceneVenueId;
-}) {
-  const { scene } = useThree();
-  const activeCarId = useConfiguratorStore((s) => s.activeCarId);
-  const glbReport = useConfiguratorStore((s) => s.glbReport);
-
-  useEffect(() => {
-    const rafId = requestAnimationFrame(() => {
-      upgradeFlatSceneMaterials(scene);
-    });
-    return () => cancelAnimationFrame(rafId);
-  }, [scene, venueId, activeCarId, glbReport]);
-
-  return null;
-});
-
-/** Isolated selective Bloom + ACESFilmic ToneMapping pass (threshold 1.15: only emissive lights & glints!) */
+/** Isolated selective Bloom pass (threshold 1.15: only emissive lights & glints!) */
 const StudioPostProcessing = memo(function StudioPostProcessing({
   isUltra,
   nightMode,
@@ -1512,7 +1503,6 @@ const StudioPostProcessing = memo(function StudioPostProcessing({
         intensity={nightMode ? 0.56 : 0.45}
         radius={0.52}
       />
-      <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
     </EffectComposer>
   );
 });
@@ -1981,7 +1971,6 @@ const StudioWorld = memo(function StudioWorld() {
         isStaticShowroom={drivingMode === 'static'}
         shadowsEnabled={shadowsEnabled}
       />
-      <ScenePbrAuditBridge venueId={effectiveVenue} />
 
       <StudioVenues
         venueId={effectiveVenue}

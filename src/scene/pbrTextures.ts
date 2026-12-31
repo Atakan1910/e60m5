@@ -66,130 +66,130 @@ export const PBR_SURFACE_SPECS: Readonly<Record<PbrSurfaceKind, PbrMaterialSpec>
   metal: {
     metalness: 0.85,
     roughness: 0.25,
-    bumpScale: 0.012,
-    normalScale: 0.35,
-    envMapIntensity: 1.25,
-    defaultRepeat: [2, 2],
+    bumpScale: 0.005,
+    normalScale: 0.14,
+    envMapIntensity: 1.05,
+    defaultRepeat: [4, 4],
   },
   chrome: {
     metalness: 0.94,
     roughness: 0.14,
-    bumpScale: 0.005,
-    normalScale: 0.16,
-    envMapIntensity: 1.45,
-    defaultRepeat: [2, 2],
+    bumpScale: 0.002,
+    normalScale: 0.06,
+    envMapIntensity: 1.2,
+    defaultRepeat: [4, 4],
   },
   painted_metal: {
     metalness: 0.72,
     roughness: 0.28,
-    bumpScale: 0.008,
-    normalScale: 0.22,
-    envMapIntensity: 1.15,
-    defaultRepeat: [2, 2],
+    bumpScale: 0.004,
+    normalScale: 0.1,
+    envMapIntensity: 1.0,
+    defaultRepeat: [4, 4],
   },
   cast_metal: {
     metalness: 0.84,
     roughness: 0.34,
-    bumpScale: 0.022,
-    normalScale: 0.55,
-    envMapIntensity: 1.1,
-    defaultRepeat: [3, 3],
+    bumpScale: 0.01,
+    normalScale: 0.24,
+    envMapIntensity: 0.95,
+    defaultRepeat: [5, 5],
   },
   stone: {
     metalness: 0.0,
     roughness: 0.92,
-    bumpScale: 0.045,
-    normalScale: 0.85,
-    envMapIntensity: 0.55,
-    defaultRepeat: [2, 2],
+    bumpScale: 0.018,
+    normalScale: 0.36,
+    envMapIntensity: 0.45,
+    defaultRepeat: [3, 3],
   },
   earth: {
     metalness: 0.0,
     roughness: 0.94,
-    bumpScale: 0.04,
-    normalScale: 0.75,
-    envMapIntensity: 0.45,
-    defaultRepeat: [4, 4],
+    bumpScale: 0.016,
+    normalScale: 0.32,
+    envMapIntensity: 0.38,
+    defaultRepeat: [5, 5],
   },
   concrete: {
     metalness: 0.0,
     roughness: 0.88,
-    bumpScale: 0.028,
-    normalScale: 0.62,
-    envMapIntensity: 0.65,
-    defaultRepeat: [3, 3],
+    bumpScale: 0.008,
+    normalScale: 0.18,
+    envMapIntensity: 0.5,
+    defaultRepeat: [6, 6],
   },
   wood: {
     metalness: 0.0,
     roughness: 0.76,
-    bumpScale: 0.022,
-    normalScale: 0.52,
-    envMapIntensity: 0.65,
-    defaultRepeat: [2, 2],
+    bumpScale: 0.01,
+    normalScale: 0.22,
+    envMapIntensity: 0.55,
+    defaultRepeat: [3, 3],
   },
   bark: {
     metalness: 0.0,
     roughness: 0.92,
-    bumpScale: 0.05,
-    normalScale: 0.95,
-    envMapIntensity: 0.45,
-    defaultRepeat: [2, 3],
+    bumpScale: 0.022,
+    normalScale: 0.42,
+    envMapIntensity: 0.4,
+    defaultRepeat: [3, 4],
   },
   foliage: {
     metalness: 0.0,
     roughness: 0.86,
-    bumpScale: 0.032,
-    normalScale: 0.65,
-    envMapIntensity: 0.55,
-    defaultRepeat: [2, 2],
+    bumpScale: 0.014,
+    normalScale: 0.28,
+    envMapIntensity: 0.45,
+    defaultRepeat: [3, 3],
   },
   plastic: {
     metalness: 0.02,
     roughness: 0.56,
-    bumpScale: 0.012,
-    normalScale: 0.28,
-    envMapIntensity: 0.8,
-    defaultRepeat: [3, 3],
+    bumpScale: 0.005,
+    normalScale: 0.12,
+    envMapIntensity: 0.65,
+    defaultRepeat: [5, 5],
   },
   rubber: {
     metalness: 0.0,
     roughness: 0.86,
-    bumpScale: 0.026,
-    normalScale: 0.55,
-    envMapIntensity: 0.55,
-    defaultRepeat: [4, 4],
+    bumpScale: 0.01,
+    normalScale: 0.22,
+    envMapIntensity: 0.45,
+    defaultRepeat: [5, 5],
   },
   leather: {
     metalness: 0.0,
     roughness: 0.56,
-    bumpScale: 0.018,
-    normalScale: 0.44,
-    envMapIntensity: 0.75,
-    defaultRepeat: [4, 4],
+    bumpScale: 0.008,
+    normalScale: 0.2,
+    envMapIntensity: 0.65,
+    defaultRepeat: [6, 6],
   },
   fabric: {
     metalness: 0.0,
     roughness: 0.92,
-    bumpScale: 0.024,
-    normalScale: 0.52,
-    envMapIntensity: 0.5,
-    defaultRepeat: [4, 4],
+    bumpScale: 0.01,
+    normalScale: 0.22,
+    envMapIntensity: 0.42,
+    defaultRepeat: [6, 6],
   },
   studio_plaster: {
     metalness: 0.0,
     roughness: 0.86,
-    bumpScale: 0.008,
-    normalScale: 0.18,
-    envMapIntensity: 0.65,
-    defaultRepeat: [3, 3],
+    bumpScale: 0.003,
+    normalScale: 0.06,
+    envMapIntensity: 0.5,
+    defaultRepeat: [6, 6],
   },
   water: {
     metalness: 0.18,
     roughness: 0.14,
-    bumpScale: 0.03,
-    normalScale: 0.55,
-    envMapIntensity: 1.45,
-    defaultRepeat: [6, 6],
+    bumpScale: 0.014,
+    normalScale: 0.28,
+    envMapIntensity: 1.25,
+    defaultRepeat: [8, 8],
   },
 };
 
@@ -426,124 +426,124 @@ function buildTextureSet(kind: PbrSurfaceKind): PbrTextureSet | null {
 
   switch (kind) {
     case 'metal':
-      albedoContrast = 38;
-      roughMin = 185;
+      albedoContrast = 14;
+      roughMin = 205;
       roughMax = 255;
-      normalStrength = 2.2;
+      normalStrength = 0.9;
       break;
     case 'chrome':
+      albedoContrast = 8;
+      roughMin = 224;
+      roughMax = 255;
+      normalStrength = 0.45;
+      break;
+    case 'painted_metal':
+      albedoContrast = 10;
+      roughMin = 216;
+      roughMax = 255;
+      normalStrength = 0.65;
+      break;
+    case 'cast_metal':
       albedoContrast = 18;
       roughMin = 210;
       roughMax = 255;
-      normalStrength = 1.2;
-      break;
-    case 'painted_metal':
-      albedoContrast = 24;
-      roughMin = 200;
-      roughMax = 255;
-      normalStrength = 1.6;
-      break;
-    case 'cast_metal':
-      albedoContrast = 46;
-      roughMin = 195;
-      roughMax = 255;
-      normalStrength = 3.2;
+      normalStrength = 1.4;
       break;
     case 'stone':
-      warmShiftR = 6;
-      warmShiftG = 3;
-      warmShiftB = -4;
-      albedoContrast = 68;
-      roughMin = 218;
-      roughMax = 255;
-      normalStrength = 4.2;
-      break;
-    case 'earth':
-      warmShiftR = 8;
-      warmShiftG = 4;
-      warmShiftB = -6;
-      albedoContrast = 64;
-      roughMin = 224;
-      roughMax = 255;
-      normalStrength = 3.8;
-      break;
-    case 'concrete':
-      warmShiftR = 2;
-      warmShiftG = 2;
-      warmShiftB = 0;
-      albedoContrast = 50;
-      roughMin = 215;
-      roughMax = 255;
-      normalStrength = 3.2;
-      break;
-    case 'wood':
-      warmShiftR = 12;
-      warmShiftG = 4;
-      warmShiftB = -10;
-      albedoContrast = 58;
-      roughMin = 198;
-      roughMax = 255;
-      normalStrength = 3.0;
-      break;
-    case 'bark':
-      warmShiftR = 10;
-      warmShiftG = 2;
-      warmShiftB = -8;
-      albedoContrast = 74;
-      roughMin = 222;
-      roughMax = 255;
-      normalStrength = 4.8;
-      break;
-    case 'foliage':
-      warmShiftR = -4;
-      warmShiftG = 8;
-      warmShiftB = -4;
-      albedoContrast = 60;
-      roughMin = 212;
-      roughMax = 255;
-      normalStrength = 3.2;
-      break;
-    case 'plastic':
-      albedoContrast = 24;
-      roughMin = 206;
-      roughMax = 255;
-      normalStrength = 1.8;
-      break;
-    case 'rubber':
-      albedoContrast = 36;
-      roughMin = 214;
-      roughMax = 255;
-      normalStrength = 2.8;
-      break;
-    case 'leather':
       warmShiftR = 4;
       warmShiftG = 2;
-      warmShiftB = -2;
-      albedoContrast = 36;
-      roughMin = 196;
+      warmShiftB = -3;
+      albedoContrast = 28;
+      roughMin = 224;
       roughMax = 255;
-      normalStrength = 2.6;
+      normalStrength = 1.9;
       break;
-    case 'fabric':
-      albedoContrast = 48;
-      roughMin = 222;
+    case 'earth':
+      warmShiftR = 5;
+      warmShiftG = 3;
+      warmShiftB = -4;
+      albedoContrast = 26;
+      roughMin = 228;
       roughMax = 255;
-      normalStrength = 3.0;
+      normalStrength = 1.7;
       break;
-    case 'studio_plaster':
+    case 'concrete':
+      warmShiftR = 1;
+      warmShiftG = 1;
+      warmShiftB = 0;
       albedoContrast = 14;
       roughMin = 226;
       roughMax = 255;
+      normalStrength = 0.95;
+      break;
+    case 'wood':
+      warmShiftR = 8;
+      warmShiftG = 3;
+      warmShiftB = -6;
+      albedoContrast = 26;
+      roughMin = 212;
+      roughMax = 255;
+      normalStrength = 1.3;
+      break;
+    case 'bark':
+      warmShiftR = 6;
+      warmShiftG = 2;
+      warmShiftB = -5;
+      albedoContrast = 32;
+      roughMin = 224;
+      roughMax = 255;
+      normalStrength = 2.1;
+      break;
+    case 'foliage':
+      warmShiftR = -3;
+      warmShiftG = 5;
+      warmShiftB = -3;
+      albedoContrast = 24;
+      roughMin = 220;
+      roughMax = 255;
+      normalStrength = 1.35;
+      break;
+    case 'plastic':
+      albedoContrast = 10;
+      roughMin = 220;
+      roughMax = 255;
+      normalStrength = 0.7;
+      break;
+    case 'rubber':
+      albedoContrast = 16;
+      roughMin = 222;
+      roughMax = 255;
+      normalStrength = 1.2;
+      break;
+    case 'leather':
+      warmShiftR = 3;
+      warmShiftG = 1;
+      warmShiftB = -1;
+      albedoContrast = 16;
+      roughMin = 212;
+      roughMax = 255;
       normalStrength = 1.1;
       break;
-    case 'water':
-      warmShiftR = -4;
-      warmShiftG = 2;
-      warmShiftB = 8;
-      albedoContrast = 30;
-      roughMin = 175;
+    case 'fabric':
+      albedoContrast = 20;
+      roughMin = 226;
       roughMax = 255;
-      normalStrength = 3.4;
+      normalStrength = 1.2;
+      break;
+    case 'studio_plaster':
+      albedoContrast = 6;
+      roughMin = 236;
+      roughMax = 255;
+      normalStrength = 0.35;
+      break;
+    case 'water':
+      warmShiftR = -3;
+      warmShiftG = 2;
+      warmShiftB = 6;
+      albedoContrast = 14;
+      roughMin = 195;
+      roughMax = 255;
+      normalStrength = 1.5;
       break;
   }
 

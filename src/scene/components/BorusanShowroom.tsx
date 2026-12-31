@@ -517,11 +517,11 @@ export const BorusanShowroom = memo(function BorusanShowroom({
         <mesh position={[0, 2.65, -0.5]}>
           <planeGeometry args={[18.8, 5.0]} />
           <meshStandardMaterial
-            {...getPbrProps('studio_plaster')}
+            {...getPbrProps('studio_plaster', { useBumpInsteadOfNormal: true })}
             color={nightMode ? '#2a241f' : '#eef2f7'}
             emissive={nightMode ? '#ffcf96' : '#dce6f2'}
             emissiveIntensity={nightMode ? 0.36 : 0.16}
-            roughness={0.82}
+            roughness={0.86}
           />
         </mesh>
 

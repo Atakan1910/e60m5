@@ -4194,10 +4194,6 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     const uniqueTailMats: THREE.MeshStandardMaterial[] = [];
     tailMatSet.forEach((mat) => {
       mat.toneMapped = false;
-      // Clear dark/black baked GLB emissiveMaps that would multiply our vivid #ff0800 brake glow to 0!
-      if (mat.emissiveMap && mat.emissiveMap !== mat.map) {
-        mat.emissiveMap = null;
-      }
       if (!mat.map) {
         mat.transparent = false;
         mat.opacity = 1;
@@ -4627,18 +4623,18 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
 
       const brakeActive = st.braking || st.handbrake || liveDriveMotion.brakingActive;
       prevBrakingRef.current = brakeActive;
-      const tailInt = brakeActive ? 9.0 : browOn ? 1.2 : 0.08;
-      const tailHex = brakeActive ? '#ff0800' : '#cc0000';
+      const tailInt = brakeActive ? 3.4 : browOn ? (st.nightMode ? 1.45 : 0.72) : 0.06;
+      const tailHex = brakeActive ? '#e60a18' : '#b80814';
       for (let i = 0; i < rigged.tailMats.length; i++) {
         const mat = rigged.tailMats[i];
         mat.toneMapped = false;
         mat.emissive.set(tailHex);
         mat.emissiveIntensity = tailInt;
       }
-      brakeGlowMats.sideHalo.opacity = brakeActive ? 0.85 : browOn ? (st.nightMode ? 0.22 : 0.08) : 0;
-      brakeGlowMats.chmslBar.opacity = brakeActive ? 0.95 : 0;
-      brakeGlowMats.chmslHalo.opacity = brakeActive ? 0.78 : 0;
-      brakeGlowMats.asphaltGlow.opacity = brakeActive ? 0.28 : browOn && st.nightMode ? 0.06 : 0;
+      brakeGlowMats.sideHalo.opacity = brakeActive ? 0.36 : browOn && st.nightMode ? 0.08 : 0;
+      brakeGlowMats.chmslBar.opacity = brakeActive ? 0.85 : 0;
+      brakeGlowMats.chmslHalo.opacity = brakeActive ? 0.38 : 0;
+      brakeGlowMats.asphaltGlow.opacity = brakeActive ? 0.18 : browOn && st.nightMode ? 0.04 : 0;
 
       const gaugeInt = cockpitCluster ? 0.04 : st.nightMode || st.engineRunning ? 0.65 : 0.12;
       for (let i = 0; i < rigged.gaugeMats.length; i++) {
@@ -4989,18 +4985,18 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
     if (brakeLightsActive !== prevBrakingRef.current) {
       prevBrakingRef.current = brakeLightsActive;
       const browOn = angelEyesOn || headlightsOn;
-      const tailInt = brakeLightsActive ? 9.0 : browOn ? 1.2 : 0.08;
-      const tailHex = brakeLightsActive ? '#ff0800' : '#cc0000';
+      const tailInt = brakeLightsActive ? 3.4 : browOn ? (nightMode ? 1.45 : 0.72) : 0.06;
+      const tailHex = brakeLightsActive ? '#e60a18' : '#b80814';
       for (let i = 0; i < rigged.tailMats.length; i++) {
         const mat = rigged.tailMats[i];
         mat.toneMapped = false;
         mat.emissive.set(tailHex);
         mat.emissiveIntensity = tailInt;
       }
-      brakeGlowMats.sideHalo.opacity = brakeLightsActive ? 0.85 : browOn ? (nightMode ? 0.22 : 0.08) : 0;
-      brakeGlowMats.chmslBar.opacity = brakeLightsActive ? 0.95 : 0;
-      brakeGlowMats.chmslHalo.opacity = brakeLightsActive ? 0.78 : 0;
-      brakeGlowMats.asphaltGlow.opacity = brakeLightsActive ? 0.28 : browOn && nightMode ? 0.06 : 0;
+      brakeGlowMats.sideHalo.opacity = brakeLightsActive ? 0.36 : browOn && nightMode ? 0.08 : 0;
+      brakeGlowMats.chmslBar.opacity = brakeLightsActive ? 0.85 : 0;
+      brakeGlowMats.chmslHalo.opacity = brakeLightsActive ? 0.38 : 0;
+      brakeGlowMats.asphaltGlow.opacity = brakeLightsActive ? 0.18 : browOn && nightMode ? 0.04 : 0;
     }
 
     let nextRpm: number;
