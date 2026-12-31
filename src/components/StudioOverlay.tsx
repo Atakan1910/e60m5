@@ -283,6 +283,7 @@ const CONTROL_SHORTCUTS: readonly { key: string; label: string }[] = [
   { key: 'F / H', label: 'Selektör / Korna' },
   { key: 'B / U', label: 'Geri Bak / 180° Dön' },
   { key: 'F3', label: 'Fizik Debug HUD' },
+  { key: 'F4', label: 'Performans Monitörü' },
   { key: 'ESC', label: 'Duraklat / Kapat' },
 ];
 
@@ -1782,7 +1783,11 @@ const SettingsDrawerContent = memo(function SettingsDrawerContent({ tab }: { tab
               step={0.05}
               value={audioMix.engine}
               aria-label="Motor sesi"
-              onChange={(e) => setAudioMix({ engine: Number(e.target.value) })}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setAudioMix({ engine: v });
+                v10Audio.setAudioMix({ engine: v });
+              }}
             />
             <strong>{Math.round(audioMix.engine * 100)}%</strong>
           </div>
@@ -1795,7 +1800,11 @@ const SettingsDrawerContent = memo(function SettingsDrawerContent({ tab }: { tab
               step={0.05}
               value={audioMix.exhaust}
               aria-label="Egzoz sesi"
-              onChange={(e) => setAudioMix({ exhaust: Number(e.target.value) })}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setAudioMix({ exhaust: v });
+                v10Audio.setAudioMix({ exhaust: v });
+              }}
             />
             <strong>{Math.round(audioMix.exhaust * 100)}%</strong>
           </div>
@@ -1808,7 +1817,11 @@ const SettingsDrawerContent = memo(function SettingsDrawerContent({ tab }: { tab
               step={0.05}
               value={audioMix.effects}
               aria-label="Efekt sesi"
-              onChange={(e) => setAudioMix({ effects: Number(e.target.value) })}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setAudioMix({ effects: v });
+                v10Audio.setAudioMix({ effects: v });
+              }}
             />
             <strong>{Math.round(audioMix.effects * 100)}%</strong>
           </div>
@@ -2338,8 +2351,10 @@ export const StudioOverlay = memo(function StudioOverlay() {
   const [driveExiting, setDriveExiting] = useState(false);
   const [driveCurtainOn, setDriveCurtainOn] = useState(false);
   const curtainTimerRef = useRef<number | null>(null);
+  const curtainRaf1Ref = useRef<number | null>(null);
+  const curtainRaf2Ref = useRef<number | null>(null);
+  const audioStartRafRef = useRef<number | null>(null);
   const [preferredDriveVenue, setPreferredDriveVenue] = useState<DrivableMapId>('mountain');
-  const transitionTimerRef = useRef<number | null>(null);
   const pauseTimerRef = useRef<number | null>(null);
   const mapPickerTimerRef = useRef<number | null>(null);
   const mapPickerOpenRef = useRef(false);
@@ -2350,10 +2365,12 @@ export const StudioOverlay = memo(function StudioOverlay() {
 
   useEffect(() => {
     return () => {
-      if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
       if (pauseTimerRef.current !== null) window.clearTimeout(pauseTimerRef.current);
       if (mapPickerTimerRef.current !== null) window.clearTimeout(mapPickerTimerRef.current);
       if (curtainTimerRef.current !== null) window.clearTimeout(curtainTimerRef.current);
+      if (curtainRaf1Ref.current !== null) window.cancelAnimationFrame(curtainRaf1Ref.current);
+      if (curtainRaf2Ref.current !== null) window.cancelAnimationFrame(curtainRaf2Ref.current);
+      if (audioStartRafRef.current !== null) window.cancelAnimationFrame(audioStartRafRef.current);
     };
   }, []);
 
@@ -2470,12 +2487,16 @@ export const StudioOverlay = memo(function StudioOverlay() {
    */
   const runBehindCurtain = useCallback((work: () => void) => {
     if (curtainTimerRef.current !== null) window.clearTimeout(curtainTimerRef.current);
+    if (curtainRaf1Ref.current !== null) window.cancelAnimationFrame(curtainRaf1Ref.current);
+    if (curtainRaf2Ref.current !== null) window.cancelAnimationFrame(curtainRaf2Ref.current);
     setDriveCurtainOn(true);
     curtainTimerRef.current = window.setTimeout(() => {
       curtainTimerRef.current = null;
       work();
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
+      curtainRaf1Ref.current = window.requestAnimationFrame(() => {
+        curtainRaf1Ref.current = null;
+        curtainRaf2Ref.current = window.requestAnimationFrame(() => {
+          curtainRaf2Ref.current = null;
           setDriveCurtainOn(false);
         });
       });
@@ -2504,7 +2525,11 @@ export const StudioOverlay = memo(function StudioOverlay() {
             st.setDrivingMode(dest as DrivingMode);
           }
         });
-        window.requestAnimationFrame(() => {
+        if (audioStartRafRef.current !== null) {
+          window.cancelAnimationFrame(audioStartRafRef.current);
+        }
+        audioStartRafRef.current = window.requestAnimationFrame(() => {
+          audioStartRafRef.current = null;
           v10Audio.setVolume(st.volume);
           v10Audio.start();
         });
@@ -2845,7 +2870,7 @@ export const StudioOverlay = memo(function StudioOverlay() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, []);
+  }, [closeMapPickerSmooth]);
 
   if (photoMode) {
     return (

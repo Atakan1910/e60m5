@@ -344,9 +344,18 @@ function collectMaterialTextures(
   }
 }
 
+const disposedRiggedAssets = new WeakSet<RiggedCarAsset>();
+const activeMountedAssets = new Set<RiggedCarAsset>();
+const pendingEvictionDisposals = new Set<RiggedCarAsset>();
+
 function disposeRiggedCarAsset(entry: RiggedCarAsset, clearGltf: boolean): void {
+  if (disposedRiggedAssets.has(entry)) return;
+  disposedRiggedAssets.add(entry);
+  pendingEvictionDisposals.delete(entry);
+
   const disposedGeos = new Set<THREE.BufferGeometry>(entry.splitGeometries);
-  entry.splitGeometries.forEach((g) => g.dispose());
+  disposedGeos.forEach((g) => g.dispose());
+  entry.splitGeometries.length = 0;
 
   if (clearGltf) {
     // Also release non-split cloned GLTF geometries & unique GPU textures when evicted from LRU cache
@@ -373,6 +382,7 @@ function disposeRiggedCarAsset(entry: RiggedCarAsset, clearGltf: boolean): void 
   }
 
   entry.clonedMaterials.forEach((m) => m.dispose());
+  entry.clonedMaterials.clear();
   entry.opticMaterials.angelRing.dispose();
   entry.opticMaterials.eyebrow.dispose();
   entry.opticMaterials.leftSignal.dispose();
@@ -463,8 +473,13 @@ function warmRiggedCarOnGpu(
 }
 
 // Keep at most 2 rigged GLB cars in VRAM (active + 1 previous) so huge 15-130MB models never bloat GPU memory!
+// Defer disposal if an evicted asset is still mounted during a React concurrent useDeferredValue transition!
 const riggedCarCache = new LruCarCache<RiggedCarAsset>(2, (_key, evicted) => {
-  disposeRiggedCarAsset(evicted, true);
+  if (activeMountedAssets.has(evicted)) {
+    pendingEvictionDisposals.add(evicted);
+  } else {
+    disposeRiggedCarAsset(evicted, true);
+  }
 });
 
 function createOpticMaterials(): OpticMaterialsBundle {
@@ -4165,6 +4180,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
   }, [rigged, car, baseDrivetrain.topSpeedKmh]);
 
   useEffect(() => {
+    activeMountedAssets.add(rigged);
     useConfiguratorStore.getState().setGlbReport(rigged.report);
     liveDriveMotion.hasHoodPivot = Boolean(rigged.pivots.hoodPivot);
     liveDriveMotion.hasTrunkPivot = Boolean(rigged.pivots.trunkPivot);
@@ -4245,8 +4261,9 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
       if (win.__studioWheelAudit === auditFn) {
         delete win.__studioWheelAudit;
       }
-      // Only dispose non-cached custom dropped blob GLBs on unmount; fleet cars live in 18-car LRU cache!
-      if (rigged.url.startsWith('blob:')) {
+      activeMountedAssets.delete(rigged);
+      // Dispose non-cached dropped blob GLBs OR any fleet car evicted while still mounted during concurrent render!
+      if (rigged.url.startsWith('blob:') || pendingEvictionDisposals.has(rigged)) {
         disposeRiggedCarAsset(rigged, true);
       }
     };
@@ -5407,7 +5424,7 @@ export const GlbE60Model = memo(function GlbE60Model({ carId, url, fileName }: G
   return (
     <group ref={vehicleRootRef}>
       {/* Grounded Baked AO Contact Shadow attached to vehicle frame across all venues & roads (0 FPS cost, zero floating!) */}
-      <GroundContactShadow carKey={car.id} opacity={0.82} y={0.015} />
+      <GroundContactShadow carKey={car.id} opacity={0.65} y={0.015} />
 
       {/* UNSPRUNG: All 4 Wheels, Tires, Rotors & Calipers Stay Grounded at Y=0 */}
       <primitive object={rigged.unsprungWrapper} />

@@ -784,14 +784,20 @@ export function stepEngineRpm(
   return Math.min(IDLE_RPM, currentRpm + 2600 * safeDt);
 }
 
+const SATURATION_CURVE_CACHE = new Map<number, Float32Array<ArrayBuffer>>();
+
 function createSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
+  const safeAmt = Number.isFinite(amount) ? Math.max(0, amount) : 18;
+  const cached = SATURATION_CURVE_CACHE.get(safeAmt);
+  if (cached) return cached;
   const samples = 512;
   const buffer = new ArrayBuffer(samples * Float32Array.BYTES_PER_ELEMENT);
   const curve = new Float32Array(buffer);
   for (let i = 0; i < samples; i++) {
     const x = (i * 2) / samples - 1;
-    curve[i] = ((Math.PI + amount) * x) / (Math.PI + amount * Math.abs(x));
+    curve[i] = ((Math.PI + safeAmt) * x) / (Math.PI + safeAmt * Math.abs(x));
   }
+  SATURATION_CURVE_CACHE.set(safeAmt, curve);
   return curve;
 }
 
@@ -870,7 +876,6 @@ export class V10EngineAudio {
   private e60StartSource: AudioBufferSourceNode | null = null;
   private sampleToneFilter: BiquadFilterNode | null = null;
   private sampleBassShelf: BiquadFilterNode | null = null;
-  private sampleCompressor: DynamicsCompressorNode | null = null;
   private sampleBusGain: GainNode | null = null;
   private throttleLoad = 0;
   private lastLimiterPopTime = 0;
@@ -888,6 +893,48 @@ export class V10EngineAudio {
   private fxCrashFilter: BiquadFilterNode | null = null;
   private fxBlipFilter: BiquadFilterNode | null = null;
   private fxBovFilter: BiquadFilterNode | null = null;
+  // Track all non-pooled live graph nodes & delayed stop timers so stop()/dispose() leaks ZERO AudioNodes!
+  private activeGraphNodes: AudioNode[] = [];
+  private pendingStopTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  private trackGraphNodes(...nodes: (AudioNode | null | undefined)[]): void {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n) this.activeGraphNodes.push(n);
+    }
+  }
+
+  private scheduleStopCleanup(
+    sources: Array<AudioScheduledSourceNode | null>,
+    graphNodes: AudioNode[],
+    delayMs: number,
+  ): void {
+    const timer = setTimeout(() => {
+      this.pendingStopTimers.delete(timer);
+      for (let i = 0; i < sources.length; i++) {
+        const src = sources[i];
+        if (!src) continue;
+        try {
+          src.stop();
+        } catch {
+          // already stopped
+        }
+        try {
+          src.disconnect();
+        } catch {
+          // already disconnected
+        }
+      }
+      for (let i = 0; i < graphNodes.length; i++) {
+        try {
+          graphNodes[i].disconnect();
+        } catch {
+          // already disconnected
+        }
+      }
+    }, delayMs);
+    this.pendingStopTimers.add(timer);
+  }
 
   /** Safely disconnects temporary one-shot AudioNode chains as soon as playback ends. */
   private bindOneShotCleanup(
@@ -1008,11 +1055,12 @@ export class V10EngineAudio {
     if (now - this.lastBovTime < 0.32) return;
     this.lastBovTime = now;
 
+    const safeInt = Number.isFinite(intensity) ? Math.max(0.2, Math.min(2.0, intensity)) : 1.0;
     this.ensurePooledFxNodes(ctx);
     const bovFilter = this.fxBovFilter ?? this.masterGain;
     const pulseTimes = [0, 0.072, 0.148, 0.228];
     const stageBoost = this.tuningStage === 'stage3' ? 1.35 : this.tuningStage === 'stage2' ? 1.15 : 0.95;
-    const amp = Math.min(0.32, 0.16 * intensity * stageBoost) * this.mixExhaust;
+    const amp = Math.min(0.32, 0.16 * safeInt * stageBoost) * this.mixExhaust;
     if (amp < 0.002) return;
 
     if (this.fxBovFilter) {
@@ -1047,7 +1095,8 @@ export class V10EngineAudio {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
-    const baseHz = 540 * Math.pow(1.075, Math.min(10, Math.max(0, combo - 1)));
+    const safeCombo = Number.isFinite(combo) ? combo : 1;
+    const baseHz = 540 * Math.pow(1.075, Math.min(10, Math.max(0, safeCombo - 1)));
 
     for (const [offset, mult, vol] of [
       [0, 1.0, 0.14],
@@ -1193,8 +1242,9 @@ export class V10EngineAudio {
   }
 
   public triggerBackfire(intensity = 1.0): void {
+    const safeInt = Number.isFinite(intensity) ? Math.max(0.2, Math.min(2.5, intensity)) : 1.0;
     this.lastFlameTimestampMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    this.triggerExhaustPop(Math.max(0.8, intensity * 1.35));
+    this.triggerExhaustPop(Math.max(0.8, safeInt * 1.35));
   }
 
   public setEngineProfile(layout: EngineLayout, redlineRpm: number, carId?: string): void {
@@ -1306,7 +1356,11 @@ export class V10EngineAudio {
 
     const sampleBusGain = ctx.createGain();
     const fadeStartDelay = playStartBark && this.e60StartBuffer ? 0.38 : 0;
-    const idleStartGain = computeE60BusGain(IDLE_RPM, this.redlineRpm, false, this.varexOpen);
+    const engineMixScale = this.mixEngine > 0.01 ? 0.25 + 0.75 * this.mixEngine : 0.0001;
+    const idleStartGain = Math.max(
+      0.0001,
+      computeE60BusGain(IDLE_RPM, this.redlineRpm, false, this.varexOpen) * engineMixScale,
+    );
     sampleBusGain.gain.setValueAtTime(0.0001, now);
     if (fadeStartDelay > 0) {
       sampleBusGain.gain.setValueAtTime(0.0001, now + fadeStartDelay);
@@ -1327,6 +1381,14 @@ export class V10EngineAudio {
       .connect(sampleBusGain)
       .connect(sampleCompressor)
       .connect(this.masterGain);
+    this.trackGraphNodes(
+      mainBusGain,
+      idleBusGain,
+      sampleToneFilter,
+      sampleBassShelf,
+      sampleBusGain,
+      sampleCompressor,
+    );
 
     const initRpm = this.prevRpm || IDLE_RPM;
     const mix = computeSampleBandMix(initRpm, E60_SAMPLE_BANDS);
@@ -1344,6 +1406,7 @@ export class V10EngineAudio {
       gain.gain.setValueAtTime(Math.max(0.0001, mix[i].gain), now);
 
       source.connect(gain).connect(mainBusGain);
+      this.trackGraphNodes(gain);
       source.start(now);
       bankNodes.push({ band, source, gain });
     }
@@ -1374,7 +1437,6 @@ export class V10EngineAudio {
 
     this.sampleToneFilter = sampleToneFilter;
     this.sampleBassShelf = sampleBassShelf;
-    this.sampleCompressor = sampleCompressor;
     this.sampleBusGain = sampleBusGain;
     this.e60MainBusGain = mainBusGain;
     this.e60IdleBusGain = idleBusGain;
@@ -1523,6 +1585,20 @@ export class V10EngineAudio {
     roadSource.connect(windFilter).connect(windGain).connect(this.masterGain);
     roadSource.connect(gravelFilter).connect(gravelGain).connect(this.masterGain);
     roadSource.connect(scrapeFilter).connect(scrapeGain).connect(this.masterGain);
+    this.trackGraphNodes(
+      roadFilter,
+      roadGain,
+      tireFlexFilter,
+      tireFlexGain,
+      scrubFilter,
+      scrubGain,
+      windFilter,
+      windGain,
+      gravelFilter,
+      gravelGain,
+      scrapeFilter,
+      scrapeGain,
+    );
     roadSource.start(now);
 
     this.roadSource = roadSource;
@@ -1561,6 +1637,7 @@ export class V10EngineAudio {
     feedback.connect(delay);
     filter.connect(wet);
     wet.connect(this.masterGain);
+    this.trackGraphNodes(delay, filter, feedback, wet);
 
     this.tunnelDelay = delay;
     this.tunnelWetGain = wet;
@@ -1570,7 +1647,8 @@ export class V10EngineAudio {
   /** Smoothly blends motorway tunnel slapback exhaust reverb (0 = open air, 1 = inside tunnel) */
   public setTunnelEcho(amount: number): void {
     if (!this.ctx || !this.isStarted || !this.tunnelWetGain || !this.tunnelFeedbackGain) return;
-    const clamped = Math.max(0, Math.min(1, amount));
+    const safeAmt = Number.isFinite(amount) ? amount : 0;
+    const clamped = Math.max(0, Math.min(1, safeAmt));
     const now = this.ctx.currentTime;
     this.tunnelWetGain.gain.setTargetAtTime(0.0001 + clamped * 0.34, now, 0.14);
     this.tunnelFeedbackGain.gain.setTargetAtTime(0.0001 + clamped * 0.44, now, 0.14);
@@ -1645,7 +1723,9 @@ export class V10EngineAudio {
     if (now - this.lastRevMatchTime < 0.14) return;
     this.lastRevMatchTime = now;
 
-    const clampedInt = Math.max(0.5, Math.min(1.6, intensity));
+    const safeRpm = Number.isFinite(rpm) ? Math.max(IDLE_RPM, rpm) : 3200;
+    const safeInt = Number.isFinite(intensity) ? intensity : 1.0;
+    const clampedInt = Math.max(0.5, Math.min(1.6, safeInt));
     const varexBoost = this.varexOpen ? 1.32 : 1.0;
     const stageBoost =
       this.tuningStage === 'stage3'
@@ -1660,7 +1740,7 @@ export class V10EngineAudio {
     this.ensurePooledFxNodes(ctx);
     const baseHz = Math.max(
       48,
-      computeEngineFiringFrequency(Math.max(1800, rpm * 0.85), this.layout, this.redlineRpm),
+      computeEngineFiringFrequency(Math.max(1800, safeRpm * 0.85), this.layout, this.redlineRpm),
     );
     const peakHz = Math.min(920, baseHz * 1.42);
     const blipOsc = ctx.createOscillator();
@@ -1709,21 +1789,23 @@ export class V10EngineAudio {
 
   private scheduleExhaustCrackle(startTime: number, aggression: number): void {
     if (!this.ctx || !this.masterGain) return;
+    const safeStart = Number.isFinite(startTime) ? Math.max(this.ctx.currentTime, startTime) : this.ctx.currentTime;
+    const safeAgg = Number.isFinite(aggression) ? Math.max(0.1, Math.min(3.0, aggression)) : 1.0;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(165 + Math.random() * 95, startTime);
-    osc.frequency.exponentialRampToValueAtTime(36, startTime + 0.068);
+    osc.frequency.setValueAtTime(165 + Math.random() * 95, safeStart);
+    osc.frequency.exponentialRampToValueAtTime(36, safeStart + 0.068);
 
-    const peak = Math.max(0.0001, Math.min(0.4, 0.22 * aggression) * this.mixExhaust);
-    gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(peak, startTime + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.0008, startTime + 0.075);
+    const peak = Math.max(0.0002, Math.min(0.4, 0.22 * safeAgg) * this.mixExhaust);
+    gain.gain.setValueAtTime(0.0001, safeStart);
+    gain.gain.linearRampToValueAtTime(peak, safeStart + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0008, safeStart + 0.075);
 
     osc.connect(gain).connect(this.masterGain);
     this.bindOneShotCleanup(osc, gain);
-    osc.start(startTime);
-    osc.stop(startTime + 0.082);
+    osc.start(safeStart);
+    osc.stop(safeStart + 0.082);
   }
 
   /** Mechanical transmission shift thump / DCT bark synced directly to gearbox transitions */
@@ -1790,6 +1872,7 @@ export class V10EngineAudio {
       gain.gain.exponentialRampToValueAtTime(0.85, now + 0.25);
 
       source.connect(gain).connect(this.masterGain);
+      this.trackGraphNodes(gain);
       source.start(now);
 
       this.customSource = source;
@@ -1927,6 +2010,24 @@ export class V10EngineAudio {
     noiseSource.connect(itbFilter).connect(itbGain).connect(engineGain);
     oscTurbo.connect(turboGain).connect(engineGain);
     engineGain.connect(this.masterGain);
+    this.trackGraphNodes(
+      bankBGain,
+      subGain,
+      harmonicGain,
+      howlGain,
+      turboGain,
+      noiseFilter,
+      noiseGain,
+      shaper,
+      exhaustFilter,
+      raspFilter,
+      raspGain,
+      screamFilter,
+      screamGain,
+      itbFilter,
+      itbGain,
+      engineGain,
+    );
 
     oscPrimary.start(now);
     oscBankB.start(now);
@@ -2056,7 +2157,8 @@ export class V10EngineAudio {
       this.sampleToneFilter.Q.setTargetAtTime(this.varexOpen && revving ? 0.95 : 0.7, now, 0.05);
 
       // 5. Monotonic Loudness + Authentic BMW M 8,250 RPM Hard Fuel-Cut Rev Limiter ("BAP-BAP-BAP!")
-      let targetBusGain = computeE60BusGain(rpm, this.redlineRpm, revving, this.varexOpen);
+      const engineMixScale = this.mixEngine > 0.01 ? 0.25 + 0.75 * this.mixEngine : 0.0001;
+      let targetBusGain = computeE60BusGain(rpm, this.redlineRpm, revving, this.varexOpen) * engineMixScale;
       const hittingLimiter = revving && rpm >= this.redlineRpm - 95;
       if (hittingLimiter) {
         const pulse = Math.sin(now * Math.PI * 2 * 14.5) > -0.15 ? 1.0 : 0.36;
@@ -2068,7 +2170,7 @@ export class V10EngineAudio {
         }
       }
       this.sampleBusGain.gain.setTargetAtTime(
-        targetBusGain,
+        Math.max(0.0001, targetBusGain),
         now,
         hittingLimiter ? 0.008 : revving ? 0.025 : 0.065,
       );
@@ -2182,6 +2284,7 @@ export class V10EngineAudio {
 
   private triggerExhaustPop(aggression = 1.0): void {
     if (!this.ctx || !this.masterGain) return;
+    const safeAgg = Number.isFinite(aggression) ? Math.max(0.1, Math.min(3.0, aggression)) : 1.0;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -2189,7 +2292,7 @@ export class V10EngineAudio {
     osc.frequency.setValueAtTime(155 + Math.random() * 85, now);
     osc.frequency.exponentialRampToValueAtTime(38, now + 0.07);
 
-    gain.gain.setValueAtTime(Math.max(0.0001, Math.min(0.38, 0.24 * aggression) * this.mixExhaust), now);
+    gain.gain.setValueAtTime(Math.max(0.0002, Math.min(0.38, 0.24 * safeAgg) * this.mixExhaust), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
 
     osc.connect(gain).connect(this.masterGain);
@@ -2316,19 +2419,13 @@ export class V10EngineAudio {
     this.tunnelWetGain = null;
     this.tunnelFeedbackGain = null;
 
+    const graphNodesToRelease = this.activeGraphNodes;
+    this.activeGraphNodes = [];
+
     if (this.customSource && this.customGain) {
       this.customGain.gain.setTargetAtTime(0.0001, now, 0.06);
       const src = this.customSource;
-      setTimeout(() => {
-        for (const n of [src, roadSrc]) {
-          try {
-            n?.stop();
-            n?.disconnect();
-          } catch {
-            // already stopped
-          }
-        }
-      }, 140);
+      this.scheduleStopCleanup([src, roadSrc], graphNodesToRelease, 140);
       this.customSource = null;
       this.customGain = null;
       this.isStarted = false;
@@ -2343,22 +2440,7 @@ export class V10EngineAudio {
         this.e60StartSource,
         roadSrc,
       ];
-      const compToDisconnect = this.sampleCompressor;
-      setTimeout(() => {
-        for (const n of activeToStop) {
-          try {
-            n?.stop();
-            n?.disconnect();
-          } catch {
-            // already stopped
-          }
-        }
-        try {
-          compToDisconnect?.disconnect();
-        } catch {
-          // already disconnected
-        }
-      }, 160);
+      this.scheduleStopCleanup(activeToStop, graphNodesToRelease, 160);
       this.e60BankNodes = null;
       this.e60IdleSource = null;
       this.e60MainBusGain = null;
@@ -2366,7 +2448,6 @@ export class V10EngineAudio {
       this.e60StartSource = null;
       this.sampleToneFilter = null;
       this.sampleBassShelf = null;
-      this.sampleCompressor = null;
       this.sampleBusGain = null;
       this.throttleLoad = 0;
       this.lastLimiterPopTime = 0;
@@ -2388,16 +2469,7 @@ export class V10EngineAudio {
       this.noiseSource,
       roadSrc,
     ];
-    setTimeout(() => {
-      for (const node of nodes) {
-        try {
-          node?.stop();
-          node?.disconnect();
-        } catch {
-          // already stopped
-        }
-      }
-    }, 180);
+    this.scheduleStopCleanup(nodes, graphNodesToRelease, 180);
 
     this.oscPrimary = null;
     this.oscBankB = null;
@@ -2423,14 +2495,42 @@ export class V10EngineAudio {
 
   public dispose(): void {
     this.stop();
+    for (const timer of this.pendingStopTimers) {
+      clearTimeout(timer);
+    }
+    this.pendingStopTimers.clear();
+    for (const node of this.activeGraphNodes) {
+      try {
+        node.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+    this.activeGraphNodes = [];
+    for (const fx of [
+      this.fxHornFilter,
+      this.fxSnapFilter,
+      this.fxCrashFilter,
+      this.fxBlipFilter,
+      this.fxBovFilter,
+      this.masterGain,
+      this.masterLimiter,
+    ]) {
+      try {
+        fx?.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+    this.fxHornFilter = null;
+    this.fxSnapFilter = null;
+    this.fxCrashFilter = null;
+    this.fxBlipFilter = null;
+    this.fxBovFilter = null;
+    this.masterGain = null;
+    this.masterLimiter = null;
     this.cachedNoiseBuffer = null;
     this.cachedCrashBuffer = null;
-    try {
-      this.masterLimiter?.disconnect();
-    } catch {
-      // already disconnected
-    }
-    this.masterLimiter = null;
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
@@ -2477,9 +2577,14 @@ export function computeRoadAudioMix(
   surfaceType: 'asphalt' | 'wet' | 'snow' | 'gravel' = isWet ? 'wet' : 'asphalt',
   slipAngleDeg = 0,
 ): RoadAudioMix {
-  const spd = Math.max(0, speedKmh);
+  const spd = Number.isFinite(speedKmh) ? Math.max(0, speedKmh) : 0;
+  const safeLatG = Number.isFinite(lateralG) ? lateralG : 0;
+  const safeScrape = Number.isFinite(barrierScrape) ? barrierScrape : 0;
+  const safeSlipRatio = Number.isFinite(tireSlipRatio) ? Math.max(0, tireSlipRatio) : 0;
+  const safeDriftInt = Number.isFinite(driftIntensity) ? Math.max(0, driftIntensity) : 0;
+  const safeSlipDeg = Number.isFinite(slipAngleDeg) ? Math.max(0, slipAngleDeg) : 0;
   const speedNorm = Math.min(1, spd / 280);
-  const scrape = Math.max(0, Math.min(1, barrierScrape));
+  const scrape = Math.max(0, Math.min(1, safeScrape));
   const wetSurface = isWet || surfaceType === 'wet';
 
   // 1. Tire-on-asphalt rolling bed
@@ -2496,10 +2601,10 @@ export function computeRoadAudioMix(
 
   // 3. FH5 Two-Stage Gradual Tire Audio (6°–12° Scrub Whisper -> 12°+ Progressive Screech)
   // Derive effective slip angle in degrees when caller omits explicit slipAngleDeg (backward compatible)
-  const gFallbackDeg = Math.max(0, (Math.abs(lateralG) - 0.58) * 18);
-  const ratioFallbackDeg = Math.max(tireSlipRatio * 26, driftIntensity * 34);
+  const gFallbackDeg = Math.max(0, (Math.abs(safeLatG) - 0.58) * 18);
+  const ratioFallbackDeg = Math.max(safeSlipRatio * 26, safeDriftInt * 34);
   const effectiveSlipDeg =
-    slipAngleDeg > 0.01 ? Math.max(slipAngleDeg, driftIntensity * 28) : Math.max(ratioFallbackDeg, gFallbackDeg);
+    safeSlipDeg > 0.01 ? Math.max(safeSlipDeg, safeDriftInt * 28) : Math.max(ratioFallbackDeg, gFallbackDeg);
 
   const slipSpeedGate = smoothstepRange(10, 28, spd);
   const surfaceScreechScale =
@@ -2513,7 +2618,7 @@ export function computeRoadAudioMix(
 
   // Stage 2: 12°+ progressive resonant tire screech (NEVER snaps abruptly!)
   const screechRamp = smoothstepRange(12.0, 34.0, effectiveSlipDeg);
-  const wheelspinBonus = Math.max(0, tireSlipRatio - 0.85) * 0.45;
+  const wheelspinBonus = Math.max(0, safeSlipRatio - 0.85) * 0.45;
   const rawScreech = Math.min(1.25, screechRamp + wheelspinBonus) * slipSpeedGate * surfaceScreechScale;
   const tireScreechGain = rawScreech > 0.008 ? Math.min(0.145, 0.0001 + rawScreech * 0.125) : 0.0001;
   const tireScreechHz =

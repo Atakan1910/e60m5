@@ -314,8 +314,9 @@ export const TelemetryHud = memo(function TelemetryHud() {
         }
         if (brakeValRef.current) brakeValRef.current.textContent = `${brPct}%`;
         if (steerDotRef.current) {
-          // Pure GPU-composited transform (zero layout reflow vs style.left!)
-          steerDotRef.current.style.transform = `translate3d(${(liveDriveMotion.steerAngleNorm * 44).toFixed(2)}px, -50%, 0)`;
+          // Pure GPU-composited transform (zero layout reflow vs style.left; clamped for ±50° drift angle!)
+          const clampedSteer = Math.max(-1, Math.min(1, liveDriveMotion.steerAngleNorm));
+          steerDotRef.current.style.transform = `translate3d(${(clampedSteer * 44).toFixed(2)}px, -50%, 0)`;
         }
         if (steerValRef.current) {
           steerValRef.current.textContent = `${steerDeg > 0 ? `+${steerDeg}°` : `${steerDeg}°`}`;

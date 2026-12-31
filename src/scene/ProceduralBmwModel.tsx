@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getCarById, getCarPaintById, type BmwCarSpec } from '../config/bmwFleet';
 import { getWheelById } from '../config/e60Config';
+import { getWindowTintSpec, resolvePaintMaterialParams } from '../config/tuningConfig';
 import { liveDriveMotion, useConfiguratorStore } from '../store/useConfiguratorStore';
 import { stepEngineRpm, v10Audio } from '../audio/v10EngineAudio';
 import { WheelAssembly } from './components/WheelAssembly';
@@ -226,6 +227,9 @@ function GenerationHeadlights({
 export function ProceduralBmwModel() {
   const activeCarId = useConfiguratorStore((s) => s.activeCarId);
   const paintId = useConfiguratorStore((s) => s.paintId);
+  const paintFinish = useConfiguratorStore((s) => s.paintFinish);
+  const customPaintHex = useConfiguratorStore((s) => s.customPaintHex);
+  const windowTint = useConfiguratorStore((s) => s.windowTint);
   const wheelId = useConfiguratorStore((s) => s.wheelId);
   const nightMode = useConfiguratorStore((s) => s.nightMode);
   const rideHeightMm = useConfiguratorStore((s) => s.rideHeightMm);
@@ -307,28 +311,28 @@ export function ProceduralBmwModel() {
     };
   }, [hoodGeo]);
 
-  // Hero Metallic Clearcoat Automotive Paint
+  // Hero Metallic Clearcoat Automotive Paint (constant clearcoat >= 0.02 -> zero shader recompile!)
   const paintMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: paint.hex,
-        metalness: paint.metalness,
-        roughness: paint.roughness,
-        clearcoat: paint.clearcoat,
-        clearcoatRoughness: paint.clearcoatRoughness,
+        color: '#10141c',
+        metalness: 0.85,
+        roughness: 0.16,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
         envMapIntensity: 1.45,
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
   useEffect(() => {
-    paintMaterial.color.set(paint.hex);
-    paintMaterial.metalness = paint.metalness;
-    paintMaterial.roughness = paint.roughness;
-    paintMaterial.clearcoat = Math.max(0.01, paint.clearcoat);
-    paintMaterial.clearcoatRoughness = paint.clearcoatRoughness;
-  }, [paint, paintMaterial]);
+    const resolved = resolvePaintMaterialParams(paint, paintFinish, customPaintHex);
+    paintMaterial.color.set(resolved.hex);
+    paintMaterial.metalness = resolved.metalness;
+    paintMaterial.roughness = resolved.roughness;
+    paintMaterial.clearcoat = Math.max(0.02, resolved.clearcoat);
+    paintMaterial.clearcoatRoughness = resolved.clearcoatRoughness;
+  }, [paint, paintFinish, customPaintHex, paintMaterial]);
 
   useEffect(() => {
     return () => {
@@ -348,6 +352,12 @@ export function ProceduralBmwModel() {
       }),
     [],
   );
+
+  useEffect(() => {
+    const tint = getWindowTintSpec(windowTint);
+    glassMaterial.color.set(tint.color);
+    glassMaterial.opacity = tint.opacity;
+  }, [windowTint, glassMaterial]);
 
   useEffect(() => {
     return () => {

@@ -790,19 +790,29 @@ function ChannelLetterText3D({
 
   const materials = useMemo(() => {
     const faceMat = new THREE.MeshStandardMaterial({
-      color: faceColor,
-      roughness: faceEmissiveIntensity > 0 ? 0.28 : 0.34,
-      metalness: faceEmissiveIntensity > 0 ? 0.05 : 0.45,
-      emissive: faceEmissive,
-      emissiveIntensity: faceEmissiveIntensity,
+      color: '#f6f9fc',
+      roughness: 0.34,
+      metalness: 0.45,
+      emissive: '#000000',
+      emissiveIntensity: 0,
     });
     const sideMat = new THREE.MeshStandardMaterial({
-      color: sideColor,
+      color: '#252e3d',
       metalness: 0.82,
       roughness: 0.28,
     });
     return [faceMat, sideMat];
-  }, [faceColor, faceEmissive, faceEmissiveIntensity, sideColor]);
+  }, []);
+
+  useEffect(() => {
+    const [faceMat, sideMat] = materials;
+    faceMat.color.set(faceColor);
+    faceMat.roughness = faceEmissiveIntensity > 0 ? 0.28 : 0.34;
+    faceMat.metalness = faceEmissiveIntensity > 0 ? 0.05 : 0.45;
+    faceMat.emissive.set(faceEmissive);
+    faceMat.emissiveIntensity = faceEmissiveIntensity;
+    sideMat.color.set(sideColor);
+  }, [materials, faceColor, faceEmissive, faceEmissiveIntensity, sideColor]);
 
   useEffect(() => {
     return () => {

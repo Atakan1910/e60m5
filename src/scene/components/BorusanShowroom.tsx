@@ -194,11 +194,9 @@ function buildBannerTexture(roundelCanvas: HTMLCanvasElement | null): THREE.Canv
 
 export const BorusanShowroom = memo(function BorusanShowroom({
   nightMode,
-  qualityMode,
   wetFloor = false,
   active = true,
 }: BorusanShowroomProps) {
-  const isUltra = qualityMode === 'ultra';
   const textures = useMemo(() => {
     const asphalt = buildAsphaltTexture(nightMode);
     const rough = buildAsphaltRoughnessTexture();
@@ -474,7 +472,7 @@ export const BorusanShowroom = memo(function BorusanShowroom({
     <group visible={active}>
       {/* ==================== 1. OPEN DEALERSHIP PARKING LOT ASPHALT ==================== */}
       {/* Single permanently mounted PBR asphalt (Albedo + Roughness + Bump micro-aggregate) -> 0ms stall! */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow={isUltra}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.005, 0]} receiveShadow>
         <planeGeometry args={[90, 90]} />
         <meshStandardMaterial
           map={textures.asphalt}

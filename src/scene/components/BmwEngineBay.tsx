@@ -76,7 +76,9 @@ function buildValveCoverTexture(title: string, subtitle: string, darkCarbon: boo
  */
 export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: BmwEngineBayProps) {
   const paintId = useConfiguratorStore((s) => s.paintId);
+  const customPaintHex = useConfiguratorStore((s) => s.customPaintHex);
   const paint = getCarPaintById(car, paintId);
+  const strutHex = customPaintHex ?? paint.hex;
   const blockRef = useRef<THREE.Group>(null);
 
   const plaqueTex = useMemo(() => {
@@ -110,14 +112,17 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
     };
   }, [plaqueTex]);
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
     if (!hoodOpen || !blockRef.current) return;
+    const dt = Math.min(delta, 0.05);
     if (engineRunning) {
       const rpm = liveDriveMotion.rpmLive;
-      const vib = 0.001 + (rpm / car.redlineRpm) * 0.0022;
+      const vib = 0.001 + (rpm / Math.max(1000, car.redlineRpm)) * 0.0022;
       blockRef.current.rotation.z = Math.sin(state.clock.elapsedTime * 68) * vib;
-    } else if (Math.abs(blockRef.current.rotation.z) > 0.0001) {
-      blockRef.current.rotation.z *= 0.85;
+    } else if (Math.abs(blockRef.current.rotation.z) > 1e-4) {
+      blockRef.current.rotation.z *= Math.exp(-10 * dt);
+    } else if (blockRef.current.rotation.z !== 0) {
+      blockRef.current.rotation.z = 0;
     }
   });
 
@@ -146,7 +151,7 @@ export function BmwEngineBay({ car, hoodOpen, engineRunning, bayScale = 1 }: Bmw
         <group key={idx} position={[x, 0.03, -0.04]}>
           <mesh>
             <cylinderGeometry args={[0.1, 0.12, 0.2, 18]} />
-            <meshStandardMaterial color={paint.hex} metalness={paint.metalness} roughness={0.34} />
+            <meshStandardMaterial color={strutHex} metalness={paint.metalness} roughness={0.34} />
           </mesh>
           <mesh position={[0, 0.105, 0]}>
             <cylinderGeometry args={[0.085, 0.088, 0.016, 18]} />

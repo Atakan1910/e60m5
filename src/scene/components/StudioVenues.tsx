@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getCarById } from '../../config/bmwFleet';
@@ -1327,6 +1327,7 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
 
   const lastHwSRef = useRef<number>(Number.NaN);
   const lastHwFacingRef = useRef<boolean>(true);
+  const lastHwResetNonceRef = useRef<number>(-1);
 
   useFrame((state, delta) => {
     if (!active) return;
@@ -1346,11 +1347,13 @@ const NightHighwayVenue = memo(function NightHighwayVenue({
 
     const hwDirty =
       !Number.isFinite(lastHwSRef.current) ||
+      store.highwayResetNonce !== lastHwResetNonceRef.current ||
       Math.abs(carS - lastHwSRef.current) >= 6.0 ||
       facingForward !== lastHwFacingRef.current;
     if (hwDirty) {
       lastHwSRef.current = carS;
       lastHwFacingRef.current = facingForward;
+      lastHwResetNonceRef.current = store.highwayResetNonce;
 
       // 1. Update all motorway ribbons directly in fixed 3D WORLD coordinates (zero allocations!)
       updateCurvedRibbonGeometry(curvedGeos.road, ROAD_RIBBON_SLICES, ROAD_SURFACE_PROFILE, s, winMinS, winMaxS, 10.5);
@@ -2652,6 +2655,13 @@ const VenueLightRig = memo(function VenueLightRig({
   );
 });
 
+/**
+ * Zero-Hitch Venue Router:
+ * - Pre-mounts the 3 interactive Showroom/Menu venues (Borusan Showroom, Home Garage, Mechanic Shop)
+ *   so tab switching between Ana Ekran <-> Garaj <-> Modifiye is a pure <0.2ms `visible` flip (0 geometry/shader rebuild!).
+ * - Lazily mounts drive/auxiliary venues on first visit and keeps them alive behind `visible={active}`
+ *   with immediate early-return in `useFrame` so repeated switches are also <0.2ms and hidden venues spend 0 CPU & 0 draw calls!
+ */
 export const StudioVenues = memo(function StudioVenues({
   venueId,
   weatherMode,
@@ -2660,6 +2670,21 @@ export const StudioVenues = memo(function StudioVenues({
   qualityMode,
   isPaintBoothMode = false,
 }: StudioVenuesProps) {
+  const [visitedVenues, setVisitedVenues] = useState<ReadonlySet<SceneVenueId>>(
+    () => new Set<SceneVenueId>(['borusan', 'home_garage', 'mechanic_shop']),
+  );
+
+  useEffect(() => {
+    setVisitedVenues((prev) => {
+      if (prev.has(venueId)) return prev;
+      const next = new Set(prev);
+      next.add(venueId);
+      return next;
+    });
+  }, [venueId]);
+
+  const has = (id: SceneVenueId) => venueId === id || visitedVenues.has(id);
+
   return (
     <>
       <VenueLightRig
@@ -2669,47 +2694,45 @@ export const StudioVenues = memo(function StudioVenues({
         isPaintBoothMode={isPaintBoothMode}
       />
       <group name="all_venues_root">
-        {venueId === 'home_garage' && <HomeGarageVenue active />}
-        {venueId === 'mechanic_shop' && <MechanicShopVenue active />}
-        {venueId === 'borusan' && (
-          <BorusanShowroom
-            nightMode={nightMode}
-            qualityMode={qualityMode}
-            wetFloor={weatherMode === 'rain'}
-            active
-          />
-        )}
-        {venueId === 'parking' && (
+        <HomeGarageVenue active={venueId === 'home_garage'} />
+        <MechanicShopVenue active={venueId === 'mechanic_shop'} />
+        <BorusanShowroom
+          nightMode={nightMode}
+          qualityMode={qualityMode}
+          wetFloor={weatherMode === 'rain'}
+          active={venueId === 'borusan'}
+        />
+        {has('parking') && (
           <UndergroundParkingVenue
             weatherMode={weatherMode}
             qualityMode={qualityMode}
-            active
+            active={venueId === 'parking'}
           />
         )}
-        {venueId === 'highway' && (
-          <NightHighwayVenue weatherMode={weatherMode} active />
+        {has('highway') && (
+          <NightHighwayVenue weatherMode={weatherMode} active={venueId === 'highway'} />
         )}
-        {venueId === 'topspeed' && (
+        {has('topspeed') && (
           <TopSpeedVenue
             weatherMode={weatherMode}
             nightMode={nightMode}
             timeOfDay={timeOfDay}
-            active
+            active={venueId === 'topspeed'}
           />
         )}
-        {venueId === 'mountain' && (
-          <group name="venue_mountain_bundle">
+        {has('mountain') && (
+          <group name="venue_mountain_bundle" visible={venueId === 'mountain'}>
             <MountainTrailVenue
               weatherMode={weatherMode}
               nightMode={nightMode}
               timeOfDay={timeOfDay}
-              active
+              active={venueId === 'mountain'}
             />
-            <HighwayTraffic3D active mode="mountain" />
+            <HighwayTraffic3D active={venueId === 'mountain'} mode="mountain" />
           </group>
         )}
-        {venueId === 'dyno' && <DynoBayVenue active />}
-        {venueId === 'studio' && <WhitePhotoStudioVenue active />}
+        {has('dyno') && <DynoBayVenue active={venueId === 'dyno'} />}
+        {has('studio') && <WhitePhotoStudioVenue active={venueId === 'studio'} />}
       </group>
     </>
   );

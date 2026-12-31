@@ -37,7 +37,9 @@ function createInnerApronShape(): THREE.Shape {
 
 export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
   const paintId = useConfiguratorStore((s) => s.paintId);
+  const customPaintHex = useConfiguratorStore((s) => s.customPaintHex);
   const paint = getPaintById(paintId);
+  const bayPaintHex = customPaintHex ?? paint.hex;
 
   const crankPulleyRef = useRef<THREE.Mesh>(null);
   const altPulleyRef = useRef<THREE.Mesh>(null);
@@ -177,9 +179,10 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
 
   useFrame((state, delta) => {
     if (!hoodOpen) return;
+    const dt = Math.min(delta, 0.05);
     const rpm = liveDriveMotion.rpmLive;
     if (engineRunning && rpm > 100) {
-      const spin = (rpm / 60) * 0.12 * Math.min(delta, 0.05);
+      const spin = (rpm / 60) * 0.12 * dt;
       if (crankPulleyRef.current) crankPulleyRef.current.rotation.z += spin;
       if (altPulleyRef.current) altPulleyRef.current.rotation.z += spin * 1.6;
       if (engineBlockRef.current) {
@@ -187,12 +190,14 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
         const vib = 0.0009 + (rpm / 8250) * 0.002;
         engineBlockRef.current.rotation.z = Math.sin(t * 72) * vib;
       }
-    } else if (engineBlockRef.current) {
+    } else if (engineBlockRef.current && Math.abs(engineBlockRef.current.rotation.z) > 1e-4) {
       engineBlockRef.current.rotation.z = THREE.MathUtils.lerp(
         engineBlockRef.current.rotation.z,
         0,
-        0.15,
+        1 - Math.exp(-10 * dt),
       );
+    } else if (engineBlockRef.current && engineBlockRef.current.rotation.z !== 0) {
+      engineBlockRef.current.rotation.z = 0;
     }
   });
 
@@ -224,7 +229,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
       {/* Body-Colored Sloped Inner Fender Aprons */}
       <mesh geometry={geometries.innerApron} position={[0.64, 0, 0]} receiveShadow>
         <meshPhysicalMaterial
-          color={paint.hex}
+          color={bayPaintHex}
           metalness={paint.metalness}
           roughness={paint.roughness + 0.14}
           clearcoat={0.72}
@@ -232,7 +237,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
       </mesh>
       <mesh geometry={geometries.innerApron} position={[-0.6, 0, 0]} receiveShadow>
         <meshPhysicalMaterial
-          color={paint.hex}
+          color={bayPaintHex}
           metalness={paint.metalness}
           roughness={paint.roughness + 0.14}
           clearcoat={0.72}
@@ -245,7 +250,7 @@ export function V10EngineBay({ hoodOpen, engineRunning }: V10EngineBayProps) {
           <mesh receiveShadow>
             <cylinderGeometry args={[0.105, 0.125, 0.21, 24]} />
             <meshPhysicalMaterial
-              color={paint.hex}
+              color={bayPaintHex}
               metalness={paint.metalness}
               roughness={paint.roughness + 0.14}
               clearcoat={0.72}

@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   liveDriveMotion,
+  useConfiguratorStore,
   type TimeOfDay,
   type WeatherMode,
 } from '../../store/useConfiguratorStore';
@@ -369,9 +370,16 @@ export const TopSpeedVenue = memo(function TopSpeedVenue({
 
   const lastLampStartSlotRef = useRef<number>(Number.NaN);
   const lastReflStartSlotRef = useRef<number>(Number.NaN);
+  const lastTsResetNonceRef = useRef<number>(-1);
 
   useFrame(() => {
     if (!active) return;
+    const resetNonce = useConfiguratorStore.getState().highwayResetNonce;
+    if (resetNonce !== lastTsResetNonceRef.current) {
+      lastTsResetNonceRef.current = resetNonce;
+      lastLampStartSlotRef.current = Number.NaN;
+      lastReflStartSlotRef.current = Number.NaN;
+    }
     const carZ = liveDriveMotion.z;
     const facingForward = Math.cos(liveDriveMotion.heading) >= 0;
     const winMinZ = carZ - (facingForward ? ROAD_WINDOW_BACK_M : ROAD_WINDOW_AHEAD_M);

@@ -387,4 +387,52 @@ describe('E60 M5 Configurator Store', () => {
       effects: 0.6,
     });
   });
+
+  it('wires all tuning, appearance, drivable map modes, perf monitor, and auto-closes hood when entering drive mode', () => {
+    const store = useConfiguratorStore.getState();
+
+    // Open hood via Tuning -> Motor tab, then start Top Speed drive -> hood must close automatically!
+    store.setActiveTuningSubTab('motor');
+    expect(useConfiguratorStore.getState().hoodOpen).toBe(true);
+
+    store.setTuningStage('stage3');
+    store.setTurboIntake('big_turbo');
+    store.setSuspensionStiffness('track');
+    store.setGearRatioPreset('tall');
+    store.setSpoiler('gt_wing');
+    store.setPaintFinish('matte');
+    store.setWindowTint('limo');
+    store.setWheelSizeInch(21);
+    store.toggleVarex();
+    store.togglePerfMonitor();
+
+    const modded = useConfiguratorStore.getState();
+    expect(modded.tuningStage).toBe('stage3');
+    expect(modded.turboIntake).toBe('big_turbo');
+    expect(modded.suspensionStiffness).toBe('track');
+    expect(modded.gearRatioPreset).toBe('tall');
+    expect(modded.spoiler).toBe('gt_wing');
+    expect(modded.paintFinish).toBe('matte');
+    expect(modded.windowTint).toBe('limo');
+    expect(modded.wheelSizeInch).toBe(21);
+    expect(modded.varexOpen).toBe(true);
+    expect(modded.perfMonitorVisible).toBe(true);
+
+    // Entering road driving closes hood & menu drawer cleanly
+    store.setDrivingMode('topspeed');
+    const driving = useConfiguratorStore.getState();
+    expect(driving.venueId).toBe('topspeed');
+    expect(driving.drivingMode).toBe('topspeed');
+    expect(driving.hoodOpen).toBe(false);
+    expect(driving.activeMenuTab).toBe('none');
+    expect(driving.trafficEnabled).toBe(false);
+
+    // Clean reset
+    store.togglePerfMonitor();
+    store.toggleVarex();
+    store.setDrivingMode('static');
+    store.setTuningStage('stock');
+    store.setSpoiler('none');
+    store.setPaintFinish('gloss');
+  });
 });

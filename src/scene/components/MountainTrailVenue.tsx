@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   liveDriveMotion,
+  useConfiguratorStore,
   type TimeOfDay,
   type WeatherMode,
 } from '../../store/useConfiguratorStore';
@@ -1667,12 +1668,14 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
 
   const lastRibbonSRef = useRef<number>(Number.NaN);
   const lastRibbonFacingRef = useRef<boolean>(true);
+  const lastMtResetNonceRef = useRef<number>(-1);
   const lastCloudUpdateRef = useRef<number>(-1);
 
   useFrame((state, delta) => {
     if (!active) return;
     const dt = Math.min(delta, 0.05);
     const carS = liveDriveMotion.routeProgressMeters;
+    const resetNonce = useConfiguratorStore.getState().highwayResetNonce;
     const s = scratchRef.current;
 
     // Orient visible 330 m world-space window toward actual car heading (so 180° U-turns still see 220 m ahead!)
@@ -1687,11 +1690,13 @@ export const MountainTrailVenue = memo(function MountainTrailVenue({
     // Skip redundant 104-slice vertex/normal/GPU-buffer & 550+ instanced prop uploads until car moves >= 6.0 m!
     const ribbonDirty =
       !Number.isFinite(lastRibbonSRef.current) ||
+      resetNonce !== lastMtResetNonceRef.current ||
       Math.abs(carS - lastRibbonSRef.current) >= 6.0 ||
       facingForward !== lastRibbonFacingRef.current;
     if (ribbonDirty) {
       lastRibbonSRef.current = carS;
       lastRibbonFacingRef.current = facingForward;
+      lastMtResetNonceRef.current = resetNonce;
 
       // 1. Update road, lifted +0.022 m lane markings & split Left/Right terrains in lockstep (identical ds & Frenet+Bank!)
       updateTrailRibbonGeometry(

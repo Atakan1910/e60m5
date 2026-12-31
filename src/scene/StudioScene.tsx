@@ -42,7 +42,7 @@ const CANVAS_GL_CONFIG = {
   stencil: false,
   depth: true,
   toneMapping: THREE.ACESFilmicToneMapping,
-  toneMappingExposure: 1.08,
+  toneMappingExposure: 1.1,
   outputColorSpace: THREE.SRGBColorSpace,
 };
 
@@ -677,15 +677,31 @@ const CameraRig = memo(function CameraRig({ effectiveVenue }: { effectiveVenue: 
         camera.position.x = THREE.MathUtils.clamp(camera.position.x, -7.5, 7.5);
         camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.35, 4.65);
         camera.position.z = THREE.MathUtils.clamp(camera.position.z, -6.8, 6.8);
+        // Keep orbit camera clear of the two 2-post lift columns at (±2.25, z=-0.35)
+        if (camera.position.y < 4.15) {
+          for (let side = -1; side <= 1; side += 2) {
+            const postX = side * 2.25;
+            const postZ = -0.35;
+            const dx = camera.position.x - postX;
+            const dz = camera.position.z - postZ;
+            const dSq = dx * dx + dz * dz;
+            const minR = 0.56;
+            if (dSq < minR * minR) {
+              const d = Math.sqrt(dSq) || 0.001;
+              camera.position.x = postX + (dx / d) * minR;
+              camera.position.z = postZ + (dz / d) * minR;
+            }
+          }
+        }
       }
     }
   });
 
   const orbitMaxDistance =
     effectiveVenue === 'home_garage'
-      ? 5.1
+      ? 6.0
       : effectiveVenue === 'mechanic_shop'
-        ? 6.8
+        ? 8.0
         : 11.5;
 
   return (
@@ -1231,13 +1247,13 @@ const AtmosphericSkyDome = memo(function AtmosphericSkyDome({
         depthWrite: false,
         fog: false,
         uniforms: {
-          uZenithColor: { value: new THREE.Color(zenithHex) },
-          uMidColor: { value: new THREE.Color(midHex) },
-          uHorizonColor: { value: new THREE.Color(horizonHex) },
-          uGroundColor: { value: new THREE.Color(groundHex) },
-          uSunDir: { value: new THREE.Vector3(...sunDir).normalize() },
-          uSunGlowColor: { value: new THREE.Color(sunGlowHex) },
-          uSunGlowStrength: { value: sunGlowStrength },
+          uZenithColor: { value: new THREE.Color('#030712') },
+          uMidColor: { value: new THREE.Color('#09142a') },
+          uHorizonColor: { value: new THREE.Color('#070b14') },
+          uGroundColor: { value: new THREE.Color('#050810') },
+          uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+          uSunGlowColor: { value: new THREE.Color('#4a72b8') },
+          uSunGlowStrength: { value: 0 },
         },
       }),
     [],
@@ -1334,12 +1350,12 @@ const SunKeyLight = memo(function SunKeyLight({
         color={color}
         castShadow={shadowsEnabled}
         shadow-mapSize={isUltra ? SHADOW_MAP_SIZE_ULTRA : SHADOW_MAP_SIZE_PERF}
-        shadow-camera-left={-6.2}
-        shadow-camera-right={6.2}
-        shadow-camera-top={6.2}
-        shadow-camera-bottom={-6.2}
+        shadow-camera-left={-7.4}
+        shadow-camera-right={7.4}
+        shadow-camera-top={7.4}
+        shadow-camera-bottom={-7.4}
         shadow-camera-near={1}
-        shadow-camera-far={38}
+        shadow-camera-far={44}
         shadow-bias={-0.00035}
         shadow-normalBias={0.025}
       />
@@ -1556,8 +1572,10 @@ const ActiveCarStage = memo(function ActiveCarStage() {
 
 const KEY_POS_NOON: [number, number, number] = [9, 13.5, 9];
 const KEY_POS_SUNSET: [number, number, number] = [14.5, 4.4, 10.5];
+const KEY_POS_MOUNTAIN_GOLDEN: [number, number, number] = [-19.2, 5.2, 14.8];
 const KEY_POS_NIGHT: [number, number, number] = [7, 11, 8];
 const FILL_POS_DEFAULT: [number, number, number] = [-8, 5.8, -7];
+const FILL_POS_MOUNTAIN_GOLDEN: [number, number, number] = [11.5, 7.5, -9.5];
 
 /**
  * Dynamic lighting, atmosphere, weather, venue routing & camera controller inside <Canvas>.
@@ -1622,17 +1640,13 @@ const StudioWorld = memo(function StudioWorld() {
         : isMountain
           ? effectiveNight
             ? '#0a1426'
-            : isSunset
-              ? weatherMode === 'rain' || weatherMode === 'fog'
-                ? '#78686f'
-                : '#c87e58'
-              : weatherMode === 'fog'
-                ? '#9aa9b8'
-                : weatherMode === 'rain'
-                  ? '#788ea3'
-                  : weatherMode === 'snow'
-                    ? '#b5c8dc'
-                    : '#94c5ea'
+            : weatherMode === 'fog'
+              ? '#c5b8aa'
+              : weatherMode === 'rain'
+                ? '#969ba2'
+                : weatherMode === 'snow'
+                  ? '#cfd6de'
+                  : '#D8C5B0'
           : effectiveVenue === 'highway'
             ? effectiveNight
               ? '#050810'
@@ -1676,12 +1690,10 @@ const StudioWorld = memo(function StudioWorld() {
         : 0.024
       : isMountain
         ? weatherMode === 'clear'
-          ? isSunset
+          ? effectiveNight
             ? 0.0052
-            : effectiveNight
-              ? 0.0056
-              : 0.0044
-          : 0.0098
+            : 0.0035
+          : 0.0072
         : effectiveVenue === 'highway'
           ? weatherMode === 'clear'
             ? 0.0072
@@ -1700,10 +1712,10 @@ const StudioWorld = memo(function StudioWorld() {
           : '#dcebff'
         : effectiveNight
           ? '#304e84'
-          : isSunset
-            ? '#738ec9'
-            : isMountain
-              ? '#9ed0fa'
+          : isMountain
+            ? '#7B9AB8'
+            : isSunset
+              ? '#738ec9'
               : '#c4e0ff';
 
   const hemiGroundColor = isWhiteStudio
@@ -1716,10 +1728,10 @@ const StudioWorld = memo(function StudioWorld() {
           : '#252a34'
         : effectiveNight
           ? '#111722'
-          : isSunset
-            ? '#45352c'
-            : isMountain
-              ? '#4b5a42'
+          : isMountain
+            ? '#5C4B3E'
+            : isSunset
+              ? '#45352c'
               : '#56616e';
 
   const hemiIntensity = isWhiteStudio
@@ -1732,13 +1744,20 @@ const StudioWorld = memo(function StudioWorld() {
           : 0.84
         : effectiveNight
           ? 0.56
-          : isSunset
-            ? 0.84
-            : isMountain
-              ? 0.96
+          : isMountain
+            ? 1.0
+            : isSunset
+              ? 0.84
               : 0.86;
 
-  const keyOffset = isSunset ? KEY_POS_SUNSET : effectiveNight ? KEY_POS_NIGHT : KEY_POS_NOON;
+  const keyOffset =
+    isMountain && !effectiveNight
+      ? KEY_POS_MOUNTAIN_GOLDEN
+      : isSunset
+        ? KEY_POS_SUNSET
+        : effectiveNight
+          ? KEY_POS_NIGHT
+          : KEY_POS_NOON;
   const keyColor = isWhiteStudio
     ? '#ffffff'
     : isHomeGarage
@@ -1749,9 +1768,11 @@ const StudioWorld = memo(function StudioWorld() {
           : '#eaf4ff'
         : effectiveNight
           ? '#a8c8ff'
-          : isSunset
-            ? '#ff9d4f'
-            : '#fff5df';
+          : isMountain
+            ? '#FFE3B8'
+            : isSunset
+              ? '#ff9d4f'
+              : '#fff5df';
   const keyIntensity = isWhiteStudio
     ? 1.9
     : isHomeGarage
@@ -1762,10 +1783,10 @@ const StudioWorld = memo(function StudioWorld() {
           : 1.85
         : effectiveNight
           ? 1.15
-          : isSunset
-            ? 2.85
-            : isMountain
-              ? 2.68
+          : isMountain
+            ? 2.8
+            : isSunset
+              ? 2.85
               : 2.38;
 
   const fillColor = isWhiteStudio
@@ -1778,9 +1799,11 @@ const StudioWorld = memo(function StudioWorld() {
           : '#ffcf94'
         : effectiveNight
           ? '#ffc990'
-          : isSunset
-            ? '#7d9ee6'
-            : '#bcdbff';
+          : isMountain
+            ? '#8ca7c6'
+            : isSunset
+              ? '#7d9ee6'
+              : '#bcdbff';
   const fillIntensity = isWhiteStudio
     ? 1.05
     : isHomeGarage
@@ -1791,9 +1814,14 @@ const StudioWorld = memo(function StudioWorld() {
           : 0.82
         : effectiveNight
           ? 0.6
-          : isSunset
-            ? 0.78
-            : 0.82;
+          : isMountain
+            ? 0.52
+            : isSunset
+              ? 0.78
+              : 0.82;
+
+  const fillPosition =
+    isMountain && !effectiveNight ? FILL_POS_MOUNTAIN_GOLDEN : FILL_POS_DEFAULT;
 
   // Modulate static PMREM cube map intensity per venue & time-of-day (ZERO PMREM re-bakes!)
   const envIntensity = isWhiteStudio
@@ -1806,9 +1834,11 @@ const StudioWorld = memo(function StudioWorld() {
           : 0.92
         : effectiveNight
           ? 0.52
-          : isSunset
-            ? 0.88
-            : 1.0;
+          : isMountain
+            ? 0.92
+            : isSunset
+              ? 0.88
+              : 1.0;
 
   // Open-air Sky Gradient Dome (Mountain uses its own 360° alpine sky dome; indoor venues skip it)
   const useAtmosphericSky =
@@ -1878,7 +1908,7 @@ const StudioWorld = memo(function StudioWorld() {
         shadowsEnabled={shadowsEnabled}
       />
       <directionalLight
-        position={FILL_POS_DEFAULT}
+        position={fillPosition}
         intensity={fillIntensity}
         color={fillColor}
       />

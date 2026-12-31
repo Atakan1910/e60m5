@@ -262,4 +262,21 @@ describe('S85 V10 Engine Audio Math & Dynamic Driving Physics', () => {
     expect(deepDrift.tireScreechGain).toBeGreaterThan(midDrift.tireScreechGain * 1.6);
     expect(deepDrift.tireScreechHz).toBeGreaterThan(midDrift.tireScreechHz);
   });
+
+  it('guards road audio mixer against NaN, Infinity, and negative inputs without producing invalid frequencies or gains', () => {
+    const safe = computeRoadAudioMix(
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      false,
+      Number.NEGATIVE_INFINITY,
+      Number.NaN,
+      -5,
+      'asphalt',
+      Number.NaN,
+    );
+    for (const val of Object.values(safe)) {
+      expect(Number.isFinite(val)).toBe(true);
+      expect(val).toBeGreaterThan(0);
+    }
+  });
 });

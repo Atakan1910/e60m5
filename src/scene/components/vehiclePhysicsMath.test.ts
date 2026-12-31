@@ -617,4 +617,25 @@ describe('120 Hz Realistic 4-Wheel Rigid-Body Vehicle Physics Engine (Normal & D
     expect(maxAbsDriftDeg).toBeLessThan(12);
     expect(state.fzFront).toBeGreaterThan(state.fzRear);
   });
+
+  it('reads LUT road ground height with smooth linear interpolation across 2m LUT nodes (zero step discontinuities)', () => {
+    const sStart = 200;
+    const sample = makeSample();
+    let prevY: number | null = null;
+    let maxStepJump = 0;
+
+    // Sample every 0.25m across 10m of graded mountain pass (spanning 5 LUT cells)
+    for (let s = sStart; s <= sStart + 10; s += 0.25) {
+      activeMountainRoute.sampleAtWorldS(s, sample);
+      const y = activeMountainRoute.sampleGroundHeight(sample.x, sample.z, s);
+      expect(Number.isFinite(y)).toBe(true);
+      if (prevY !== null) {
+        maxStepJump = Math.max(maxStepJump, Math.abs(y - prevY));
+      }
+      prevY = y;
+    }
+
+    // Over 0.25m steps on <=10% grade, linear interpolation delta must stay < 0.04m (no 2m stair-stepping!)
+    expect(maxStepJump).toBeLessThan(0.04);
+  });
 });
